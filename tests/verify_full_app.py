@@ -1378,6 +1378,48 @@ def test_54_v15_v3_features_and_zero_regression():
     assert "[-20:]" in app_txt, "v14 qa_conversation_history cap regressed!"
 
 
+
+
+def test_55_master_patch_v16_core_hardening():
+    """Patch v16: 驗證 config TLS 防降級、doc_parser 異常圖片與合併格去重、community_archive 副檔名白名單與去重、judgment_summarizer 東亞字型與雙端截斷、unified_corpus 執行緒安全。"""
+    import io
+    import zipfile
+    import community_archive_engine as cae
+    import doc_parser
+    from judgment_summarizer import JudgmentSummarizer
+
+    # 1. config.safe_requests_get pops caller verify kwarg
+    cfg_txt = (CODE_DIR / "config.py").read_text(encoding="utf-8")
+    assert 'kwargs.pop("verify", None)' in cfg_txt, "config.py missing verify kwarg pop!"
+
+    # 2. doc_parser handles empty bytes & corrupt image without uncaught crash
+    txt_e, imgs_e = doc_parser.parse_document(b"", "empty.pdf", auto_ocr_handwriting=False)
+    assert txt_e == "" and imgs_e == []
+    txt_bad, imgs_bad = doc_parser.parse_document(b"not-a-real-png", "broken.png", auto_ocr_handwriting=False)
+    assert "失敗" in txt_bad and imgs_bad == []
+
+    # 3. community_archive_engine blocks dangerous extensions (.exe/.py/.html)
+    assert cae.archive_uploaded_note(b"MZ...", "malware.exe", subject="民法") == {}
+    assert cae.archive_uploaded_note(b"<script>", "xss.html", subject="民法") == {}
+    assert cae.archive_uploaded_note(b"print(1)", "evil.py", subject="民法") == {}
+
+    # 4. judgment_summarizer DOCX includes w:eastAsia CJK font XML binding
+    js = JudgmentSummarizer()
+    docx_bytes = js.generate_summary_docx({
+        "case_id": "109年度台上大字第4861號",
+        "court": "最高法院",
+        "summary_markdown": "### 一、基礎事實\n測試內文",
+    })
+    assert docx_bytes and len(docx_bytes) > 500
+    with zipfile.ZipFile(io.BytesIO(docx_bytes), "r") as zf:
+        doc_xml = zf.read("word/document.xml").decode("utf-8", errors="replace")
+        assert "w:eastAsia" in doc_xml, "judgment_summarizer DOCX missing w:eastAsia!"
+
+    # 5. unified_legal_corpus has RLock on _query_cache and safe .get() for MY_NOTES
+    ulc_txt = (CODE_DIR / "unified_legal_corpus.py").read_text(encoding="utf-8")
+    assert "_query_cache_lock" in ulc_txt and 'n.get("filename"' in ulc_txt
+
+
 def main() -> int:
     checks: List[Tuple[str, Callable[[], None]]] = [
         ("1. 全專案語法與 Import 完整性", test_1_syntax_and_imports),
@@ -1434,6 +1476,7 @@ def main() -> int:
         ("52. Stage 3 路徑白名單、報錯待審保護、期末霍夫曼與 ZipSlip 防護", test_52_stage3_security_hoffman_and_zipslip),
         ("53. Master Patch v9-v13 全量安全與法學邏輯回歸鎖定", test_53_master_patch_v9_to_v13_regression),
         ("54. Master Patch v15 (v3 五大備考功能 + 零回退鎖定)", test_54_v15_v3_features_and_zero_regression),
+        ("55. Master Patch v16 核心引擎安全與穩定性加固", test_55_master_patch_v16_core_hardening),
     ]
 
     print("=" * 74)

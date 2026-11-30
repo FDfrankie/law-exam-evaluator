@@ -83,7 +83,8 @@ class JudgmentSummarizer:
                 self.cache_db_path.parent.mkdir(parents=True, exist_ok=True)
             except (FileExistsError, OSError):
                 pass
-            conn = sqlite3.connect(str(self.cache_db_path))
+            conn = sqlite3.connect(str(self.cache_db_path), timeout=15.0)
+            conn.execute('PRAGMA busy_timeout=15000')
             self._ensure_cache_schema(conn)
             conn.commit()
         except Exception as exc:
@@ -101,7 +102,8 @@ class JudgmentSummarizer:
         conn = None
         try:
             uri = f"{self.cache_db_path.resolve().as_uri()}?mode=ro"
-            conn = sqlite3.connect(uri, uri=True)
+            conn = sqlite3.connect(uri, uri=True, timeout=15.0)
+            conn.execute('PRAGMA busy_timeout=15000')
             conn.row_factory = sqlite3.Row
             row = conn.execute(
                 "SELECT summary_json FROM judgment_summaries WHERE hash_key = ?",
@@ -136,7 +138,8 @@ class JudgmentSummarizer:
                 if k not in ("docx_bytes", "pdf_bytes")
             }
             payload = json.dumps(cacheable, ensure_ascii=False)
-            conn = sqlite3.connect(str(self.cache_db_path))
+            conn = sqlite3.connect(str(self.cache_db_path), timeout=15.0)
+            conn.execute('PRAGMA busy_timeout=15000')
             self._ensure_cache_schema(conn)
             conn.execute(
                 "INSERT OR REPLACE INTO judgment_summaries (hash_key, case_id, court, date, summary_json) VALUES (?, ?, ?, ?, ?)",
@@ -259,7 +262,10 @@ class JudgmentSummarizer:
             from legal_summarizer_engine import extract_structured_judgment_excerpt
             structured_excerpt = extract_structured_judgment_excerpt(clean_text, max_chars=9000)
         except Exception:
-            structured_excerpt = clean_text[:9000]
+            if len(clean_text) > 9000:
+                structured_excerpt = clean_text[:3500] + "\n\n[...中段略，保留前後段事實與本院判斷理由...]\n\n" + clean_text[-5500:]
+            else:
+                structured_excerpt = clean_text
 
         # 2. 構建 Prompt
         prompt = f"""你是一名精通中華民國司法實務之高階法官助理與法學研究員。
@@ -428,6 +434,15 @@ class JudgmentSummarizer:
 
             doc = Document()
 
+            def _set_cjk_font(run_obj, font_name: str) -> None:
+                run_obj.font.name = font_name
+                rPr = run_obj._element.get_or_add_rPr()
+                rFonts = rPr.find(qn("w:rFonts"))
+                if rFonts is None:
+                    rFonts = OxmlElement("w:rFonts")
+                    rPr.insert(0, rFonts)
+                rFonts.set(qn("w:eastAsia"), font_name)
+
             # 設定頁邊距
             for sec in doc.sections:
                 sec.top_margin = Inches(0.8)
@@ -443,7 +458,7 @@ class JudgmentSummarizer:
             title_p = doc.add_paragraph()
             title_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
             run_title = title_p.add_run("中華民國司法裁判精鍊與深度判旨摘要書")
-            run_title.font.name = "標楷體"
+            _set_cjk_font(run_title, "標楷體")
             run_title.font.size = Pt(18)
             run_title.font.bold = True
             run_title.font.color.rgb = RGBColor(26, 54, 93)
@@ -452,7 +467,7 @@ class JudgmentSummarizer:
             sub_p = doc.add_paragraph()
             sub_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
             sub_run = sub_p.add_run(f"【{court} ｜ {cid}】")
-            sub_run.font.name = "新細明體"
+            _set_cjk_font(sub_run, "新細明體")
             sub_run.font.size = Pt(12)
             sub_run.font.bold = True
             sub_run.font.color.rgb = RGBColor(100, 116, 139)
@@ -480,7 +495,7 @@ class JudgmentSummarizer:
                 for sec_title, sec_body in sections:
                     h_p = doc.add_paragraph()
                     h_run = h_p.add_run(sec_title)
-                    h_run.font.name = "微軟正黑體"
+                    _set_cjk_font(h_run, "微軟正黑體")
                     h_run.font.size = Pt(13)
                     h_run.font.bold = True
                     h_run.font.color.rgb = RGBColor(30, 64, 175)
@@ -491,7 +506,7 @@ class JudgmentSummarizer:
                             p.paragraph_format.line_spacing = 1.25
                             p.paragraph_format.space_after = Pt(4)
                             r = p.add_run(clean_l)
-                            r.font.name = "新細明體"
+                            _set_cjk_font(r, "新細明體")
                             r.font.size = Pt(11)
                     doc.add_paragraph("")
             else:
@@ -510,7 +525,7 @@ class JudgmentSummarizer:
                 for d_key, d_label, d_color in dim_titles:
                     h_p = doc.add_paragraph()
                     h_run = h_p.add_run(d_label)
-                    h_run.font.name = "微軟正黑體"
+                    _set_cjk_font(h_run, "微軟正黑體")
                     h_run.font.size = Pt(13)
                     h_run.font.bold = True
                     h_run.font.color.rgb = d_color
@@ -524,7 +539,7 @@ class JudgmentSummarizer:
                                 p.paragraph_format.line_spacing = 1.25
                                 p.paragraph_format.space_after = Pt(4)
                                 r = p.add_run(clean_l)
-                                r.font.name = "新細明體"
+                                _set_cjk_font(r, "新細明體")
                                 r.font.size = Pt(11)
                     else:
                         p = doc.add_paragraph()
@@ -537,7 +552,7 @@ class JudgmentSummarizer:
             ft_p = doc.add_paragraph()
             ft_p.alignment = WD_ALIGN_PARAGRAPH.RIGHT
             ft_run = ft_p.add_run("本摘要由 司律考試 AI 評分與法學研析大師・裁判精鍊引擎 自動生成")
-            ft_run.font.name = "新細明體"
+            _set_cjk_font(ft_run, "新細明體")
             ft_run.font.size = Pt(9)
             ft_run.font.color.rgb = RGBColor(148, 163, 184)
 

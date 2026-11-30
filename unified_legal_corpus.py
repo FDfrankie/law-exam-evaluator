@@ -14,6 +14,7 @@ unified_legal_corpus.py
 import json
 import logging
 import re
+import threading
 from pathlib import Path
 from typing import Dict, List, Any, Optional
 
@@ -98,6 +99,7 @@ class UnifiedLegalCorpusEngine:
         self._coursework_cache = None
         self._stats_cache = None
         self._query_cache: Dict[str, List[Dict[str, Any]]] = {}
+        self._query_cache_lock = threading.RLock()
 
     def _load_laws(self) -> List[Dict[str, Any]]:
         """載入全國現行法律 (優先讀取 ChLaw.json，否則回退 six_codes_engine)"""
@@ -382,10 +384,11 @@ class UnifiedLegalCorpusEngine:
         q_clean = q_raw.lower()
         tokens = [t for t in re.split(r"[\s,，、]+", q_clean) if t] or [q_clean]
         cache_key = f"{q_clean}_{category}_{court_filter}_{safe_limit}"
-        if cache_key in self._query_cache:
-            cached = self._query_cache.pop(cache_key)
-            self._query_cache[cache_key] = cached
-            return list(cached)
+        with self._query_cache_lock:
+            if cache_key in self._query_cache:
+                cached = self._query_cache.pop(cache_key)
+                self._query_cache[cache_key] = cached
+                return list(cached)
 
         bucket_cap = safe_limit
         buckets: List[List[Dict[str, Any]]] = []
@@ -398,12 +401,12 @@ class UnifiedLegalCorpusEngine:
                     {
                         "category": "MY_NOTES",
                         "badge": f"📒 個人筆記｜{n.get('subject', '')}",
-                        "title": n["filename"],
+                        "title": n.get("filename", "未命名筆記"),
                         "sub_title": f"{n.get('subject', '')} ｜ {n.get('note_id', '')}",
-                        "case_id": n["note_id"],
-                        "court": f"個人筆記｜{n['subject']}",
+                        "case_id": n.get("note_id", ""),
+                        "court": f"個人筆記｜{n.get('subject', '')}",
                         "date": "",
-                        "holding": n["excerpt"],
+                        "holding": n.get("excerpt", ""),
                         "source_path": n.get("source_path", ""),
                         "url": "",
                     }
@@ -681,11 +684,12 @@ class UnifiedLegalCorpusEngine:
                         break
 
         final_results = results[:safe_limit]
-        if cache_key in self._query_cache:
-            self._query_cache.pop(cache_key)
-        elif len(self._query_cache) >= 128:
-            self._query_cache.pop(next(iter(self._query_cache)))
-        self._query_cache[cache_key] = final_results
+        with self._query_cache_lock:
+            if cache_key in self._query_cache:
+                self._query_cache.pop(cache_key)
+            elif len(self._query_cache) >= 128:
+                self._query_cache.pop(next(iter(self._query_cache)))
+            self._query_cache[cache_key] = final_results
         return list(final_results)
 
 

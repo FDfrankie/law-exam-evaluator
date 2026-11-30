@@ -74,13 +74,20 @@ def parse_document(file_bytes: bytes, filename: str, auto_ocr_handwriting: bool 
     - 若為 pdf：嘗試擷取文字，並同時將頁面轉為高解析圖片（供手寫/掃描卷辨識）
     - 若為圖片 (png/jpg/jpeg/webp/bmp)：放入圖片清單，若開啟 auto_ocr 則直接辨識出文字
     """
-    ext = Path(filename).suffix.lower()
+    if not file_bytes:
+        return "", []
+    ext = Path(str(filename or "upload")).suffix.lower()
     extracted_text = ""
     images = []
 
     if ext in [".png", ".jpg", ".jpeg", ".webp", ".bmp"]:
-        img = Image.open(io.BytesIO(file_bytes))
-        images.append(img)
+        try:
+            img = Image.open(io.BytesIO(file_bytes))
+            img.load()
+            images.append(img)
+        except Exception as img_exc:
+            logger.warning("Failed to decode uploaded image %s: %s", filename, img_exc)
+            return f"[影像檔解析失敗：{img_exc}]", []
         
     elif ext in [".txt", ".md"]:
         try:
@@ -93,7 +100,17 @@ def parse_document(file_bytes: bytes, filename: str, auto_ocr_handwriting: bool 
         parts = [p.text for p in doc.paragraphs if p.text.strip()]
         for tbl in doc.tables:
             for row in tbl.rows:
-                row_txt = " | ".join(c.text.strip() for c in row.cells if c.text.strip())
+                seen_tc = set()
+                cells_txt = []
+                for c in row.cells:
+                    tc_id = id(getattr(c, "_tc", c))
+                    if tc_id in seen_tc:
+                        continue
+                    seen_tc.add(tc_id)
+                    ct = c.text.strip()
+                    if ct:
+                        cells_txt.append(ct)
+                row_txt = " | ".join(cells_txt)
                 if row_txt:
                     parts.append(row_txt)
         extracted_text = "\n".join(parts)
@@ -107,45 +124,58 @@ def parse_document(file_bytes: bytes, filename: str, auto_ocr_handwriting: bool 
         try:
             import pypdfium2 as pdfium
             pdf_doc = pdfium.PdfDocument(file_bytes)
-            total_pages = len(pdf_doc)
-            for idx in range(total_pages):
-                t = pdf_doc[idx].get_textpage().get_text_range().strip()
-                if t:
-                    pdf_text_parts.append(t)
-                if len(t) < 80:
-                    low_text_page_indices.append(idx)
-            extracted_text = "\n\n".join(pdf_text_parts)
+            try:
+                total_pages = len(pdf_doc)
+                for idx in range(total_pages):
+                    tp = pdf_doc[idx].get_textpage()
+                    try:
+                        t = tp.get_text_range().strip()
+                    finally:
+                        if hasattr(tp, "close"):
+                            try:
+                                tp.close()
+                            except Exception:
+                                pass
+                    if t:
+                        pdf_text_parts.append(t)
+                    if len(t) < 80:
+                        low_text_page_indices.append(idx)
+                extracted_text = "\n\n".join(pdf_text_parts)
 
-            stripped_len = len(extracted_text.strip())
-            needs_pdf_ocr = auto_ocr_handwriting and total_pages > 0 and (
-                stripped_len < 60 or (stripped_len / total_pages) < 80 or len(low_text_page_indices) == total_pages
-            )
-            if needs_pdf_ocr:
-                target_indices = low_text_page_indices if low_text_page_indices else list(range(total_pages))
-                scale_150 = 150.0 / 72.0
-                ocr_chunks = []
-                for b_start in range(0, len(target_indices), 4):
-                    batch_imgs = []
-                    for idx in target_indices[b_start:b_start + 4]:
-                        try:
-                            batch_imgs.append(pdf_doc[idx].render(scale=scale_150).to_pil())
-                        except Exception as e:
-                            logger.warning("PDF page %d render failed: %s", idx + 1, e)
-                    if batch_imgs:
-                        try:
-                            chunk_txt = ocr_handwritten_images(batch_imgs, prompt_hint=f"試卷/筆記檔名：{filename}")
-                            if chunk_txt and chunk_txt.strip():
-                                ocr_chunks.append(chunk_txt.strip())
-                        finally:
-                            for _im in batch_imgs:
-                                try:
-                                    _im.close()
-                                except Exception:
-                                    pass
-                if ocr_chunks:
-                    ocr_joined = "\n\n---\n\n".join(ocr_chunks)
-                    extracted_text = f"【數位檢定文字】：\n{extracted_text}\n\n---\n【視覺手寫OCR解析】：\n{ocr_joined}" if len(extracted_text.strip()) > 30 else ocr_joined
-            pdf_doc.close()
+                stripped_len = len(extracted_text.strip())
+                needs_pdf_ocr = auto_ocr_handwriting and total_pages > 0 and (
+                    stripped_len < 60 or (stripped_len / total_pages) < 80 or len(low_text_page_indices) == total_pages
+                )
+                if needs_pdf_ocr:
+                    target_indices = low_text_page_indices if low_text_page_indices else list(range(total_pages))
+                    scale_150 = 150.0 / 72.0
+                    ocr_chunks = []
+                    for b_start in range(0, len(target_indices), 4):
+                        batch_imgs = []
+                        for idx in target_indices[b_start:b_start + 4]:
+                            try:
+                                batch_imgs.append(pdf_doc[idx].render(scale=scale_150).to_pil())
+                            except Exception as e:
+                                logger.warning("PDF page %d render failed: %s", idx + 1, e)
+                        if batch_imgs:
+                            try:
+                                chunk_txt = ocr_handwritten_images(batch_imgs, prompt_hint=f"試卷/筆記檔名：{filename}")
+                                if chunk_txt and chunk_txt.strip():
+                                    ocr_chunks.append(chunk_txt.strip())
+                            finally:
+                                for _im in batch_imgs:
+                                    try:
+                                        _im.close()
+                                    except Exception:
+                                        pass
+                    if ocr_chunks:
+                        ocr_joined = "\n\n---\n\n".join(ocr_chunks)
+                        extracted_text = f"【數位檢定文字】：\n{extracted_text}\n\n---\n【視覺手寫OCR解析】：\n{ocr_joined}" if len(extracted_text.strip()) > 30 else ocr_joined
+            finally:
+                try:
+                    pdf_doc.close()
+                except Exception:
+                    pass
         except Exception:
             pdf_text_parts.clear()
             low_text_page_indices.clear()

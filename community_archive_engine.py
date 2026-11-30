@@ -87,11 +87,14 @@ def init_community_archives():
         _safe_mkdir(QUESTIONS_DIR)
         _safe_mkdir(NOTES_DIR)
 
-        if not QUESTIONS_CATALOG_FILE.exists():
-            _atomic_write_json(QUESTIONS_CATALOG_FILE, [])
+        try:
+            if not QUESTIONS_CATALOG_FILE.exists():
+                _atomic_write_json(QUESTIONS_CATALOG_FILE, [])
 
-        if not NOTES_CATALOG_FILE.exists():
-            _atomic_write_json(NOTES_CATALOG_FILE, [])
+            if not NOTES_CATALOG_FILE.exists():
+                _atomic_write_json(NOTES_CATALOG_FILE, [])
+        except OSError:
+            pass
 
 init_community_archives()
 
@@ -157,22 +160,21 @@ def archive_uploaded_question(
         "file_path": str(q_file_path)
     }
 
-    # 1. 寫入獨立收藏檔案 (原子寫入)
-    try:
-        _atomic_write_json(q_file_path, record)
-    except Exception as e:
-        print(f"Failed to write single question file: {e}")
-
-    # 2. 追加至社群總題庫索引（RLock + 原子寫入）
+    # 在鎖內先檢查是否已有完全相同內容，避免重複上傳留下孤兒 JSON 檔
     with _ARCHIVE_LOCK:
         catalog = load_community_questions()
-        # 避免完全相同內容重複寫入
-        if not any(c.get("content") == record["content"] for c in catalog):
-            catalog.insert(0, record)
-            try:
-                _atomic_write_json(QUESTIONS_CATALOG_FILE, catalog)
-            except Exception as e:
-                print(f"Failed to update questions catalog: {e}")
+        existing = next((c for c in catalog if c.get("content") == record["content"]), None)
+        if existing is not None:
+            return existing
+        try:
+            _atomic_write_json(q_file_path, record)
+        except Exception as e:
+            print(f"Failed to write single question file: {e}")
+        catalog.insert(0, record)
+        try:
+            _atomic_write_json(QUESTIONS_CATALOG_FILE, catalog)
+        except Exception as e:
+            print(f"Failed to update questions catalog: {e}")
 
     return record
 
@@ -194,12 +196,16 @@ def archive_uploaded_note(
     timestamp_str = now.strftime("%Y%m%d_%H%M%S")
     note_id = f"n_{uuid.uuid4().hex[:8]}_{timestamp_str}"
 
-    orig_ext = Path(filename).suffix.lower()
+    _ALLOWED_NOTE_EXTS = {".pdf", ".docx", ".doc", ".txt", ".md", ".png", ".jpg", ".jpeg", ".webp", ".bmp"}
+    raw_name = Path(str(filename or "note.pdf")).name
+    orig_ext = Path(raw_name).suffix.lower()
     if not orig_ext:
         orig_ext = ".pdf"
-    stem_name = Path(filename).stem
+    if orig_ext not in _ALLOWED_NOTE_EXTS:
+        return {}
+    stem_name = Path(raw_name).stem
     safe_subject = re.sub(r'[\\/*?:"<>|.\s]+', '_', str(subject or "法學筆記")).strip('_') or "法學筆記"
-    safe_stem = re.sub(r'[\\/*?:"<>|]', '_', stem_name).strip() or "note"
+    safe_stem = re.sub(r'[\\/*?:"<>|.]+', '_', stem_name).strip('_ ') or "note"
     archive_filename = f"{safe_subject}_{safe_stem}_{timestamp_str}{orig_ext}"
 
     target_path = NOTES_DIR / archive_filename
@@ -311,8 +317,8 @@ def search_community_questions(
             if q.get("subject") != subject and subject not in q.get("subject", ""):
                 continue
         if keyword:
-            kw = keyword.strip()
-            if kw and (kw not in q.get("title", "") and kw not in q.get("content", "") and kw not in q.get("subject", "")):
+            kw = keyword.strip().lower()
+            if kw and (kw not in str(q.get("title", "")).lower() and kw not in str(q.get("content", "")).lower() and kw not in str(q.get("subject", "")).lower()):
                 continue
         results.append(q)
     return results
@@ -346,8 +352,8 @@ def search_community_notes(
             if n.get("subject") != subject and subject not in n.get("subject", ""):
                 continue
         if keyword:
-            kw = keyword.strip()
-            if kw and (kw not in n.get("filename", "") and kw not in n.get("original_name", "") and kw not in n.get("summary", "")):
+            kw = keyword.strip().lower()
+            if kw and (kw not in str(n.get("filename", "")).lower() and kw not in str(n.get("original_name", "")).lower() and kw not in str(n.get("summary", "")).lower()):
                 continue
         results.append(n)
     return results
