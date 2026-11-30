@@ -115,8 +115,12 @@ def _query_db_grand_chamber(clean: str, db_paths_override: Optional[List[Path]] 
                     c_no = row["case_no"] or row["id"] or ""
                     if target_y and not _year_exact_match(c_no, target_y):
                         continue
-                    if target_w and target_w not in c_no:
-                        continue
+                    if target_w:
+                        if target_w == "大":
+                            if not re.search(r"(?<![台臺抗聲上])大字", c_no):
+                                continue
+                        elif target_w not in c_no:
+                            continue
                     holding = row["holding"] or ""
                     reasoning = row["reasoning"] or ""
                     full_text = "\n\n".join([x for x in (c_no, holding, reasoning) if x])
@@ -139,22 +143,18 @@ def _query_db_grand_chamber(clean: str, db_paths_override: Optional[List[Path]] 
                     continue
                 cols = {r[1] for r in conn.execute(f"PRAGMA table_info({meta_tbl})").fetchall()}
                 holding_col = "holding_preview" if "holding_preview" in cols else ("holding" if "holding" in cols else "title")
+                level_col = "level" if "level" in cols else "'' AS level"
+                laws_col = "laws_cited" if "laws_cited" in cols else "'' AS laws_cited"
                 row = None
                 if target_y and target_n:
-                    word_cond = "jud_word = ?" if target_w else "jud_word IN ('台上大', '台抗大', '台聲大')"
+                    word_cond = "jud_word = ?" if target_w else "jud_word IN ('台上大', '台抗大', '台聲大', '大')"
                     params = (target_y, target_w, target_n) if target_w else (target_y, target_n)
                     row = conn.execute(
-                        f"SELECT case_id, court, date, title, {holding_col} AS h_text, laws_cited, level "
+                        f"SELECT case_id, court, date, title, {holding_col} AS h_text, {laws_col}, {level_col} "
                         f"FROM {meta_tbl} WHERE jud_year = ? AND {word_cond} AND jud_no = ? LIMIT 1",
                         params,
                     ).fetchone()
-                elif not (target_y and target_n):
-                    row = conn.execute(
-                        f"SELECT case_id, court, date, title, {holding_col} AS h_text, laws_cited, level "
-                        f"FROM {meta_tbl} WHERE (jud_word IN ('台上大', '台抗大', '台聲大') OR case_id LIKE '%大字%') "
-                        f"AND (case_id LIKE ? OR title LIKE ?) LIMIT 1",
-                        (f"%{clean}%", f"%{clean}%"),
-                    ).fetchone()
+                # 嚴守鐵律四：無明確年度與案號時，禁止對 797 萬筆 judgments_meta 執行無索引 LIKE 全表掃描
                 if row:
                     c_id = row["case_id"] or ""
                     h_txt = row["h_text"] or ""

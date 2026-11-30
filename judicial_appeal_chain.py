@@ -147,7 +147,7 @@ class JudicialAppealChainEngine:
         n = str(no).strip() if no else ""
 
         if clean_case_id and not (y and w and n):
-            m = re.search(r'(?:(臺灣[^\s]+法院|最高法院|最高行政法院|臺[北中南高]等[行政]*法院)\s*)?(\d{2,3})\s*年(?:度)?\s*([^\s\d號字]+)\s*字第\s*(\d+)\s*號', clean_case_id)
+            m = re.search(r'(?:(臺灣[^\s]+法院|最高法院|最高行政法院|臺[北中南高]高等行政法院|智慧財產及商業法院)\s*)?(\d{2,3})\s*年(?:度)?\s*([^\s\d號字]+)\s*字第\s*(\d+)\s*號', clean_case_id)
             if m:
                 court = m.group(1) or court
                 y = m.group(2)
@@ -155,7 +155,7 @@ class JudicialAppealChainEngine:
                 n = m.group(4)
             else:
                 m_short = re.search(
-                    r'(?:(臺灣[^\s]+法院|最高法院|最高行政法院|臺[北中南高]等[行政]*法院|[A-Za-z]+)\s*)?(\d{2,3})\s*(?:年|年度)?\s*([^\s\d號字]+?)\s*(?:字)?\s*(?:第)?\s*(\d+)\s*(?:號)?',
+                    r'(?:(臺灣[^\s]+法院|最高法院|最高行政法院|臺[北中南高]高等行政法院|智慧財產及商業法院|[A-Za-z]+)\s*)?(\d{2,3})\s*(?:年度|年)?\s*([^\s\d號字]+?)\s*(?:字)?\s*(?:第)?\s*(\d+)\s*(?:號)?',
                     clean_case_id
                 )
                 if m_short:
@@ -221,7 +221,7 @@ class JudicialAppealChainEngine:
                 if w_clean != w:
                     word_candidates.append(w_clean)
                 if w_clean == "台上":
-                    word_candidates.extend(["台上大", "台上大四", "台抗", "台非"])
+                    word_candidates.extend(["台上大"])
                 elif w_clean == "台上大":
                     word_candidates.extend(["台上", "台上大四"])
                 elif "上更" in w_clean:
@@ -260,8 +260,17 @@ class JudicialAppealChainEngine:
             if raw_instances:
                 try:
                     inst_list = json.loads(raw_instances)
+                    if not isinstance(inst_list, list):
+                        inst_list = []
+                    seen_prior_cids = {cur_case_id} if cur_case_id else set()
                     for item in inst_list:
-                        p_cid = item.get("case_id", "")
+                        if not isinstance(item, dict):
+                            continue
+                        p_cid = str(item.get("case_id") or "").strip()
+                        if p_cid and p_cid in seen_prior_cids:
+                            continue
+                        if p_cid:
+                            seen_prior_cids.add(p_cid)
                         p_court = item.get("court", "")
                         p_role = item.get("role", "前審裁判")
                         p_snippet = item.get("snippet", "")

@@ -76,7 +76,7 @@ def _load_syllabus_data() -> Dict[str, Any]:
         return _CACHED_SYLLABUS
 
     candidates = [
-        DATA_DIR / "curriculum_syllabus.json",
+        Path(DATA_DIR) / "curriculum_syllabus.json",
         CODE_DIR / "data" / "curriculum_syllabus.json",
         PROJECT_ROOT / "curriculum_syllabus.json",
     ]
@@ -427,7 +427,7 @@ def get_all_cached_chapter_ids() -> Set[str]:
 def _find_authority_db_path() -> Optional[Path]:
     """搜尋 judicial_authority.db 實體路徑"""
     candidates = [
-        DATA_DIR / "judicial_authority.db",
+        Path(DATA_DIR) / "judicial_authority.db",
         PROJECT_ROOT / "judicial_authority.db",
         CODE_DIR / "judicial_authority.db",
     ]

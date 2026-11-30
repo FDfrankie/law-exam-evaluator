@@ -14,6 +14,9 @@ from __future__ import annotations
 
 import json
 import random
+import threading
+
+_LEGACY_SDK_LOCK = threading.Lock()
 import re
 import socket
 import time
@@ -246,7 +249,8 @@ def generate_content(
         except (TypeError, AttributeError):
             client = sdk_mod.Client(api_key=resolved_key)
     else:
-        sdk_mod.configure(api_key=resolved_key)
+        with _LEGACY_SDK_LOCK:
+            sdk_mod.configure(api_key=resolved_key)
         client = None
 
     models_to_try = config.get_gemini_models_to_try(primary_model)
@@ -324,15 +328,32 @@ def _strip_outer_fences(text: str) -> str:
 
 def _decode_first_json(text: str) -> Any:
     cleaned = _strip_outer_fences(text)
-    obj_idx = cleaned.find("{")
-    arr_idx = cleaned.find("[")
-    candidates = [idx for idx in (obj_idx, arr_idx) if idx != -1]
-    if not candidates:
-        raise ValueError("No JSON object '{' or array '[' found in response.")
-    start_idx = min(candidates)
     decoder = json.JSONDecoder()
-    parsed, _ = decoder.raw_decode(cleaned, start_idx)
-    return parsed
+    first_array = None
+    pos = 0
+    length = len(cleaned)
+    while pos < length:
+        obj_idx = cleaned.find("{", pos)
+        arr_idx = cleaned.find("[", pos)
+        cands = [idx for idx in (obj_idx, arr_idx) if idx != -1]
+        if not cands:
+            break
+        start_idx = min(cands)
+        try:
+            parsed, end_idx = decoder.raw_decode(cleaned, start_idx)
+            if isinstance(parsed, dict):
+                return parsed
+            if isinstance(parsed, list):
+                # Skip short citation markers like [1] or [2] when a dict/larger JSON follows
+                is_citation_marker = len(parsed) == 1 and isinstance(parsed[0], int)
+                if not is_citation_marker and first_array is None:
+                    first_array = parsed
+            pos = max(end_idx, start_idx + 1)
+        except json.JSONDecodeError:
+            pos = start_idx + 1
+    if first_array is not None:
+        return first_array
+    raise ValueError("No valid JSON object '{' or array '[' found in response.")
 
 
 def parse_json_response(

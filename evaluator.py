@@ -295,13 +295,40 @@ class LawExamEvaluator:
 
         if isinstance(result_json, list) and len(result_json) == 1 and isinstance(result_json[0], dict):
             result_json = result_json[0]
+        if not isinstance(result_json, dict):
+            result_json = {"error": "評分格式異常", "total_score": 0, "grade_level": "無法評定"}
+
+        # 校驗四維度分數區間 [0, 25] 並與總分對齊，避免 LLM 算術幻覺
+        dims = result_json.get("dimension_scores")
+        if isinstance(dims, dict) and dims:
+            clamped_sum = 0.0
+            valid_dim_cnt = 0
+            for dk, dv in list(dims.items()):
+                try:
+                    num = float(dv.get("score", 0) if isinstance(dv, dict) else dv)
+                    num = max(0.0, min(25.0, num))
+                    if isinstance(dv, dict):
+                        dv["score"] = round(num, 1)
+                    else:
+                        dims[dk] = round(num, 1)
+                    clamped_sum += num
+                    valid_dim_cnt += 1
+                except (TypeError, ValueError):
+                    continue
+            if valid_dim_cnt == 4:
+                reconciled_total = round(min(100.0, clamped_sum), 1)
+                if result_json.get("total_score") != reconciled_total:
+                    result_json["total_score"] = reconciled_total
+                    result_json["score_reconciled"] = True
 
         import time, uuid
         report_file = self.reports_dir / f"report_{int(time.time())}_{uuid.uuid4().hex[:8]}.json"
         if save_report:
             try:
-                with open(report_file, "w", encoding="utf-8") as f:
+                tmp_report = report_file.with_suffix(".json.tmp")
+                with open(tmp_report, "w", encoding="utf-8") as f:
                     json.dump(result_json, f, ensure_ascii=False, indent=2)
+                os.replace(tmp_report, report_file)
             except Exception as e_io:
                 logger.warning("儲存初始評分報告失敗: %s", e_io)
 
@@ -384,11 +411,14 @@ class LawExamEvaluator:
             if statute_probe_text:
                 result_json["statute_verification"] = _verify_statutes_in_text(statute_probe_text)
 
-        # 覆寫儲存已注入真實性核驗之報告
-        try:
-            with open(report_file, "w", encoding="utf-8") as f:
-                json.dump(result_json, f, ensure_ascii=False, indent=2)
-        except Exception as e_io:
-            logger.warning("覆寫評分報告失敗: %s", e_io)
+        # 僅於 save_report=True 時原子覆寫已注入真實性核驗之報告
+        if save_report:
+            try:
+                tmp_report = report_file.with_suffix(".json.tmp")
+                with open(tmp_report, "w", encoding="utf-8") as f:
+                    json.dump(result_json, f, ensure_ascii=False, indent=2)
+                os.replace(tmp_report, report_file)
+            except Exception as e_io:
+                logger.warning("覆寫評分報告失敗: %s", e_io)
 
         return result_json

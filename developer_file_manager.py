@@ -758,8 +758,10 @@ def execute_rename_file(old_path: Path, new_filename: str) -> Dict[str, Any]:
                         item["path"] = str(target_path)
                         updated = True
                 if updated:
-                    with open(manifest_path, "w", encoding="utf-8") as f_mf_out:
+                    tmp_mf = Path(manifest_path).with_suffix(".json.tmp")
+                    with open(tmp_mf, "w", encoding="utf-8") as f_mf_out:
                         json.dump(m_data, f_mf_out, ensure_ascii=False, indent=2)
+                    os.replace(tmp_mf, manifest_path)
             except Exception:
                 pass
 

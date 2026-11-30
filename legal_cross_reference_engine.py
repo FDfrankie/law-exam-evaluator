@@ -39,7 +39,7 @@ def _open_ro_sqlite(db_path: Path, timeout: float = 10.0) -> ClosingConnection:
     conn = sqlite3.connect(uri, uri=True, timeout=timeout, factory=ClosingConnection)
     try:
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA busy_timeout = 60000;")
+        conn.execute(f"PRAGMA busy_timeout = {int(max(1.0, float(timeout)) * 1000)};")
     except Exception:
         conn.close()
         raise
@@ -57,6 +57,7 @@ def parse_chinese_number(s: str) -> int:
         '壹': 1, '貳': 2, '參': 3, '肆': 4, '伍': 5, '陸': 6, '柒': 7, '捌': 8, '玖': 9
     }
     total = 0
+    s = s.replace('仟', '千').replace('佰', '百').replace('拾', '十')
     if '千' in s:
         parts = s.split('千', 1)
         total += (cn_map.get(parts[0], 1) if parts[0] else 1) * 1000
@@ -501,6 +502,8 @@ class LegalCrossReferenceEngine:
                 if len(results) >= limit:
                     break
 
+        if len(self._search_orders_cache) >= 256:
+            self._search_orders_cache.pop(next(iter(self._search_orders_cache)))
         self._search_orders_cache[cache_key] = results
         return results
 
@@ -754,6 +757,9 @@ class LegalCrossReferenceEngine:
                 art_pats = [f"第{clean_art}條", f"第 {clean_art} 條", f"_{clean_art}"]
                 if art_zhi != clean_art:
                     art_pats.extend([f"第{art_zhi}條", f"第 {art_zhi} 條"])
+                if "-" in clean_art:
+                    _base_no, _sub_no = clean_art.split("-", 1)
+                    art_pats.extend([f"第{_base_no}條之{_sub_no}", f"第 {_base_no} 條之 {_sub_no}"])
                 law_cands = [clean_law]
                 if clean_law == "中華民國憲法":
                     law_cands.append("憲法")
