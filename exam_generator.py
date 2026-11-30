@@ -227,7 +227,10 @@ class LawExamGenerator:
         current_q_index = 1
 
         for batch_num in range(total_batches):
-            this_batch_count = min(batch_size, count - len(all_questions))
+            remaining_needed = count - len(all_questions)
+            if remaining_needed <= 0:
+                break
+            this_batch_count = min(batch_size, remaining_needed)
             start_num = current_q_index
             end_num = current_q_index + this_batch_count - 1
 

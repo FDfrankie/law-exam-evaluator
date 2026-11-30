@@ -1961,11 +1961,12 @@ def get_subject_topics_taxonomy(subject_name: str) -> dict:
 
 
 
-    for k, v in CORE_ISSUES_TAXONOMY.items():
-
+    # 依鍵長度由長到短匹配（精確優先），避免「憲法訴訟法」被「憲法」截胡成為死碼
+    if subject_name in CORE_ISSUES_TAXONOMY:
+        return dict(CORE_ISSUES_TAXONOMY[subject_name])
+    for k in sorted(CORE_ISSUES_TAXONOMY.keys(), key=len, reverse=True):
         if k in subject_name or subject_name in k:
-
-            return v
+            return dict(CORE_ISSUES_TAXONOMY[k])
 
     # 針對沒有完全精確命中的科目進行語意匹配
 
@@ -6453,6 +6454,12 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                         sync_pending_widget_keys(["msel_drive_notes_scope"])
                         if "msel_drive_notes_scope" not in st.session_state:
                             st.session_state["msel_drive_notes_scope"] = []
+                        else:
+                            # 切換考科或性質篩選時，與 filtered_notes 取交集避免 StreamlitAPIException
+                            st.session_state["msel_drive_notes_scope"] = [
+                                x for x in (st.session_state.get("msel_drive_notes_scope") or [])
+                                if x in filtered_notes
+                            ]
 
                         selected_drive_notes = st.multiselect(
 
@@ -10033,9 +10040,11 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
 
                     for a in articles:
 
-                        st.markdown(f"**📖 【{a.get('law_name')} 第 {a.get('article_no')} 條】**")
+                        _h_clean_ano = normalize_article_no(a.get('article_no', ''))
+                        _h_ano_disp = f"第 {_h_clean_ano} 條" if _h_clean_ano else str(a.get('article_no', '')).strip()
+                        st.markdown(f"**📖 【{a.get('law_name')} {_h_ano_disp}】**")
 
-                        st.markdown(render_formatted_article_quote(a.get("content", ""), f"{a.get('law_name')} 第 {a.get('article_no')} 條"))
+                        st.markdown(render_formatted_article_quote(a.get("content", ""), f"{a.get('law_name')} {_h_ano_disp}"))
 
                         st.markdown("---")
 
@@ -13449,8 +13458,10 @@ elif app_mode == MODE_SUMMARIZER or any(k in app_mode for k in ["精鍊", "裁�
             if st.button("🔄 重新輸入字號", use_container_width=True, key="btn_reinput_hit"):
 
                 st.session_state["sum_citation_search"] = ""
-
+                st.session_state["citation_rev"] = int(st.session_state.get("citation_rev", 0)) + 1
                 st.session_state.pop("last_ai_sum_res", None)
+                st.session_state.pop("sum_input_title", None)
+                st.session_state.pop("sum_input_text", None)
 
                 st.rerun()
 
@@ -13524,19 +13535,20 @@ elif app_mode == MODE_SUMMARIZER or any(k in app_mode for k in ["精鍊", "裁�
 
             try:
 
-                if uploaded_doc_file.name.endswith(".txt"):
+                _up_name_l = uploaded_doc_file.name.lower()
+                if _up_name_l.endswith(".txt"):
 
-                    pasted_text = uploaded_doc_file.read().decode("utf-8", errors="ignore")
+                    pasted_text = uploaded_doc_file.getvalue().decode("utf-8", errors="ignore")
 
-                elif uploaded_doc_file.name.endswith(".docx"):
+                elif _up_name_l.endswith(".docx"):
 
-                    import docx
+                    import docx, io as _io_docx
 
-                    d = docx.Document(uploaded_doc_file)
+                    d = docx.Document(_io_docx.BytesIO(uploaded_doc_file.getvalue()))
 
                     pasted_text = "\n".join([p.text for p in d.paragraphs])
 
-                elif uploaded_doc_file.name.endswith(".pdf"):
+                elif _up_name_l.endswith(".pdf"):
 
                     from doc_parser import parse_document
 
@@ -15565,10 +15577,11 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
                     f_notes = [x for x in d_notes if sel_d_sub == "全部考科" or x["subject"] == sel_d_sub]
 
                     with c_ds2:
+                        if "sft_sel_n_idx" in st.session_state and int(st.session_state.get("sft_sel_n_idx") or 0) >= len(f_notes):
+                            st.session_state["sft_sel_n_idx"] = 0
+                        sel_n_idx = st.selectbox("選擇雲端筆記：", range(len(f_notes)), format_func=lambda i: f"【{f_notes[i]['subject']}】{f_notes[i]['filename']}", key="sft_sel_n_idx") if f_notes else 0
 
-                        sel_n_idx = st.selectbox("選擇雲端筆記：", range(len(f_notes)), format_func=lambda i: f"【{f_notes[i]['subject']}】{f_notes[i]['filename']}", key="sft_sel_n_idx")
-
-                    chosen_note = f_notes[sel_n_idx]
+                    chosen_note = f_notes[sel_n_idx] if (f_notes and 0 <= int(sel_n_idx) < len(f_notes)) else (f_notes[0] if f_notes else {"subject": "其他", "filename": "", "path": ""})
 
                     note_subject_hint = chosen_note["subject"]
 

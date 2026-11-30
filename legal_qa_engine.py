@@ -158,11 +158,12 @@ def calculate_severance_pay(
     capped_factor = min(base_factor, 6.0)
     severance_amount = round(capped_factor * monthly_wage, 2)
 
-    # 預告期間工資（勞動基準法第 16 條）
+    # 預告期間工資（勞動基準法第 16 條）：避免先四捨五入日薪再乘 30 造成 0.1 元短少，並精確判定滿 3 個月
     daily_wage = round(monthly_wage / 30.0, 2)
+    total_months_approx = years * 12.0 + months + (days / 30.0)
     notice_days = 0
     if not has_advance_notice:
-        if tenure_years < (3.0 / 12.0):
+        if total_months_approx < 3.0:
             notice_days = 0
         elif tenure_years < 1.0:
             notice_days = 10
@@ -170,7 +171,7 @@ def calculate_severance_pay(
             notice_days = 20
         else:
             notice_days = 30
-    notice_pay = round(daily_wage * notice_days, 2)
+    notice_pay = round((monthly_wage * notice_days) / 30.0, 2)
     total_due = round(severance_amount + notice_pay, 2)
 
     return {

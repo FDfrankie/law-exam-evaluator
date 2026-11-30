@@ -1608,21 +1608,27 @@ def parse_enactment_year_from_text(raw_text: str) -> str:
     if m_cn:
         cn_str = m_cn.group(1)
         val = 0
-        if '百' in cn_str:
-            parts = cn_str.split('百')
-            h = cn_nums.get(parts[0], 1) if parts[0] else 1
-            val += h * 100
-            rem = parts[1]
+        if '百' in cn_str or '十' in cn_str:
+            if '百' in cn_str:
+                parts = cn_str.split('百', 1)
+                h = cn_nums.get(parts[0], 1) if parts[0] else 1
+                val += h * 100
+                rem = parts[1].lstrip('零')
+            else:
+                rem = cn_str
+            if '十' in rem:
+                parts = rem.split('十', 1)
+                t = cn_nums.get(parts[0], 1) if parts[0] else 1
+                val += t * 10
+                u = cn_nums.get(parts[1].lstrip('零'), 0) if parts[1] else 0
+                val += u
+            elif rem:
+                val += cn_nums.get(rem, 0)
         else:
-            rem = cn_str
-        if '十' in rem:
-            parts = rem.split('十')
-            t = cn_nums.get(parts[0], 1) if parts[0] else 1
-            val += t * 10
-            u = cn_nums.get(parts[1], 0) if parts[1] else 0
-            val += u
-        elif rem:
-            val += cn_nums.get(rem, 0)
+            # 逐位中文數字，例如「一零八」-> 108
+            digits = "".join(str(cn_nums[ch]) for ch in cn_str if ch in cn_nums and cn_nums[ch] < 10)
+            if digits:
+                val = int(digits)
         if val > 0:
             return str(val)
     return ""
@@ -1762,11 +1768,13 @@ def get_moj_article_url(law_name: str, article_no: str) -> str:
     pcode = hist_info.get("pcode", "").strip()
 
     if pcode and clean_no:
-        return f"https://law.moj.gov.tw/LawClass/LawSingle.aspx?pcode={pcode}&flno={clean_no}"
+        qs = urllib.parse.urlencode({"pcode": pcode, "flno": clean_no})
+        return f"https://law.moj.gov.tw/LawClass/LawSingle.aspx?{qs}"
     elif pcode:
-        return f"https://law.moj.gov.tw/LawClass/LawAll.aspx?pcode={pcode}"
+        qs = urllib.parse.urlencode({"pcode": pcode})
+        return f"https://law.moj.gov.tw/LawClass/LawAll.aspx?{qs}"
     else:
-        encoded_name = urllib.parse.quote(law_name)
+        encoded_name = urllib.parse.quote(str(law_name or ""), safe="")
         return f"https://law.moj.gov.tw/Law/LawSearchLaw.aspx?keyword={encoded_name}"
 
 def get_ly_article_url(law_name: str, article_no: str) -> str:

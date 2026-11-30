@@ -143,16 +143,32 @@ def export_matrix_xlsx(df: pd.DataFrame) -> bytes:
         wb = openpyxl.Workbook()
         ws = wb.active
         ws.title = "裁判比較矩陣"
-        ws.append(list(df.columns))
+        def _clean_cell(val: Any) -> str:
+            if val is None or (isinstance(val, float) and pd.isna(val)):
+                return ""
+            s = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", str(val))
+            if s and s[0] in ("=", "+", "-", "@", "\t", "\r"):
+                s = "'" + s
+            return s
+
+        ws.append([_clean_cell(col) for col in df.columns])
         for row in df.itertuples(index=False, name=None):
-            ws.append([str(c or "") for c in row])
+            ws.append([_clean_cell(c) for c in row])
         buf = io.BytesIO()
         wb.save(buf)
         return buf.getvalue()
     except ImportError:
         pass
 
-    all_rows = [list(df.columns)] + [[str(c or "") for c in row] for row in df.itertuples(index=False, name=None)]
+    def _clean_xml_cell(val: Any) -> str:
+        if val is None or (isinstance(val, float) and pd.isna(val)):
+            return ""
+        s = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", str(val))
+        if s and s[0] in ("=", "+", "-", "@", "\t", "\r"):
+            s = "'" + s
+        return s
+
+    all_rows = [[_clean_xml_cell(col) for col in df.columns]] + [[_clean_xml_cell(c) for c in row] for row in df.itertuples(index=False, name=None)]
     sheet_rows = []
     for r_idx, row in enumerate(all_rows, 1):
         cells = []
