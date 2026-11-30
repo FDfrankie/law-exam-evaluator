@@ -109,7 +109,7 @@ COURT_NAME_PATTERN = (
 
 # 通用中華民國法規條文萃取正則（涵蓋六法與全部特別法、條例、規則、細則）
 UNIVERSAL_STATUTE_REGEX = re.compile(
-    r"([一-龥]{2,18}(?:憲法增修條文|憲法|施行法|訴訟法|法|條例|通則|規則|細則|辦法|準則))\s*第\s*([0-9\-]+(?:之[0-9]+)?)\s*條"
+    r"(?:中華民國)?(憲法增修條文|憲法訴訟法|民事訴訟法|刑事訴訟法|行政訴訟法|行政程序法|行政罰法|行政執行法|國家賠償法|勞動基準法|證券交易法|強制執行法|消費者保護法|公司法|票據法|保險法|海商法|民法|刑法|憲法|[一-龥]{2,16}(?:施行法|訴訟法|法|條例|通則|規則|細則|辦法|準則))\s*第\s*([0-9\-]+(?:之[0-9]+)?)\s*條(?:\s*之\s*([0-9]+))?"
 )
 
 
@@ -143,8 +143,12 @@ def evaluate_judgment_substance(
     # 1. 通用法條萃取（涵蓋特別法、條例、規則、細則）
     citations: List[str] = []
     seen_cits = set()
-    for law_n, art_no in UNIVERSAL_STATUTE_REGEX.findall(clean_text):
-        c_str = f"{law_n}第{art_no}條"
+    for raw_law_n, art_no, post_sub in UNIVERSAL_STATUTE_REGEX.findall(clean_text):
+        law_n = re.sub(r"^(?:依|依據|按|違反|適用|參照|準用|就|於|及|與|或)", "", raw_law_n).strip() or raw_law_n
+        norm_art = art_no.replace("之", "-")
+        if post_sub and "-" not in norm_art:
+            norm_art = f"{norm_art}-{post_sub}"
+        c_str = f"{law_n}第{norm_art}條"
         if c_str not in seen_cits:
             seen_cits.add(c_str)
             citations.append(c_str)

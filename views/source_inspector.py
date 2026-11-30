@@ -45,8 +45,16 @@ def normalize_source_item(raw: Dict[str, Any], idx: int = 1) -> Dict[str, Any]:
         "citation_copy": format_standard_citation({**raw, "kind": kind, "title": title}),
         "snippet": snippet,
         "full_text": full_text or snippet,
-        "official_url": str(raw.get("official_url") or "").strip(),
-        "verified": bool(raw.get("verified", True)),
+        "official_url": (
+            str(raw.get("official_url") or "").strip()
+            if str(raw.get("official_url") or "").strip().lower().startswith(("http://", "https://"))
+            else ""
+        ),
+        "verified": (
+            str(raw.get("verified")).strip().lower() not in ("false", "0", "no", "none", "")
+            if isinstance(raw.get("verified"), str)
+            else bool(raw.get("verified", True))
+        ),
     }
 
 

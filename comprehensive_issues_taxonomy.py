@@ -185,11 +185,13 @@ def get_all_issues_flat_for_subject(subject_query: str) -> Dict[str, str]:
                     if isinstance(sections, dict):
                         for sec_name, issues in sections.items():
                             if isinstance(issues, list):
-                                for iss in issues:
-                                    label = f"【{st_name}・{sec_name}】{iss[:30]}"
+                                for idx_i, iss in enumerate(issues, 1):
+                                    base_lbl = f"【{st_name}・{sec_name}】{iss[:30]}"
+                                    label = base_lbl if base_lbl not in flat_map else f"{base_lbl} ({idx_i})"
                                     flat_map[label] = f"【{ch_name} / {sec_name}】{iss}"
                     elif isinstance(sections, list):
-                        for iss in sections:
-                            label = f"【{st_name}・{ch_name}】{iss[:30]}"
+                        for idx_i, iss in enumerate(sections, 1):
+                            base_lbl = f"【{st_name}・{ch_name}】{iss[:30]}"
+                            label = base_lbl if base_lbl not in flat_map else f"{base_lbl} ({idx_i})"
                             flat_map[label] = f"【{ch_name}】{iss}"
     return flat_map

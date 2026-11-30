@@ -38,7 +38,9 @@ def render_study_timer_widget(
     """Render a zero-rerun client-side exam countdown + 25/5 Pomodoro timer in HTML/JS."""
     if not default_exam_date:
         default_exam_date = _next_aug_first_saturday()
+    import json as _json
     safe_date = _html.escape(default_exam_date, quote=True)
+    safe_date_js = _json.dumps(str(default_exam_date))
     widget_html = f"""
 <!DOCTYPE html>
 <html lang="zh-Hant">
@@ -121,7 +123,7 @@ def render_study_timer_widget(
   }} catch (e) {{}}
 
   function updateCountdown() {{
-    var v = dateInput.value || "{safe_date}";
+    var v = dateInput.value || {safe_date_js};
     try {{ localStorage.setItem(STORAGE_DATE_KEY, v); }} catch (e) {{}}
     var now = new Date();
     var todayMid = new Date(now.getFullYear(), now.getMonth(), now.getDate());

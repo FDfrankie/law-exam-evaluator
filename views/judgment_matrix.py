@@ -114,8 +114,17 @@ def build_judgment_matrix_df(judgments: List[Dict[str, Any]], use_llm: bool = Fa
     return pd.DataFrame(rows, columns=MATRIX_COLUMNS)
 
 
+def _escape_csv_cell(val: Any) -> Any:
+    if isinstance(val, str) and val and val[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + val
+    return val
+
+
 def export_matrix_csv(df: pd.DataFrame) -> bytes:
-    return df.to_csv(index=False).encode("utf-8-sig")
+    safe_df = df.copy()
+    for col in safe_df.columns:
+        safe_df[col] = safe_df[col].map(_escape_csv_cell)
+    return safe_df.to_csv(index=False).encode("utf-8-sig")
 
 
 def _col_letter(idx_1based: int) -> str:

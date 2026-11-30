@@ -479,10 +479,6 @@ def get_law_articles(law_name: str) -> List[Dict[str, Any]]:
     if target_alias and target_alias in law_map:
         return law_map[target_alias]
         
-    for k in law_map:
-        if len(clean_name) >= 2 and (clean_name in k or k in clean_name):
-            return law_map[k]
-
     reg_map = meta.get("regulations_map", {})
     for parent_l, ords in reg_map.items():
         for ord_item in ords:
@@ -502,14 +498,26 @@ def get_law_articles(law_name: str) -> List[Dict[str, Any]]:
     if chorder_arts:
         return chorder_arts
 
+    # 最後才做模糊子字串匹配，避免「證券交易法施行細則」被母法「證券交易法」截胡
+    for k in sorted(law_map.keys(), key=len, reverse=True):
+        if len(clean_name) >= 2 and (clean_name in k or k in clean_name):
+            return law_map[k]
+
     return []
 
 def normalize_article_no(ano_str: str) -> str:
-    """標準化條號字串，例如 '第 184 條' -> '184', '第 10-1 條' -> '10-1', '第 10 之 1 條' -> '10-1'"""
+    """標準化條號字串，例如 '第 184 條' -> '184', '第 10-1 條' -> '10-1', '第１８４－１條第1項' -> '184-1'"""
+    import unicodedata
     if not ano_str:
         return ""
-    clean = re.sub(r'[第條\s]', '', str(ano_str))
-    clean = clean.replace('之', '-')
+    raw = unicodedata.normalize("NFKC", str(ano_str)).strip()
+    # 剔除「第X項 / 第X款 / 第X目」尾綴
+    raw = re.sub(r'第\s*[\d一二三四五六七八九十百零]+\s*[項款目].*$', '', raw)
+    # 轉換「第 185 條之 3」或「185條之3」為「185-3」
+    raw = re.sub(r'條\s*之\s*', '-', raw)
+    clean = re.sub(r'[第條\s]', '', raw)
+    clean = clean.replace('之', '-').replace('－', '-').replace('—', '-')
+    clean = re.sub(r'-+', '-', clean).strip('-')
     return clean
 
 def is_case_citation_query(kw: str) -> bool:
@@ -1659,13 +1667,20 @@ def is_article_in_history_entry(art_no: str, entry_text: str) -> bool:
     if not clean_no:
         return False
         
-    # 1. 獨立條號直接邊界匹配：例如「修正第10條條文」或「修正第 10 條」，前後嚴禁有數字、之、連字號
-    direct_pat = rf'(?<![之\d\-])第\s*{re.escape(clean_no)}\s*條(?![之\d\-])'
+    # 1. 獨立條號直接邊界匹配：相容「第185-3條」「第185條之3」「第185之3條」，前後嚴禁有數字、之、連字號
+    if '-' in clean_no:
+        _base_p, _sub_p = clean_no.split('-', 1)
+        direct_pat = rf'(?<![之\d\-])第\s*{re.escape(_base_p)}\s*(?:[-之]\s*{re.escape(_sub_p)}\s*條|條\s*之\s*{re.escape(_sub_p)})(?![之\d\-])'
+    else:
+        direct_pat = rf'(?<![之\d\-])第\s*{re.escape(clean_no)}\s*條(?![之\d\-])'
     if re.search(direct_pat, entry_text):
         return True
 
-    # 2. 匹配條號列舉區塊：例如「修正第 1007、1008...條」
-    article_blocks = re.findall(r'第\s*([^條]+?)\s*條', entry_text)
+    # 2. 匹配條號列舉區塊（完整保留「條後之枝條」如「第 185 條之 3」，避免主條誤報或枝條漏報）
+    article_blocks = [
+        re.sub(r"\s*之\s*", "-", f"{m.group(1)}{m.group(2) or ''}")
+        for m in re.finditer(r'第\s*([^條]+?)\s*條((?:\s*之\s*\d+)+)?', entry_text)
+    ]
     for block in article_blocks:
         tokens = re.split(r'[、，,\s及與]+', block)
         for token in tokens:
@@ -2201,7 +2216,7 @@ def format_legal_article_text(text: str) -> str:
         return ""
     t = text.replace('\r\n', '\n').replace('\r', '\n').strip()
     # 款項分離
-    t = re.sub(r'(?<=[。；:：\n])\s*(?=[一二三四五六七八九十百]+[、\s])', '\n    ', t)
+    t = re.sub(r'(?<=[。；:：\n])\s*([一二三四五六七八九十百]+、)', r'\n    \1', t)
     # 目分離
     t = re.sub(r'(?<=[。；:：\n])\s*(?=[（(][一二三四五六七八九十百]+[)）])', '\n        ', t)
     return t

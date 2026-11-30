@@ -145,6 +145,15 @@ def _init_legal_doc() -> docx.Document:
     font = style.font
 
     font.name = 'Microsoft JhengHei'
+    try:
+        rPr = style.element.get_or_add_rPr()
+        rFonts = rPr.rFonts
+        if rFonts is None:
+            rFonts = OxmlElement('w:rFonts')
+            rPr.append(rFonts)
+        rFonts.set(qn('w:eastAsia'), 'Microsoft JhengHei')
+    except Exception:
+        pass
 
     font.size = Pt(11)
 
@@ -1740,7 +1749,7 @@ def export_mcq_exam_docx(
 
             p_res.paragraph_format.space_after = Pt(6)
 
-            if u_ans == c_ans:
+            if u_ans and c_ans and u_ans == c_ans:
 
                 r_ans = p_res.add_run(f"✅ 考生作答：({u_ans}) ➔ 正確！")
 

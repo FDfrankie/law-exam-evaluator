@@ -484,9 +484,9 @@ except Exception:
 
     LEGAL_CONSULTATION_DOMAINS = {}
 
-    USER_STANDPOINTS = {}
+    USER_STANDPOINTS = []
 
-    OUTPUT_MODES = {}
+    OUTPUT_MODES = []
 
     QUERY_TYPES = {}
 
@@ -4193,7 +4193,7 @@ def render_judgements_ingest_view():
 
                 if cached_jlist:
 
-                    batch_count = st.slider("選擇自動下載入庫筆數：", min_value=1, max_value=min(100, len(cached_jlist)), value=min(10, len(cached_jlist)), key="sli_jlist_batch")
+                    batch_count = 1 if len(cached_jlist) <= 1 else st.slider("選擇自動下載入庫筆數：", min_value=1, max_value=min(100, len(cached_jlist)), value=min(10, len(cached_jlist)))
 
                     if st.button(f"🚀 自動批次下載前 {batch_count} 筆裁判全文入庫", type="primary", use_container_width=True, key="btn_batch_jlist_ingest"):
 
@@ -4701,7 +4701,7 @@ def get_realtime_database_stats() -> dict:
     try:
         db_path = get_db_path()
         if os.path.exists(db_path) and os.path.getsize(db_path) > 4096:
-            uri = f"file:///{Path(db_path).resolve().as_posix()}?mode=ro"
+            uri = f"{Path(db_path).resolve().as_uri()}?mode=ro"
             conn = sqlite3.connect(uri, uri=True, timeout=5.0)
             try:
                 cur = conn.cursor()
@@ -10605,6 +10605,8 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                                 filtered_ord_arts = all_ord_arts
                             page_sz = 25
                             total_pgs = max(1, (len(filtered_ord_arts) + page_sz - 1) // page_sz)
+                            if f"ord_pg_{ao_i}" in st.session_state and int(st.session_state[f"ord_pg_{ao_i}"] or 1) > total_pgs:
+                                st.session_state[f"ord_pg_{ao_i}"] = 1
                             cur_pg = st.number_input("頁碼：", min_value=1, max_value=total_pgs, value=1, step=1, key=f"ord_pg_{ao_i}") if total_pgs > 1 else 1
                             start_i = (int(cur_pg) - 1) * page_sz
                             with st.container(height=300):
@@ -12643,7 +12645,7 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
 
             if "qa_generated_notice" in st.session_state:
 
-                st.text_area("存證信函草稿內文（可直接複製）：", value=st.session_state["qa_generated_notice"], height=260, key="txt_area_notice_out")
+                st.text_area("存證信函草稿內文（可直接複製）：", value=st.session_state["qa_generated_notice"], height=260, key=f"txt_area_notice_out_{st.session_state.get('qa_notice_rev', 0)}")
 
                 c_dl_txt, c_dl_doc, c_dl_pdf = st.columns(3)
 
@@ -14022,13 +14024,11 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
         search_kw = st.text_input(
             "3. 搜尋條號（如 184、19、64、759-1）或條文關鍵字：",
             value=default_kw,
-            key="six_codes_search_kw_input",
+            key=f"six_codes_search_kw_input_{st.session_state.get('six_codes_kw_rev', 0)}",
         )
         parent_candidate = ""
         if "selected_law" in locals() and selected_law:
             if "專利" in selected_law: parent_candidate = "專利法"
-            elif "商標" in selected_law: parent_candidate = "商標法"
-
             elif "商標" in selected_law: parent_candidate = "商標法"
 
             elif "著作" in selected_law: parent_candidate = "著作權法"

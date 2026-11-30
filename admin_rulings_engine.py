@@ -664,15 +664,21 @@ def get_admin_rulings_for_article(
     all_rulings = get_all_administrative_rulings()
     
     matched = []
-    ano_re = re.compile(rf'第\s*{re.escape(clean_no)}\s*條(?![之\d])')
-    range_re = re.compile(r'第\s*(\d+)\s*(?:至|～|-)\s*(\d+)\s*條')
+    if '-' in clean_no:
+        _b, _s = clean_no.split('-', 1)
+        ano_re = re.compile(rf'第\s*{re.escape(_b)}\s*(?:[-之]\s*{re.escape(_s)}\s*條|條\s*之\s*{re.escape(_s)})(?![之\d\-])')
+    else:
+        ano_re = re.compile(rf'第\s*{re.escape(clean_no)}\s*條(?![之\d\-])')
+    # 嚴格排除連字號 '-'，避免枝條「第1-3條」被誤當範圍 1..3 命中第 2 條
+    range_re = re.compile(r'第\s*(\d+)\s*(?:至|～|~|到)\s*第?\s*(\d+)\s*條')
     clean_no_int = int(clean_no) if clean_no.isdigit() else None
 
     for r in all_rulings:
-        r_law = r.get("law_name", "")
-        r_clean_no = str(r.get("article_no_clean", ""))
+        r_law = str(r.get("law_name") or "").strip()
+        r_clean_no = str(r.get("article_no_clean") or "").strip()
         r_cited = r.get("articles_cited", [])
-        
+        if not r_law or not law_name:
+            continue
         is_law_match = (r_law == law_name or r_law in law_name or law_name in r_law)
         if not is_law_match:
             continue
