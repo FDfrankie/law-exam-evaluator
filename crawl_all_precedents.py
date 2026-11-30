@@ -138,7 +138,7 @@ class PrecedentCrawlerPipeline:
     def _get_conn(self) -> sqlite3.Connection:
         conn = sqlite3.connect(str(self.db_path), timeout=30.0)
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode = WAL;")
+        conn.execute("PRAGMA busy_timeout = 10000;")
         conn.execute("PRAGMA synchronous = NORMAL;")
         return conn
 
@@ -628,24 +628,23 @@ class PrecedentCrawlerPipeline:
     # FTS5 全文檢索索引重構
     # =========================================================================
     def rebuild_fts_index(self):
-        """重建 FTS5 虛擬表以支援毫秒級檢索"""
+        """重建 6 欄獨立 FTS5 虛擬表，與 authority_engine.py 統一 Schema"""
         with self._get_conn() as conn:
-            # 使用 FTS5 external content 表官方標準指令 rebuild
-            try:
-                conn.execute("INSERT INTO precedents_fts(precedents_fts) VALUES('rebuild');")
-            except Exception:
-                conn.execute("DROP TABLE IF EXISTS precedents_fts;")
-                conn.execute("""
-                    CREATE VIRTUAL TABLE precedents_fts USING fts5(
-                        precedent_id,
-                        holding,
-                        full_text,
-                        laws_cited,
-                        content='precedents',
-                        content_rowid='rowid'
-                    );
-                """)
-                conn.execute("INSERT INTO precedents_fts(precedents_fts) VALUES('rebuild');")
+            conn.execute("DROP TABLE IF EXISTS precedents_fts;")
+            conn.execute("""
+                CREATE VIRTUAL TABLE precedents_fts USING fts5(
+                    id UNINDEXED,
+                    case_no,
+                    title,
+                    holding,
+                    reasoning,
+                    laws_cited
+                );
+            """)
+            conn.execute("""
+                INSERT INTO precedents_fts(id, case_no, title, holding, reasoning, laws_cited)
+                SELECT id, precedent_id, precedent_id, holding, full_text, laws_cited FROM precedents;
+            """)
             conn.commit()
 
     # =========================================================================

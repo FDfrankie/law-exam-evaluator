@@ -4,16 +4,40 @@ import json
 import html as _html
 from typing import Any, Callable, Dict, List, Optional
 import streamlit as st
-import streamlit.components.v1 as components
 
 from ui.navigation import navigate_to
 
 
+def _render_html_iframe(html_content: str, height: int) -> None:
+    """Render trusted HTML/JS widget in an iframe via st.iframe (with fallback for older Streamlit)."""
+    if hasattr(st, "iframe"):
+        st.iframe(html_content, height=height)
+    else:
+        import streamlit.components.v1 as components
+        components.html(html_content, height=height)
+
+
+def _next_aug_first_saturday() -> str:
+    from datetime import date, timedelta
+    today = date.today()
+    yr = today.year
+    d = date(yr, 8, 1)
+    while d.weekday() != 5:
+        d += timedelta(days=1)
+    if d <= today:
+        d = date(yr + 1, 8, 1)
+        while d.weekday() != 5:
+            d += timedelta(days=1)
+    return d.isoformat()
+
+
 def render_study_timer_widget(
-    default_exam_date: str = "2026-08-01",
+    default_exam_date: Optional[str] = None,
     height: int = 168,
 ) -> None:
     """Render a zero-rerun client-side exam countdown + 25/5 Pomodoro timer in HTML/JS."""
+    if not default_exam_date:
+        default_exam_date = _next_aug_first_saturday()
     safe_date = _html.escape(default_exam_date, quote=True)
     widget_html = f"""
 <!DOCTYPE html>
@@ -174,7 +198,7 @@ def render_study_timer_widget(
 </body>
 </html>
 """
-    components.html(widget_html, height=height)
+    _render_html_iframe(widget_html, height=height)
 
 
 def render_exam_pacing_timer(
@@ -287,7 +311,7 @@ def render_exam_pacing_timer(
 </body>
 </html>
 """
-    components.html(pace_html, height=height)
+    _render_html_iframe(pace_html, height=height)
 
 
 def build_wrong_mcq_retry_exam(
@@ -308,12 +332,13 @@ def build_wrong_mcq_retry_exam(
         opts = q_data.get("options") or item.get("options") or {}
         if isinstance(opts, list):
             opts = {chr(ord("A") + i): str(v) for i, v in enumerate(opts)}
-        c_ans = str(
+        raw_ans = (
             item.get("correct_answer")
             or q_data.get("answer")
             or q_data.get("correct_answer")
-            or "A"
-        ).strip().upper()
+            or ""
+        )
+        c_ans = str(raw_ans).strip().upper()
         q_entry = {
             "question_no": idx,
             "category": item.get("subject") or q_data.get("category") or "錯題特訓",
@@ -454,12 +479,15 @@ def render_wrong_mcq_notebook_panel(
             st.write(q_text)
             opts = item.get("options") or {}
             if isinstance(opts, dict) and opts:
-                for opt_k in ["A", "B", "C", "D"]:
-                    if opt_k in opts:
-                        st.markdown(f"- **({opt_k})** {opts[opt_k]}")
+                ordered_keys = [k for k in ["A", "B", "C", "D"] if k in opts] + [
+                    k for k in opts if k not in ("A", "B", "C", "D")
+                ]
+                for opt_k in ordered_keys:
+                    st.markdown(f"- **({opt_k})** {opts[opt_k]}")
             u_ch = item.get("user_choice") or "未作答"
             c_ch = item.get("correct_answer") or ""
-            st.markdown(f"上次選答：**({u_ch})** ｜ 正確答案：**({c_ch})** ｜ 關聯法條：`{item.get('law_cited') or '無標註'}`")
+            c_disp = f"**({c_ch})**" if c_ch else "**未提供**"
+            st.markdown(f"上次選答：**({u_ch})** ｜ 正確答案：{c_disp} ｜ 關聯法條：`{item.get('law_cited') or '無標註'}`")
             if item.get("explanation"):
                 st.info(f"**詳細解析：**\n{item['explanation']}")
 

@@ -177,9 +177,9 @@ class CaseCitationVerifier:
         citations = []
         seen_spans = set()
 
-        # Pattern A: 憲法法庭判決 / 裁定
+        # Pattern A: 憲法法庭判決 / 裁定 / 暫時處分裁定
         p_const = re.compile(
-            r'(?:憲法法庭\s*)?([0-9\uff10-\uff19]+)\s*年\s*(憲[判裁]|憲審)\s*字\s*第?\s*([0-9\uff10-\uff19]+)\s*號(?:\s*判決|\s*裁定)?'
+            r'(?:憲法法庭\s*)?([0-9\uff10-\uff19]+)\s*年\s*(憲[判裁]|憲暫裁|憲審)\s*字\s*第?\s*([0-9\uff10-\uff19]+)\s*號(?:\s*判決|\s*裁定)?'
         )
         for m in p_const.finditer(text):
             span = m.span()
@@ -361,6 +361,16 @@ class CaseCitationVerifier:
         w = str(cit.get("word", "")).strip()
         n = str(cit.get("no", "")).strip()
 
+        # 空輸入／非案號字串防護：既無年度亦無號數者，一律視為未核驗，禁止進入後續比對繞過
+        if not y and not n:
+            result["is_verified"] = False
+            result["match_source"] = "UNVERIFIED_HALLUCINATION"
+            result["warning"] = (
+                f"⚠️【查無實體判決警示】輸入內容「{cit.get('raw')}」未包含有效司法年度或字號，"
+                "無法通過實體裁判防偽核驗，請勿直接援引於國考答卷。"
+            )
+            return result
+
         # ---------------------------------------------------------------------
         # 檢驗情境 0: 最高法院庭長法官聯席會議決議 (RESOLUTION)
         # ---------------------------------------------------------------------
@@ -397,38 +407,57 @@ class CaseCitationVerifier:
         if category == "CONSTITUTIONAL":
             const_map = self._get_const_file_map()
             for fn, fp in const_map.items():
-                if y in fn and w in fn:
-                    m_fn_no = re.search(r'第?(\d+)號', fn)
-                    if m_fn_no and m_fn_no.group(1) == n:
-                        try:
-                            with open(fp, "r", encoding="utf-8") as c_fh:
-                                c_data = json.load(c_fh)
-                                result["is_verified"] = True
-                                result["match_source"] = "CONSTITUTIONAL_CORPUS"
-                                result["case_id"] = c_data.get("case_no") or f"憲法法庭 {y} 年{w}字第 {n} 號判決"
-                                result["title"] = c_data.get("title", "")
-                                result["holding"] = c_data.get("holding") or c_data.get("main_text", "")
-                                result["date"] = c_data.get("date", "")
-                                result["official_url"] = f"https://cons.judicial.gov.tw/docdata.aspx?fid=38&id={urllib.parse.quote(result['case_id'])}"
-                                return result
-                        except Exception as exc:
-                            logger.warning("Constitutional corpus file read failed (%s): %s", fp, exc)
+                m_fn_yr = re.search(r'(?<!\d)(\d{1,3})\s*年', fn)
+                m_fn_no = re.search(r'第?\s*(\d+)\s*號', fn)
+                if (
+                    m_fn_yr and m_fn_yr.group(1) == y
+                    and w and w in fn
+                    and m_fn_no and m_fn_no.group(1) == n
+                ):
+                    try:
+                        with open(fp, "r", encoding="utf-8") as c_fh:
+                            c_data = json.load(c_fh)
+                            result["is_verified"] = True
+                            result["match_source"] = "CONSTITUTIONAL_CORPUS"
+                            result["case_id"] = c_data.get("case_no") or f"憲法法庭 {y} 年{w}字第 {n} 號判決"
+                            result["title"] = c_data.get("title", "")
+                            result["holding"] = c_data.get("holding") or c_data.get("main_text", "")
+                            result["date"] = c_data.get("date", "")
+                            result["official_url"] = c_data.get("source_url") or c_data.get("data_url") or "https://cons.judicial.gov.tw/"
+                            return result
+                    except Exception as exc:
+                        logger.warning("Constitutional corpus file read failed (%s): %s", fp, exc)
 
             if self.authority_db_path.exists():
                 try:
                     with _open_ro_sqlite(self.authority_db_path, timeout=30.0) as a_conn:
-                        row = a_conn.execute(
-                            "SELECT case_no, title, holding, reasoning, date FROM authority_records WHERE category = 'CONSTITUTIONAL' AND case_no LIKE ? AND (case_no LIKE ? OR case_no LIKE ?) LIMIT 1",
+                        cand_rows = a_conn.execute(
+                            "SELECT case_no, title, holding, reasoning, date, extra_meta FROM authority_records "
+                            "WHERE category = 'CONSTITUTIONAL' AND case_no LIKE ? AND (case_no LIKE ? OR case_no LIKE ?) LIMIT 50",
                             (f"%{y}%", f"%第{n}號%", f"%第 {n} 號%")
-                        ).fetchone()
-                        if row:
+                        ).fetchall()
+                        for row in cand_rows:
+                            c_no = row["case_no"] or ""
+                            if not re.search(rf"(?<!\d){re.escape(y)}\s*年", c_no):
+                                continue
+                            if not re.search(rf"第\s*{re.escape(n)}\s*號", c_no):
+                                continue
+                            if w and w not in c_no:
+                                continue
+                            src_url = ""
+                            try:
+                                meta = json.loads(row["extra_meta"] or "{}")
+                                if isinstance(meta, dict):
+                                    src_url = str(meta.get("source_url") or "").strip()
+                            except Exception:
+                                pass
                             result["is_verified"] = True
                             result["match_source"] = "AUTHORITY_DB_CONSTITUTIONAL"
-                            result["case_id"] = row["case_no"]
+                            result["case_id"] = c_no
                             result["title"] = row["title"] or ""
                             result["holding"] = row["holding"] or row["reasoning"] or ""
                             result["date"] = row["date"] or ""
-                            result["official_url"] = f"https://cons.judicial.gov.tw/"
+                            result["official_url"] = src_url or "https://cons.judicial.gov.tw/"
                             return result
                 except Exception as exc:
                     logger.warning("Authority DB CONSTITUTIONAL lookup failed: %s", exc)
@@ -449,7 +478,7 @@ class CaseCitationVerifier:
                         result["title"] = c_data.get("title", "")
                         result["holding"] = c_data.get("holding") or c_data.get("main_text", "")
                         result["date"] = c_data.get("date", "")
-                        result["official_url"] = f"https://cons.judicial.gov.tw/docdata.aspx?fid=100&id={n}"
+                        result["official_url"] = c_data.get("source_url") or c_data.get("data_url") or "https://cons.judicial.gov.tw/"
                         return result
                 except Exception as exc:
                     logger.warning("Interpretation corpus file read failed (%s): %s", target_fn, exc)
@@ -457,18 +486,29 @@ class CaseCitationVerifier:
             if self.authority_db_path.exists():
                 try:
                     with _open_ro_sqlite(self.authority_db_path, timeout=30.0) as a_conn:
-                        row = a_conn.execute(
-                            "SELECT case_no, title, holding, reasoning, date FROM authority_records WHERE category = 'CONSTITUTIONAL' AND (case_no LIKE ? OR case_no LIKE ?) LIMIT 1",
+                        rows = a_conn.execute(
+                            "SELECT case_no, title, holding, reasoning, date, extra_meta FROM authority_records "
+                            "WHERE category = 'CONSTITUTIONAL' AND (case_no LIKE ? OR case_no LIKE ?) LIMIT 10",
                             (f"%釋字第{n}號%", f"%釋字第 {n} 號%")
-                        ).fetchone()
-                        if row:
+                        ).fetchall()
+                        for row in rows:
+                            c_no = row["case_no"] or ""
+                            if n and not re.search(rf"釋字第\s*{re.escape(n)}\s*號", c_no):
+                                continue
+                            src_url = ""
+                            try:
+                                meta = json.loads(row["extra_meta"] or "{}")
+                                if isinstance(meta, dict):
+                                    src_url = str(meta.get("source_url") or meta.get("data_url") or "").strip()
+                            except Exception:
+                                pass
                             result["is_verified"] = True
                             result["match_source"] = "AUTHORITY_DB_INTERPRETATION"
-                            result["case_id"] = row["case_no"]
+                            result["case_id"] = c_no
                             result["title"] = row["title"] or ""
                             result["holding"] = row["holding"] or row["reasoning"] or ""
                             result["date"] = row["date"] or ""
-                            result["official_url"] = f"https://cons.judicial.gov.tw/docdata.aspx?fid=100&id={n}"
+                            result["official_url"] = src_url or "https://cons.judicial.gov.tw/"
                             return result
                 except Exception as exc:
                     logger.warning("Authority DB INTERPRETATION lookup failed: %s", exc)
@@ -504,24 +544,24 @@ class CaseCitationVerifier:
         # 檢驗情境 D: 判例精選庫與最高法院決議/大法庭（嚴格防偽比對）
         # ---------------------------------------------------------------------
         def is_exact_case_match(target_str: str) -> bool:
-            """精確驗證案號之年度與字號，嚴格防止數字子字串誤命中 (如 1 誤中 1234)"""
-            if not target_str:
+            """精確驗證案號之年度、字軌與案號，嚴格禁止空欄位跳過與子字串誤命中"""
+            if not target_str or not y or not n:
                 return False
-            if y and y not in target_str:
+            if not re.search(rf"(?<!\d){re.escape(y)}(?!\d)", target_str):
                 return False
-            if n:
-                m = re.search(r'(?:第|\s|^)(\d+)\s*號', target_str)
-                if m:
-                    if m.group(1) != n:
-                        return False
-                else:
-                    m2 = re.search(r'(\d+)\s*(?:號)?$', target_str)
-                    if m2 and m2.group(1) != n:
-                        return False
+            m_no = re.search(r'(?:第|\s)(\d+)\s*號', target_str) or re.search(r'(?<!\d)(\d+)\s*(?:號)?$', target_str)
+            if not m_no or m_no.group(1) != n:
+                return False
             if w:
                 w_clean = re.sub(r'字$', '', w).strip()
-                if w_clean not in target_str and w not in target_str:
-                    return False
+                m_w = re.search(r'(?:\d{1,3})\s*年(?:度)?\s*([^\d\s，。；:：\(\)\uff08\uff09]+?)\s*(?:字|第)', target_str)
+                if m_w:
+                    target_w = re.sub(r'字$', '', m_w.group(1)).strip()
+                    if target_w != w_clean:
+                        return False
+                else:
+                    if not re.search(rf"(?:年度|年|(?<!\d){re.escape(y)})\s*{re.escape(w_clean)}(?:字|第|\s|$)", target_str):
+                        return False
             return True
 
         precs = self._get_precedents_catalog()
@@ -548,7 +588,7 @@ class CaseCitationVerifier:
                     exact_p3 = f"%{y}%{n}號%"
                     p_rows = a_conn.execute(
                         "SELECT case_no, precedent_id, court, title, holding, reasoning, laws_cited, source_url "
-                        "FROM precedents WHERE (case_no LIKE ? OR case_no LIKE ? OR case_no LIKE ? OR precedent_id LIKE ? OR precedent_id LIKE ?) LIMIT 5",
+                        "FROM precedents WHERE (case_no LIKE ? OR case_no LIKE ? OR case_no LIKE ? OR precedent_id LIKE ? OR precedent_id LIKE ?) LIMIT 50",
                         (exact_p1, exact_p2, exact_p3, exact_p1, exact_p2)
                     ).fetchall()
                     for r_cand in p_rows:
@@ -565,13 +605,20 @@ class CaseCitationVerifier:
                             return result
 
                     auth_rows = a_conn.execute(
-                        "SELECT case_no, court, title, holding, reasoning, laws_cited "
-                        "FROM authority_records WHERE case_no LIKE ? AND (case_no LIKE ? OR case_no LIKE ? OR case_no LIKE ?) LIMIT 5",
+                        "SELECT case_no, court, title, holding, reasoning, laws_cited, extra_meta "
+                        "FROM authority_records WHERE case_no LIKE ? AND (case_no LIKE ? OR case_no LIKE ? OR case_no LIKE ?) LIMIT 50",
                         (f"%{y}%", exact_p1, exact_p2, exact_p3)
                     ).fetchall()
                     for auth_row in auth_rows:
                         c_no = auth_row["case_no"] or ""
                         if is_exact_case_match(c_no):
+                            src_url = ""
+                            try:
+                                meta = json.loads(auth_row["extra_meta"] or "{}")
+                                if isinstance(meta, dict):
+                                    src_url = str(meta.get("source_url") or "").strip()
+                            except Exception:
+                                pass
                             result["is_verified"] = True
                             result["match_source"] = "AUTHORITY_DB_RECORDS"
                             result["case_id"] = c_no
@@ -579,7 +626,7 @@ class CaseCitationVerifier:
                             result["title"] = auth_row["title"] or ""
                             result["holding"] = auth_row["holding"] or auth_row["reasoning"] or ""
                             result["laws_cited"] = auth_row["laws_cited"] or ""
-                            result["official_url"] = self.build_official_judicial_url(result["case_id"])
+                            result["official_url"] = self.build_official_judicial_url(result["case_id"], source_url=src_url)
                             return result
             except Exception as exc:
                 logger.warning("Authority DB precedent/record lookup failed: %s", exc)
@@ -601,14 +648,14 @@ class CaseCitationVerifier:
         )
         return result
 
-    def build_official_judicial_url(self, case_id: str, jid: str = "") -> str:
+    def build_official_judicial_url(self, case_id: str, jid: str = "", source_url: str = "") -> str:
+        src_clean = str(source_url or "").strip()
+        if src_clean.startswith("https://") and "qryresultlst.aspx?q=%" not in src_clean:
+            return src_clean
         jid_clean = re.sub(r"\s+", "", str(jid or "")).strip()
         if jid_clean and "," in jid_clean and len(jid_clean.split(",")) >= 4:
             return f"https://judgment.judicial.gov.tw/FJUD/data.aspx?ty=JD&id={jid_clean}"
-        clean_cid = re.sub(r"\(.*?\)|（.*?）", "", str(case_id or "")).strip()
-        if not clean_cid:
-            return "https://judgment.judicial.gov.tw/FJUD/default.aspx"
-        return f"https://judgment.judicial.gov.tw/FJUD/qryresultlst.aspx?q={urllib.parse.quote(clean_cid)}"
+        return "https://judgment.judicial.gov.tw/FJUD/default.aspx"
 
     # =========================================================================
     # 3. 內文全面防偽標註與查核報告抽屜 (Decorator & Audit Report)

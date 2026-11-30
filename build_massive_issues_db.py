@@ -62,7 +62,7 @@ def build_ip_issues() -> Dict[str, Dict[str, Dict[str, List[str]]]]:
                 "植物與動物之專利排除與微生物學製程之可專利性界限"
             ],
             "新穎性要件與喪失新穎性例外": [
-                "專利法第22條第1項新穎性之先前技術（Prior Art）比對原則：個別比對原則（反對 Mosaic Mosaic 拼貼）",
+                "專利法第22條第1項新穎性之先前技術（Prior Art）比對原則：個別比對原則（反對 Mosaic 拼貼）",
                 "先前技術之公開狀態認定：公開發表、公開實施與為公眾所知悉之舉證責任",
                 "第22條第3項喪失新穎性例外之法定事由（實驗、發表、展覽、非出於申請人本意之洩漏）",
                 "喪失新穎性優惠期（Grace Period）之起算日與先申請原則之交錯適用",
@@ -374,26 +374,34 @@ def build_massive_taxonomy() -> Dict[str, Any]:
     # 1. 取得專門深度智財四法 (400+ 爭點)
     massive_db = build_ip_issues()
 
-    # 2. 導入現有 comprehensive_issues_taxonomy 基礎資料
-    try:
-        from comprehensive_issues_taxonomy import COMPREHENSIVE_TAXONOMY
-        for dom, statutes in COMPREHENSIVE_TAXONOMY.items():
-            if dom not in massive_db:
-                massive_db[dom] = {}
-            for st, chaps in statutes.items():
-                if st not in massive_db[dom]:
-                    massive_db[dom][st] = {}
-                for ch, secs in chaps.items():
-                    if ch not in massive_db[dom][st]:
-                        massive_db[dom][st][ch] = {}
-                    for sec, issues in secs.items():
-                        if sec not in massive_db[dom][st][ch]:
-                            massive_db[dom][st][ch][sec] = []
-                        for iss in issues:
-                            if iss not in massive_db[dom][st][ch][sec]:
-                                massive_db[dom][st][ch][sec].append(iss)
-    except Exception as e:
-        print(f"  [警示] 載入現有 taxonomy 略過: {e}")
+    # 2. 合併既有手動策展之基礎爭點庫（直接讀取既有 JSON 產物，避免匯入 comprehensive_issues_taxonomy 造成不存在屬性/循環依賴）
+    for seed_path in OUTPUT_JSON_PATHS:
+        if seed_path.exists():
+            try:
+                with open(seed_path, "r", encoding="utf-8") as f_seed:
+                    seed_db = json.load(f_seed)
+                if not isinstance(seed_db, dict):
+                    continue
+                for dom, statutes in seed_db.items():
+                    if not isinstance(statutes, dict):
+                        continue
+                    for st, chaps in statutes.items():
+                        if not isinstance(chaps, dict):
+                            continue
+                        for ch, secs in chaps.items():
+                            if not isinstance(secs, dict):
+                                continue
+                            for sec, issues in secs.items():
+                                # 略過程式自動衍生節次，讓下方依最新章節規則重新產生
+                                if str(sec).endswith("實體法考點專題") or not isinstance(issues, list):
+                                    continue
+                                massive_db.setdefault(dom, {}).setdefault(st, {}).setdefault(ch, {}).setdefault(sec, [])
+                                for iss in issues:
+                                    if iss not in massive_db[dom][st][ch][sec]:
+                                        massive_db[dom][st][ch][sec].append(iss)
+                break
+            except Exception as e:
+                print(f"  [警示] 載入既有爭點基礎檔 {seed_path} 略過: {e}")
 
     # 3. 讀取法定條文庫 (core_exam_laws_articles.json) 程式化衍生千級具體考點
     PROJECT_ROOT = Path(__file__).resolve().parent if (Path(__file__).resolve().parent / "data").exists() else Path(__file__).resolve().parent.parent
@@ -429,11 +437,12 @@ def build_massive_taxonomy() -> Dict[str, Any]:
                 ano = art.get("article_no", "").strip()
                 content = art.get("content", "").strip()
 
-                # 提取條號數字
-                m_num = re.search(r'\d+', ano)
-                num = int(m_num.group()) if m_num else 1
+                # 提取條號主號與項次/之幾（如 356-1 / 356之1）
+                m_num = re.search(r'(\d+)(?:\s*[-之]\s*(\d+))?', ano)
+                num = int(m_num.group(1)) if m_num else 1
+                sub_num = int(m_num.group(2)) if (m_num and m_num.group(2)) else 0
 
-                # 劃分章節區間
+                # 劃分章節區間（依我國現行各該法典正式編章條號區間）
                 if lname == "民法":
                     if num <= 152:
                         ch_name = "第一編 總則編核心條文體系"
@@ -450,19 +459,29 @@ def build_massive_taxonomy() -> Dict[str, Any]:
                 elif lname == "中華民國刑法":
                     if num <= 99:
                         ch_name = "第一編 刑法總則核心條文體系"
-                    elif num <= 194:
+                    elif num <= 172:
                         ch_name = "第二編 侵害國家法益罪章體系"
-                    elif num <= 270:
+                    elif (173 <= num <= 220) or (230 <= num <= 270):
                         ch_name = "第二編 侵害社會法益罪章體系"
                     else:
                         ch_name = "第二編 侵害個人法益罪章體系"
                 elif lname == "公司法":
-                    if num <= 97:
-                        ch_name = "總則與無限公司專題"
-                    elif num <= 356:
-                        ch_name = "股份有限公司專題（機關、股權、出資）"
+                    if num <= 39:
+                        ch_name = "第一章 總則（公司設立、負責人忠實義務、轉投資與貸與限制）"
+                    elif num <= 97:
+                        ch_name = "第二章 無限公司專題"
+                    elif num <= 113:
+                        ch_name = "第三章 有限公司專題"
+                    elif num <= 127:
+                        ch_name = "第四章 兩合公司專題"
+                    elif num < 356 or (num == 356 and sub_num == 0):
+                        ch_name = "第五章 股份有限公司專題（機關、股權、董事會、重整與清算）"
+                    elif num == 356:
+                        ch_name = "第五章第十三節 閉鎖性股份有限公司專題"
+                    elif num <= 369:
+                        ch_name = "第六章之一 關係企業專題"
                     else:
-                        ch_name = "閉鎖性公司、關係企業與清算解散"
+                        ch_name = "第七至九章 外國公司、公司登記與附則"
                 elif lname == "證券交易法":
                     if num <= 43:
                         ch_name = "有價證券之募集、發行與公開收購"
@@ -472,11 +491,15 @@ def build_massive_taxonomy() -> Dict[str, Any]:
                         ch_name = "仲裁、罰則與公司治理監督"
                 elif lname == "保險法":
                     if num <= 42:
-                        ch_name = "保險契約法總論（保險利益、告知義務）"
+                        ch_name = "第一章 保險法總則（保險利益、複保險、超額保險、再保險）"
+                    elif num <= 69:
+                        ch_name = "第二章 保險契約通則（保險代位、告知義務、危險增加、特約條款）"
+                    elif num <= 100:
+                        ch_name = "第三章 財產保險（火災、海上、陸空、責任與保證保險）"
                     elif num <= 135:
-                        ch_name = "損害保險各論（保險代位、複保險、超額保險）"
+                        ch_name = "第四章 人身保險（人壽、健康、傷害與年金保險）"
                     else:
-                        ch_name = "定額人身保險（人壽、傷害、健康保險）"
+                        ch_name = "第五至六章 保險業監理、罰則與附則"
                 else:
                     ch_name = f"{lname}核心條文專題"
 

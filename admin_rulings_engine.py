@@ -248,7 +248,8 @@ LANDMARK_ADMIN_RULINGS: List[Dict[str, Any]] = [
         "article_target": "第3條",
         "article_no_clean": "3",
         "agency": "經濟部智慧財產局",
-        "doc_number": "智著字第 1120418 號函",
+        "doc_number": "（實務重點整理・引用請查主管機關公報）",
+        "is_curated_summary": True,
         "date": "2023-04-18",
         "title": "生成式 AI（Generative AI）產出內容之著作權保護認定基準",
         "holding": "著作權法保護客體限於自然人之原創性精神創作；純由生成式 AI 演算法自主產出之內容不享有著作權，但人類投入高度創作性提詞編排或後製創作部分可受保護。",
@@ -263,7 +264,8 @@ LANDMARK_ADMIN_RULINGS: List[Dict[str, Any]] = [
         "article_target": "第26條之1",
         "article_no_clean": "26-1",
         "agency": "經濟部智慧財產局",
-        "doc_number": "智著字第 1110825 號函",
+        "doc_number": "（實務重點整理・引用請查主管機關公報）",
+        "is_curated_summary": True,
         "date": "2022-08-25",
         "title": "網路超連結（Hyperlink）與嵌入式播放器侵害公開傳輸權之判斷標準",
         "holding": "單純設置超連結導引公眾至外部網站，通常不構成公開傳輸；但若明知為盜版侵權網站仍特意提供匯集、深層連結或以內嵌框架方式便利公眾收視者，構成公開傳輸權侵害或幫助犯。",
@@ -278,7 +280,8 @@ LANDMARK_ADMIN_RULINGS: List[Dict[str, Any]] = [
         "article_target": "第36條",
         "article_no_clean": "36",
         "agency": "經濟部智慧財產局",
-        "doc_number": "智商字第 1100315 號函",
+        "doc_number": "（實務重點整理・引用請查主管機關公報）",
+        "is_curated_summary": True,
         "date": "2021-03-15",
         "title": "真品平行輸入（水貨）與商標權國際耗盡原則之合法性判斷",
         "holding": "經商標權人或其授權之人於國外合法投產銷售之真品，輸入我國銷售原則上適用商標權國際耗盡原則而不構成侵權；但若擅自變更、改裝或加工有損商標信譽者不在此限。",
@@ -292,7 +295,8 @@ LANDMARK_ADMIN_RULINGS: List[Dict[str, Any]] = [
         "article_target": "第58條",
         "article_no_clean": "58",
         "agency": "經濟部智慧財產局",
-        "doc_number": "智專字第 1090001230 號函",
+        "doc_number": "（實務重點整理・引用請查主管機關公報）",
+        "is_curated_summary": True,
         "date": "2020-03-12",
         "title": "專利侵害均等論（Doctrine of Equivalents）與申請歷史禁反言原則之作業指引",
         "holding": "專利侵權比對順序：先進行文義讀取（All-Elements Rule 全要件原則）；文義不符時始進入均等論審查（技術手段、功能、效果實質相同）；均等該當時最後檢驗申請歷史禁反言（Prosecution History Estoppel）。",
@@ -339,13 +343,14 @@ LANDMARK_ADMIN_RULINGS: List[Dict[str, Any]] = [
         "article_target": "第125條",
         "article_no_clean": "125",
         "agency": "法務部",
-        "doc_number": "法律字第 11103512340 號函",
+        "doc_number": "（實務重點整理・引用請查主管機關公報）",
+        "is_curated_summary": True,
         "date": "2022-08-11",
         "title": "不動產借名登記返還請求權之性質與 15 年消滅時效起算時點",
         "holding": "借名登記契約性質類推適用民法委任規定；借名人於契約合法終止前，其所有權返還請求權時效尚未起算；自契約終止之日起，始行起算民法第125條之 15 年消滅時效。",
         "content_analysis": """一、按借名登記契約，乃當事人約定一方（借名人）將自己之財產以他方（出名人）名義登記，而仍由自己管理、使用、處分，他方允就該財產為出名登記之契約。其成立側重於雙方之信任關係，性質與委任相類，應類推適用民法委任之規定。
 二、借名人於借名登記關係存續中，出名人管理該標的物係基於契約正當權源，借名人尚無得請求返還之權利行使可能。必待借名人向出名人為終止借名登記之意思表示送達後，借名人之返還請求權始處於可行使狀態，其 15 年消滅時效自該契約終止之翌日起算。""",
-        "exam_point_hint": "【民事實體法最高法院大法庭裁定連動】：108台上大字1719號大法庭裁定與消滅時效起算點之法理融合。"
+        "exam_point_hint": "【民事實體法最高法院決議連動】：最高法院106年度第3次民事庭會議決議與借名登記返還請求權消滅時效起算點之法理融合。"
     },
     {
         "id": "moj_law_11003509870",
@@ -353,7 +358,8 @@ LANDMARK_ADMIN_RULINGS: List[Dict[str, Any]] = [
         "article_target": "第117條",
         "article_no_clean": "117",
         "agency": "法務部",
-        "doc_number": "法律字第 11003509870 號函",
+        "doc_number": "（實務重點整理・引用請查主管機關公報）",
+        "is_curated_summary": True,
         "date": "2021-06-25",
         "title": "違法授益行政處分依職權撤銷之除斥期間「知有撤銷原因」主客觀認定標準",
         "holding": "行政程序法第121條第1項撤銷權行使之2年除斥期間，所謂「知有撤銷原因」，係指原處分機關或其上級機關確切知悉該處分具有違法之具體事實及撤銷理由之日，而非僅知有違法疑慮之日。",
@@ -446,7 +452,8 @@ LANDMARK_ADMIN_RULINGS: List[Dict[str, Any]] = [
         "article_target": "第184條",
         "article_no_clean": "184",
         "agency": "法務部",
-        "doc_number": "法律字第 11103512340 號函",
+        "doc_number": "（實務重點整理・引用請查主管機關公報）",
+        "is_curated_summary": True,
         "date": "2022-09-08",
         "title": "純粹經濟上損失（Pure Economic Loss）與民法第184條第1項前段及後段之區辨適用",
         "holding": "民法第184條第1項前段所保護之客體僅限於「權利」（人格權、物權等絕對權）；純粹財產上之損害（純粹經濟上損失）非屬前段保護範圍，僅得依第1項後段（故意以背於善良風俗之方法）或第2項（違反保護他人之法律）請求賠償。",
@@ -461,7 +468,8 @@ LANDMARK_ADMIN_RULINGS: List[Dict[str, Any]] = [
         "article_target": "第93條",
         "article_no_clean": "93",
         "agency": "法務部",
-        "doc_number": "法律字第 11003509870 號函",
+        "doc_number": "（實務重點整理・引用請查主管機關公報）",
+        "is_curated_summary": True,
         "date": "2021-08-30",
         "title": "行政處分附款之合法性控制與不當聯結禁止原則（Verbot des Koppelungsgeschäfts）",
         "holding": "行政機關作成行政處分附加附款時，附款之內容必須與行政處分之目的具有正當合理之實質內在關聯；行政機關不得藉由行政處分迫使人民承擔與該處分毫無合理關聯之公法上負擔。",
@@ -489,34 +497,17 @@ LANDMARK_ADMIN_RULINGS: List[Dict[str, Any]] = [
 _CACHED_CHORDER_MAP: Optional[Dict[str, Any]] = None
 
 def get_chorder_regulations_map() -> Dict[str, Any]:
-    """延遲加載 ChOrder.json 中 10,452 部法規命令與施行細則全文"""
+    """委派共用 LegalCrossReferenceEngine 延遲加載 ChOrder.json，避免重複常駐記憶體快取"""
     global _CACHED_CHORDER_MAP
     if _CACHED_CHORDER_MAP is not None:
         return _CACHED_CHORDER_MAP
-
-    possible_paths = [
-        Path(DATA_DIR) / "national_laws" / "ChOrder.json",
-        Path(__file__).resolve().parent / "data" / "national_laws" / "ChOrder.json",
-        Path(r"G:\我的雲端硬碟\LawExamData\national_laws\ChOrder.json")
-    ]
-    
-    order_dict = {}
-    for p in possible_paths:
-        if p.exists():
-            try:
-                with open(p, "r", encoding="utf-8-sig") as f:
-                    data = json.load(f)
-                laws = data.get("Laws", []) if isinstance(data, dict) else data
-                for l in laws:
-                    lname = l.get("LawName")
-                    if lname:
-                        order_dict[lname] = l
-                if order_dict:
-                    break
-            except Exception:
-                pass
-
-    _CACHED_CHORDER_MAP = order_dict
+    try:
+        from legal_cross_reference_engine import LegalCrossReferenceEngine
+        eng = LegalCrossReferenceEngine()
+        eng._ensure_orders_loaded()
+        _CACHED_CHORDER_MAP = eng._orders_cache or {}
+    except Exception:
+        _CACHED_CHORDER_MAP = {}
     return _CACHED_CHORDER_MAP
 
 def get_regulation_full_details(regulation_name: str) -> Optional[Dict[str, Any]]:
@@ -577,7 +568,7 @@ def get_law_key_regulations(law_name: str) -> List[Dict[str, Any]]:
 INTERPRETATIONS_CATALOG_PATHS = [
     Path(DATA_DIR) / "national_laws" / "interpretations_catalog.json",
     Path(__file__).resolve().parent / "data" / "national_laws" / "interpretations_catalog.json",
-    Path(r"G:\我的雲端硬碟\LawExamData\national_laws\interpretations_catalog.json")
+    Path(DATA_DIR).parent / "national_laws" / "interpretations_catalog.json"
 ]
 
 _CACHED_MASTER_INTERPRETATIONS: Optional[List[Dict[str, Any]]] = None
@@ -608,11 +599,17 @@ def get_all_administrative_rulings() -> List[Dict[str, Any]]:
         txt = re.sub(r"第\s*第+\s*", "第", txt)
         return re.sub(r"\s*條\s*條+", "條", txt)
 
-    # 1. 優先納入標竿函釋
-    for r in LANDMARK_ADMIN_RULINGS:
+    # 1. 優先納入標竿函釋（佔位文號改以 id/標題組合去重，避免 7 筆標竿函釋遭靜默丟棄）
+    for idx_r, r in enumerate(LANDMARK_ADMIN_RULINGS):
         doc_no = _clean_doc_text(r.get("doc_number", ""))
-        if doc_no and doc_no not in seen:
-            seen.add(doc_no)
+        is_placeholder = (not doc_no) or ("實務重點整理" in doc_no) or bool(r.get("is_curated_summary"))
+        dedup_key = (
+            f"landmark::{r.get('id') or idx_r}::{r.get('law_name', '')}::{r.get('title', '')}"
+            if is_placeholder
+            else doc_no
+        )
+        if dedup_key not in seen:
+            seen.add(dedup_key)
             unified.append(r)
             
     # 2. 納入 interpretations_catalog.json (涵蓋經濟部商工行政爬取之全量函釋與部會令釋)
@@ -734,7 +731,10 @@ def save_crawled_admin_rulings(new_rulings: List[Dict[str, Any]]) -> None:
             existing_ids.add(nr.get("id"))
             
     try:
-        CRAWLED_RULINGS_PATH.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            CRAWLED_RULINGS_PATH.parent.mkdir(parents=True, exist_ok=True)
+        except (FileExistsError, OSError):
+            pass
         with open(CRAWLED_RULINGS_PATH, "w", encoding="utf-8") as f:
             json.dump(existing, f, ensure_ascii=False, indent=2)
     except Exception as exc:
@@ -798,7 +798,7 @@ def crawl_and_synthesize_admin_rulings(law_name: str, article_no: str, content: 
     "article_target": "{article_no}",
     "article_no_clean": "{clean_art_no}",
     "agency": "主管機關名稱（如：經濟部商業司、經濟部智慧財產局、金融監督管理委員會證券期貨局、法務部）",
-    "doc_number": "完整公文字號（例如：經商字第 10802424880 號函、智著字第 1120418 號函、金管證發字第 1090150022 號函）",
+    "doc_number": "（實務重點整理・引用請查主管機關公報）（嚴禁自行編造公文字號）",
     "date": "發布日期（例如：2020-05-18）",
     "title": "函釋核心主題",
     "holding": "函釋核心要旨（簡潔有力，100字內）",

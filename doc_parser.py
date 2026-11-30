@@ -90,24 +90,113 @@ def parse_document(file_bytes: bytes, filename: str, auto_ocr_handwriting: bool 
 
     elif ext == ".docx":
         doc = docx.Document(io.BytesIO(file_bytes))
-        extracted_text = "\n".join([p.text for p in doc.paragraphs if p.text.strip()])
+        parts = [p.text for p in doc.paragraphs if p.text.strip()]
+        for tbl in doc.tables:
+            for row in tbl.rows:
+                row_txt = " | ".join(c.text.strip() for c in row.cells if c.text.strip())
+                if row_txt:
+                    parts.append(row_txt)
+        extracted_text = "\n".join(parts)
         
     elif ext == ".pdf":
-        with pdfplumber.open(io.BytesIO(file_bytes)) as pdf:
-            pdf_text_parts = []
-            for page in pdf.pages:
-                # 擷取純文字（若原本就是電腦打字的 PDF）
-                text = page.extract_text()
-                if text and text.strip():
-                    pdf_text_parts.append(text.strip())
-                
-                # 轉換頁面為影像（供手寫/掃描 PDF 辨識）
-                try:
-                    page_img = page.to_image(resolution=200).original
-                    images.append(page_img)
-                except Exception as e:
-                    print(f"PDF 轉影像警示: {e}")
+        # 延遲轉圖（防止大 PDF 吃爆 RAM）：先以純文字萃取各頁，僅在文字量低於門檻且啟用 OCR 時才分頁轉為 150 DPI 影像
+        low_text_page_indices: List[int] = []
+        pdf_text_parts = []
+        total_pages = 0
+
+        try:
+            import pypdfium2 as pdfium
+            pdf_doc = pdfium.PdfDocument(file_bytes)
+            total_pages = len(pdf_doc)
+            for idx in range(total_pages):
+                t = pdf_doc[idx].get_textpage().get_text_range().strip()
+                if t:
+                    pdf_text_parts.append(t)
+                if len(t) < 80:
+                    low_text_page_indices.append(idx)
             extracted_text = "\n\n".join(pdf_text_parts)
+
+            stripped_len = len(extracted_text.strip())
+            needs_pdf_ocr = auto_ocr_handwriting and total_pages > 0 and (
+                stripped_len < 60 or (stripped_len / total_pages) < 80 or len(low_text_page_indices) == total_pages
+            )
+            if needs_pdf_ocr:
+                target_indices = low_text_page_indices if low_text_page_indices else list(range(total_pages))
+                scale_150 = 150.0 / 72.0
+                ocr_chunks = []
+                for b_start in range(0, len(target_indices), 4):
+                    batch_imgs = []
+                    for idx in target_indices[b_start:b_start + 4]:
+                        try:
+                            batch_imgs.append(pdf_doc[idx].render(scale=scale_150).to_pil())
+                        except Exception as e:
+                            logger.warning("PDF page %d render failed: %s", idx + 1, e)
+                    if batch_imgs:
+                        try:
+                            chunk_txt = ocr_handwritten_images(batch_imgs, prompt_hint=f"試卷/筆記檔名：{filename}")
+                            if chunk_txt and chunk_txt.strip():
+                                ocr_chunks.append(chunk_txt.strip())
+                        finally:
+                            for _im in batch_imgs:
+                                try:
+                                    _im.close()
+                                except Exception:
+                                    pass
+                if ocr_chunks:
+                    ocr_joined = "\n\n---\n\n".join(ocr_chunks)
+                    extracted_text = f"【數位檢定文字】：\n{extracted_text}\n\n---\n【視覺手寫OCR解析】：\n{ocr_joined}" if len(extracted_text.strip()) > 30 else ocr_joined
+            pdf_doc.close()
+        except Exception:
+            pdf_text_parts.clear()
+            low_text_page_indices.clear()
+            extracted_text = ""
+            with pdfplumber.open(io.BytesIO(file_bytes)) as pdf:
+                total_pages = len(pdf.pages)
+                for idx, page in enumerate(pdf.pages):
+                    t = (page.extract_text() or "").strip()
+                    if t:
+                        pdf_text_parts.append(t)
+                    if len(t) < 80:
+                        low_text_page_indices.append(idx)
+                extracted_text = "\n\n".join(pdf_text_parts)
+
+                stripped_len = len(extracted_text.strip())
+                needs_pdf_ocr = auto_ocr_handwriting and total_pages > 0 and (
+                    stripped_len < 60 or (stripped_len / total_pages) < 80 or len(low_text_page_indices) == total_pages
+                )
+                if needs_pdf_ocr:
+                    target_indices = low_text_page_indices if low_text_page_indices else list(range(total_pages))
+                    ocr_chunks = []
+                    for b_start in range(0, len(target_indices), 4):
+                        batch_imgs = []
+                        batch_page_objs = []
+                        for idx in target_indices[b_start:b_start + 4]:
+                            try:
+                                page_img_obj = pdf.pages[idx].to_image(resolution=150)
+                                batch_page_objs.append(page_img_obj)
+                                batch_imgs.append(page_img_obj.original)
+                            except Exception as e:
+                                logger.warning("PDF page %d render failed: %s", idx + 1, e)
+                        try:
+                            if batch_imgs:
+                                chunk_txt = ocr_handwritten_images(batch_imgs, prompt_hint=f"試卷/筆記檔名：{filename}")
+                                if chunk_txt and chunk_txt.strip():
+                                    ocr_chunks.append(chunk_txt.strip())
+                        finally:
+                            for _im in batch_imgs:
+                                try:
+                                    _im.close()
+                                except Exception:
+                                    pass
+                            for _pobj in batch_page_objs:
+                                try:
+                                    if hasattr(_pobj, "close"):
+                                        _pobj.close()
+                                except Exception:
+                                    pass
+                    if ocr_chunks:
+                        ocr_joined = "\n\n---\n\n".join(ocr_chunks)
+                        extracted_text = f"【數位檢定文字】：\n{extracted_text}\n\n---\n【視覺手寫OCR解析】：\n{ocr_joined}" if len(extracted_text.strip()) > 30 else ocr_joined
 
     # 智能判定是否需要手寫/掃描視覺 OCR：
     # 條件 1：完全無數位文字或極短 (< 60 字元) 且有影像頁面

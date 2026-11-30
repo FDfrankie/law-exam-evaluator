@@ -25,6 +25,7 @@ from typing import Dict, List, Any, Optional, Tuple
 
 from config import (
     DATA_DIR,
+    DEFAULT_GEMINI_MODEL,
     JUDICIAL_1M_DIR,
 )
 from llm_client import generate_content, LlmCallError
@@ -78,7 +79,10 @@ class JudgmentSummarizer:
     def _init_cache_db(self):
         conn = None
         try:
-            self.cache_db_path.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                self.cache_db_path.parent.mkdir(parents=True, exist_ok=True)
+            except (FileExistsError, OSError):
+                pass
             conn = sqlite3.connect(str(self.cache_db_path))
             self._ensure_cache_schema(conn)
             conn.commit()
@@ -96,7 +100,7 @@ class JudgmentSummarizer:
             return None
         conn = None
         try:
-            uri = f"file:{self.cache_db_path.resolve().as_posix()}?mode=ro"
+            uri = f"{self.cache_db_path.resolve().as_uri()}?mode=ro"
             conn = sqlite3.connect(uri, uri=True)
             conn.row_factory = sqlite3.Row
             row = conn.execute(
@@ -122,7 +126,10 @@ class JudgmentSummarizer:
             return
         conn = None
         try:
-            self.cache_db_path.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                self.cache_db_path.parent.mkdir(parents=True, exist_ok=True)
+            except (FileExistsError, OSError):
+                pass
             # 確保二進位欄位不會寫入 JSON 快取造成 TypeError
             cacheable = {
                 k: v for k, v in summary_data.items()
@@ -154,9 +161,32 @@ class JudgmentSummarizer:
             return True
         cid = (summary_data.get("case_id") or "").strip()
         if cid:
+            try:
+                from legal_summarizer_engine import extract_case_components, normalize_court_case_citation
+                cid_comp = extract_case_components(cid)
+                cid_norm = normalize_court_case_citation(cid)
+            except Exception:
+                cid_comp = {}
+                cid_norm = cid
             for cit in summary_data.get("citations") or []:
-                if isinstance(cit, dict) and cit.get("is_verified") is True:
-                    if cid in (cit.get("case_id") or "") or (cit.get("case_id") or "") in cid:
+                if not isinstance(cit, dict) or cit.get("is_verified") is not True:
+                    continue
+                cit_cid = (cit.get("case_id") or "").strip()
+                if not cit_cid:
+                    continue
+                try:
+                    cit_comp = extract_case_components(cit_cid)
+                    if cid_comp.get("no") and cit_comp.get("no"):
+                        if (
+                            cid_comp.get("no") == cit_comp.get("no")
+                            and (not cid_comp.get("year") or not cit_comp.get("year") or cid_comp.get("year") == cit_comp.get("year"))
+                            and (not cid_comp.get("track") or not cit_comp.get("track") or cid_comp.get("track") == cit_comp.get("track"))
+                        ):
+                            return True
+                    elif cid_norm and cid_norm == normalize_court_case_citation(cit_cid):
+                        return True
+                except Exception:
+                    if cid == cit_cid:
                         return True
         return False
 
@@ -207,7 +237,11 @@ class JudgmentSummarizer:
             return {"success": False, "error": "請提供欲摘要之裁判內文或案號！"}
 
         clean_text = judgment_text.strip()
-        hash_key = hashlib.md5(f"{case_id}_{clean_text[:1000]}".encode('utf-8')).hexdigest()
+        prompt_version = "v2_structured"
+        model_name = DEFAULT_GEMINI_MODEL
+        hash_key = hashlib.sha256(
+            f"{prompt_version}|{model_name}|{case_id}|{court}|{date}|{clean_text}".encode("utf-8")
+        ).hexdigest()
 
         # 1. 檢查快取（僅讀取已成功之快取結果，並於讀取時按需重建檔案位元組）
         if not force_regenerate:
@@ -221,6 +255,12 @@ class JudgmentSummarizer:
                 cached["pdf_bytes"] = self.generate_summary_pdf(cached)
                 return cached
 
+        try:
+            from legal_summarizer_engine import extract_structured_judgment_excerpt
+            structured_excerpt = extract_structured_judgment_excerpt(clean_text, max_chars=9000)
+        except Exception:
+            structured_excerpt = clean_text[:9000]
+
         # 2. 構建 Prompt
         prompt = f"""你是一名精通中華民國司法實務之高階法官助理與法學研究員。
 請以專業、精準、具備司法指標價值之架構，為以下裁判文書提煉【深度判旨與判決摘要】（對標法源法律網與 Lawsnote 專業標準）。
@@ -229,8 +269,8 @@ class JudgmentSummarizer:
 【審理法院】：{court or '中華民國法院'}
 【裁判日期】：{date or ''}
 
-【裁判原件內文】：
-{clean_text[:6000]}
+【裁判原件核心段落（保留主文、理由與結論）】：
+{structured_excerpt}
 
 ---
 
@@ -286,6 +326,7 @@ class JudgmentSummarizer:
         verified_citations = []
         case_verification = None
         is_case_verified = False
+        verifier_error = False
         try:
             from case_citation_verifier import get_case_verifier
             verifier = get_case_verifier()
@@ -297,6 +338,7 @@ class JudgmentSummarizer:
             audit_md = v_res.get("audit_markdown", "")
             verified_citations = v_res.get("citations", [])
         except Exception as exc:
+            verifier_error = True
             logger.warning("CaseCitationVerifier failed in JudgmentSummarizer: %s", exc)
 
         dims = self._extract_dimensions(summary_content)
@@ -315,8 +357,9 @@ class JudgmentSummarizer:
             "cached": False
         }
 
-        # 4. 存入快取（在附加 docx_bytes / pdf_bytes 之前寫入純 JSON 資料）
-        self._set_cache(hash_key, case_id, court, date, result)
+        # 4. 存入快取（僅在核驗未出錯且六大結構維度非空時寫入，避免污染快取）
+        if not verifier_error and any(str(v).strip() for v in dims.values()):
+            self._set_cache(hash_key, case_id, court, date, result)
 
         result["docx_bytes"] = self.generate_summary_docx(result)
         result["pdf_bytes"] = self.generate_summary_pdf(result)
@@ -332,23 +375,42 @@ class JudgmentSummarizer:
 
 
     def _extract_dimensions(self, markdown_text: str) -> Dict[str, str]:
-        """將 AI 生成之 Markdown 依照六大標準結構解析為字典"""
+        """將 AI 生成之 Markdown 依照六大標準結構解析為字典（相容 JudgmentSummarizer 與 AILegalSummarizer 標題）"""
         dims = {}
         patterns = {
-            "facts": r'(?:###\s*.*一[、\s].*訴訟標的.*|###\s*.*基礎事實.*)([\s\S]*?)(?=###|\Z)',
-            "contentions": r'(?:###\s*.*二[、\s].*主張.*)([\s\S]*?)(?=###|\Z)',
-            "issues": r'(?:###\s*.*三[、\s].*爭點.*)([\s\S]*?)(?=###|\Z)',
-            "holding": r'(?:###\s*.*四[、\s].*主旨.*|###\s*.*判旨.*)([\s\S]*?)(?=###|\Z)',
-            "reasoning": r'(?:###\s*.*五[、\s].*法律推演.*|###\s*.*涵攝.*)([\s\S]*?)(?=###|\Z)',
-            "significance": r'(?:###\s*.*六[、\s].*實務指引.*|###\s*.*指標價值.*)([\s\S]*?)(?=###|\Z)',
+            "facts": r'(?:###\s*[^\n]*(?:一[、\s].*(?:訴訟標的|基礎事實|基本案情)|基本案情|訴訟標的))([\s\S]*?)(?=\n###|\Z)',
+            "contentions": r'(?:###\s*[^\n]*(?:主張|當事人主張))([\s\S]*?)(?=\n###|\Z)',
+            "issues": r'(?:###\s*[^\n]*(?:核心法律爭執|核心法律爭點|爭點))([\s\S]*?)(?=\n###|\Z)',
+            "holding": r'(?:###\s*[^\n]*(?:裁判要旨與主文|主文|判旨|關鍵法理))([\s\S]*?)(?=\n###|\Z)',
+            "reasoning": r'(?:###\s*[^\n]*(?:法律推演|涵攝|IRAC|考場引註))([\s\S]*?)(?=\n###|\Z)',
+            "significance": r'(?:###\s*[^\n]*(?:實務指引|指標價值|學說評價))([\s\S]*?)(?=\n###|\Z)',
         }
         for key, pat in patterns.items():
-            m = re.search(pat, markdown_text)
-            if m:
-                dims[key] = m.group(1).strip()
-            else:
-                dims[key] = ""
+            m = re.search(pat, markdown_text or "")
+            dims[key] = m.group(1).strip() if m else ""
         return dims
+
+    @staticmethod
+    def _parse_markdown_sections(markdown_text: str) -> List[Tuple[str, str]]:
+        """直接從 Markdown 提取所有 ### 標題與內容區塊，供 AILegalSummarizer 匯出完整原文。"""
+        text = (markdown_text or "").strip()
+        if not text:
+            return []
+        sections: List[Tuple[str, str]] = []
+        matches = list(re.finditer(r'(?m)^#{2,4}\s+(.+)$', text))
+        if not matches:
+            return [("裁判精鍊摘要全文", text)]
+        preamble = text[:matches[0].start()].strip()
+        if preamble:
+            sections.append(("摘要導言", preamble))
+        for idx, m in enumerate(matches):
+            heading = m.group(1).strip()
+            start = m.end()
+            end = matches[idx + 1].start() if idx + 1 < len(matches) else len(text)
+            body = text[start:end].strip()
+            if body:
+                sections.append((heading, body))
+        return sections
 
     def generate_summary_docx(self, summary_data: Dict[str, Any]) -> bytes:
         """
@@ -373,8 +435,8 @@ class JudgmentSummarizer:
                 sec.left_margin = Inches(0.9)
                 sec.right_margin = Inches(0.9)
 
-            cid = summary_data.get("case_id") or "司法裁判書"
-            court = summary_data.get("court") or "中華民國最高法院"
+            cid = summary_data.get("case_id") or summary_data.get("title") or "司法裁判書"
+            court = summary_data.get("court") or summary_data.get("doc_type") or "中華民國法院"
             date = summary_data.get("date") or ""
 
             # 標題
@@ -409,31 +471,20 @@ class JudgmentSummarizer:
 
             doc.add_paragraph("")
 
-            # 逐一輸出六大維度
-            dims = summary_data.get("dimensions", {})
-            if not dims:
-                dims = self._extract_dimensions(summary_data.get("summary_markdown", ""))
+            raw_md = (summary_data.get("summary_markdown") or summary_data.get("markdown_result") or "").strip()
+            dims = summary_data.get("dimensions") or {}
+            has_structured_dims = any(str(v).strip() for v in dims.values()) if isinstance(dims, dict) else False
 
-            dim_titles = [
-                ("facts", "📌 一、訴訟標的與基礎事實摘要", RGBColor(30, 64, 175)),
-                ("contentions", "⚖️ 二、原告（上訴人）與被告（被上訴人）主張要旨", RGBColor(79, 70, 229)),
-                ("issues", "🎯 三、核心法律爭點", RGBColor(180, 83, 9)),
-                ("holding", "🏛️ 四、法院裁判主旨與判旨要旨", RGBColor(185, 28, 28)),
-                ("reasoning", "🧩 五、法院法律推演與要件涵攝", RGBColor(4, 120, 87)),
-                ("significance", "🌟 六、本件裁判之實務指引與指標價值", RGBColor(109, 40, 217)),
-            ]
-
-            for d_key, d_label, d_color in dim_titles:
-                h_p = doc.add_paragraph()
-                h_run = h_p.add_run(d_label)
-                h_run.font.name = "微軟正黑體"
-                h_run.font.size = Pt(13)
-                h_run.font.bold = True
-                h_run.font.color.rgb = d_color
-
-                content_txt = dims.get(d_key, "")
-                if content_txt:
-                    for line in content_txt.split("\n"):
+            if not has_structured_dims and raw_md:
+                sections = self._parse_markdown_sections(raw_md)
+                for sec_title, sec_body in sections:
+                    h_p = doc.add_paragraph()
+                    h_run = h_p.add_run(sec_title)
+                    h_run.font.name = "微軟正黑體"
+                    h_run.font.size = Pt(13)
+                    h_run.font.bold = True
+                    h_run.font.color.rgb = RGBColor(30, 64, 175)
+                    for line in sec_body.split("\n"):
                         clean_l = line.strip()
                         if clean_l:
                             p = doc.add_paragraph()
@@ -442,12 +493,45 @@ class JudgmentSummarizer:
                             r = p.add_run(clean_l)
                             r.font.name = "新細明體"
                             r.font.size = Pt(11)
-                else:
-                    p = doc.add_paragraph()
-                    r = p.add_run("（詳見裁判全文）")
-                    r.font.italic = True
+                    doc.add_paragraph("")
+            else:
+                if not dims and raw_md:
+                    dims = self._extract_dimensions(raw_md)
 
-                doc.add_paragraph("")
+                dim_titles = [
+                    ("facts", "📌 一、訴訟標的與基礎事實摘要", RGBColor(30, 64, 175)),
+                    ("contentions", "⚖️ 二、原告（上訴人）與被告（被上訴人）主張要旨", RGBColor(79, 70, 229)),
+                    ("issues", "🎯 三、核心法律爭點", RGBColor(180, 83, 9)),
+                    ("holding", "🏛️ 四、法院裁判主旨與判旨要旨", RGBColor(185, 28, 28)),
+                    ("reasoning", "🧩 五、法院法律推演與要件涵攝", RGBColor(4, 120, 87)),
+                    ("significance", "🌟 六、本件裁判之實務指引與指標價值", RGBColor(109, 40, 217)),
+                ]
+
+                for d_key, d_label, d_color in dim_titles:
+                    h_p = doc.add_paragraph()
+                    h_run = h_p.add_run(d_label)
+                    h_run.font.name = "微軟正黑體"
+                    h_run.font.size = Pt(13)
+                    h_run.font.bold = True
+                    h_run.font.color.rgb = d_color
+
+                    content_txt = dims.get(d_key, "")
+                    if content_txt:
+                        for line in content_txt.split("\n"):
+                            clean_l = line.strip()
+                            if clean_l:
+                                p = doc.add_paragraph()
+                                p.paragraph_format.line_spacing = 1.25
+                                p.paragraph_format.space_after = Pt(4)
+                                r = p.add_run(clean_l)
+                                r.font.name = "新細明體"
+                                r.font.size = Pt(11)
+                    else:
+                        p = doc.add_paragraph()
+                        r = p.add_run("（本區塊未單獨切分，請參照其餘摘要段落）")
+                        r.font.italic = True
+
+                    doc.add_paragraph("")
 
             # 頁尾簽核資訊
             ft_p = doc.add_paragraph()
@@ -469,8 +553,8 @@ class JudgmentSummarizer:
         """將裁判 AI 深度摘要成果導出為專業法學 PDF 檔"""
         try:
             from document_exporter import LegalPdfDocument
-            cid = summary_data.get("case_id") or "司法裁判書"
-            court = summary_data.get("court") or "中華民國法院"
+            cid = summary_data.get("case_id") or summary_data.get("title") or "司法裁判書"
+            court = summary_data.get("court") or summary_data.get("doc_type") or "中華民國法院"
             date = summary_data.get("date") or ""
             _, pdf_verify_label = self._get_verification_labels(summary_data)
 
@@ -481,29 +565,41 @@ class JudgmentSummarizer:
                 [[court, cid, date or "依正本為準", pdf_verify_label]]
             )
 
-            dims = summary_data.get("dimensions", {})
-            if not dims:
-                dims = self._extract_dimensions(summary_data.get("summary_markdown", ""))
+            raw_md = (summary_data.get("summary_markdown") or summary_data.get("markdown_result") or "").strip()
+            dims = summary_data.get("dimensions") or {}
+            has_structured_dims = any(str(v).strip() for v in dims.values()) if isinstance(dims, dict) else False
 
-            dim_titles = [
-                ("facts", "📌 一、訴訟標的與基礎事實摘要"),
-                ("contentions", "⚖️ 二、原告（上訴人）與被告（被上訴人）主張要旨"),
-                ("issues", "🎯 三、核心法律爭點"),
-                ("holding", "🏛️ 四、法院裁判主旨與判旨要旨"),
-                ("reasoning", "🧩 五、法院法律推演與要件涵攝"),
-                ("significance", "🌟 六、本件裁判之實務指引與指標價值"),
-            ]
-
-            for d_key, d_label in dim_titles:
-                pdf.add_heading(d_label, level=2)
-                content_txt = dims.get(d_key, "")
-                if content_txt:
-                    for line in content_txt.split("\n"):
+            if not has_structured_dims and raw_md:
+                sections = self._parse_markdown_sections(raw_md)
+                for sec_title, sec_body in sections:
+                    pdf.add_heading(sec_title, level=2)
+                    for line in sec_body.split("\n"):
                         clean_l = line.strip()
                         if clean_l:
                             pdf.add_paragraph(clean_l, font_size=9.5)
-                else:
-                    pdf.add_paragraph("（詳見裁判全文）", font_size=9.5, color=(0.5, 0.5, 0.5))
+            else:
+                if not dims and raw_md:
+                    dims = self._extract_dimensions(raw_md)
+
+                dim_titles = [
+                    ("facts", "📌 一、訴訟標的與基礎事實摘要"),
+                    ("contentions", "⚖️ 二、原告（上訴人）與被告（被上訴人）主張要旨"),
+                    ("issues", "🎯 三、核心法律爭點"),
+                    ("holding", "🏛️ 四、法院裁判主旨與判旨要旨"),
+                    ("reasoning", "🧩 五、法院法律推演與要件涵攝"),
+                    ("significance", "🌟 六、本件裁判之實務指引與指標價值"),
+                ]
+
+                for d_key, d_label in dim_titles:
+                    pdf.add_heading(d_label, level=2)
+                    content_txt = dims.get(d_key, "")
+                    if content_txt:
+                        for line in content_txt.split("\n"):
+                            clean_l = line.strip()
+                            if clean_l:
+                                pdf.add_paragraph(clean_l, font_size=9.5)
+                    else:
+                        pdf.add_paragraph("（本區塊未單獨切分，請參照其餘摘要段落）", font_size=9.5, color=(0.5, 0.5, 0.5))
 
             return pdf.get_pdf_bytes()
         except Exception as e:

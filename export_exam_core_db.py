@@ -59,7 +59,7 @@ class ClosingConnection(sqlite3.Connection):
 
 def get_ro_conn(db_path: Path) -> sqlite3.Connection:
     """以唯讀 URI 模式開啟來源資料庫，確保絕不阻礙母庫讀寫。"""
-    uri = f"file:///{Path(db_path).resolve().as_posix()}?mode=ro"
+    uri = f"{Path(db_path).resolve().as_uri()}?mode=ro"
     conn = sqlite3.connect(uri, uri=True, timeout=120.0, factory=ClosingConnection)
     conn.row_factory = sqlite3.Row
     try:
@@ -102,12 +102,16 @@ TIER3_COURTS = (
 
 GRAND_WORDS = ("台上大", "台抗大", "台上大字", "台抗大字", "大字")
 SUPREME_EXCLUSIVE_WORDS = ("台上", "台抗", "台再", "台簡上")
-RECENT_YEARS_SUPREME = tuple(str(y) for y in range(114, 99, -1))
+RECENT_YEARS_SUPREME = tuple(str(y) for y in range(115, 99, -1))
 HIGH_COURT_WEIGHTS = (
-    ("臺灣高等法院", 0.45),
-    ("臺北高等行政法院", 0.25),
-    ("臺中高等行政法院", 0.15),
-    ("高雄高等行政法院", 0.15),
+    ("臺灣高等法院", 0.30),
+    ("臺灣高等法院臺中分院", 0.10),
+    ("臺灣高等法院臺南分院", 0.08),
+    ("臺灣高等法院高雄分院", 0.10),
+    ("臺灣高等法院花蓮分院", 0.04),
+    ("臺北高等行政法院", 0.18),
+    ("臺中高等行政法院", 0.10),
+    ("高雄高等行政法院", 0.10),
 )
 
 
@@ -303,7 +307,10 @@ def export_exam_core_database(
         output_path = base_data / "judicial_exam_core.db"
     else:
         output_path = Path(output_path)
-    output_path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+    except (FileExistsError, OSError):
+        pass
 
     # 預設建議上限 35,000（壓縮後輕鬆低於 GitHub 50MB 安全線）；若傳 0 表示最高法院/高院旗艦 100,000 筆配額
     target_cap = int(max_judgments) if int(max_judgments) > 0 else 100000
@@ -351,14 +358,19 @@ def export_exam_core_database(
         print(f"    - 權威資料庫(釋字+憲判+判例)  : {auth_cnt + prec_cnt:,} 則 (將 100% 完整注入)")
         return output_path
 
-    # 先清理舊輸出
-    if output_path.exists():
+    # 原子性匯出：先寫入 .tmp 暫存檔，通過 PRAGMA quick_check 後再 os.replace 覆寫正式庫
+    try:
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+    except (FileExistsError, OSError):
+        pass
+    tmp_output_path = output_path.with_name(f"{output_path.name}.tmp")
+    if tmp_output_path.exists():
         try:
-            output_path.unlink()
+            tmp_output_path.unlink()
         except Exception:
             pass
 
-    out_conn = sqlite3.connect(str(output_path), timeout=60.0)
+    out_conn = sqlite3.connect(str(tmp_output_path), timeout=60.0)
     out_conn.execute("PRAGMA journal_mode = MEMORY;")
     out_conn.execute("PRAGMA synchronous = OFF;")
     out_conn.execute("PRAGMA temp_store = MEMORY;")
@@ -407,6 +419,34 @@ def export_exam_core_database(
     # -------------------------------------------------------------------------
     prec_imported = 0
     if auth_db and auth_db.exists():
+        # 同步複製 user_notes 與 user_notes_fts（若來源庫存在）
+        try:
+            with get_ro_conn(auth_db) as u_conn:
+                u_tbls = {r[0] for r in u_conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+                if "user_notes" in u_tbls:
+                    u_cols_info = u_conn.execute("PRAGMA table_info(user_notes)").fetchall()
+                    u_col_defs = ", ".join(f'"{c[1]}" {c[2] or "TEXT"}' for c in u_cols_info)
+                    out_conn.execute(f"CREATE TABLE IF NOT EXISTS user_notes ({u_col_defs})")
+                    u_rows = u_conn.execute("SELECT * FROM user_notes").fetchall()
+                    if u_rows:
+                        placeholders = ", ".join("?" for _ in u_cols_info)
+                        out_conn.executemany(f"INSERT OR REPLACE INTO user_notes VALUES ({placeholders})", [tuple(r) for r in u_rows])
+                    if "user_notes_fts" in u_tbls:
+                        out_conn.execute(
+                            "CREATE VIRTUAL TABLE IF NOT EXISTS user_notes_fts USING fts5("
+                            "note_id UNINDEXED, filename, subject, extracted_text, summary, tokenize='unicode61')"
+                        )
+                        fts_rows = u_conn.execute("SELECT note_id, filename, subject, extracted_text, summary FROM user_notes_fts").fetchall()
+                        if fts_rows:
+                            out_conn.executemany(
+                                "INSERT INTO user_notes_fts (note_id, filename, subject, extracted_text, summary) VALUES (?, ?, ?, ?, ?)",
+                                [tuple(r) for r in fts_rows]
+                            )
+                    if verbose:
+                        print(f"    -> 同步複製個人筆記 user_notes: {len(u_rows):,} 筆")
+        except Exception as _ue:
+            if verbose:
+                print(f"    [!] 複製 user_notes 略過: {_ue}")
         if verbose:
             print("[2/4] 正在自判例資料庫匯入最高法院經典判例要旨...")
         with get_ro_conn(auth_db) as in_conn:
@@ -718,18 +758,52 @@ def export_exam_core_database(
     out_conn.close()
 
     if verbose:
-        print("\n[*] 正在執行 SQLite VACUUM 緊實化...")
-    vac_conn = sqlite3.connect(str(output_path))
-    vac_conn.execute("VACUUM;")
-    vac_conn.close()
+        print("\n[*] 正在執行 SQLite VACUUM 緊實化與 quick_check 完整性驗證...")
+    vac_conn = sqlite3.connect(str(tmp_output_path))
+    try:
+        vac_conn.execute("VACUUM;")
+        qc_row = vac_conn.execute("PRAGMA quick_check;").fetchone()
+    finally:
+        vac_conn.close()
+
+    qc_val = str(qc_row[0]).strip().lower() if qc_row else ""
+    if qc_val != "ok":
+        try:
+            tmp_output_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise RuntimeError(f"核心精華子庫 PRAGMA quick_check 驗證失敗 ({qc_val!r})，已保留既有資料庫未覆寫: {output_path}")
+
+    os.replace(str(tmp_output_path), str(output_path))
 
     final_size_mb = output_path.stat().st_size / (1024 * 1024)
     gz_path = Path(str(output_path) + ".gz")
     gz_size_mb = 0.0
     if gzip_output:
-        with open(output_path, "rb") as f_in, gzip.open(gz_path, "wb", compresslevel=9) as f_out:
-            shutil.copyfileobj(f_in, f_out, length=1024 * 1024)
+        tmp_gz_path = gz_path.with_name(f"{gz_path.name}.tmp")
+        try:
+            with open(output_path, "rb") as f_in, gzip.open(tmp_gz_path, "wb", compresslevel=9) as f_out:
+                shutil.copyfileobj(f_in, f_out, length=1024 * 1024)
+            os.replace(str(tmp_gz_path), str(gz_path))
+        except Exception:
+            try:
+                tmp_gz_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
         gz_size_mb = gz_path.stat().st_size / (1024 * 1024)
+        try:
+            mirror_gz = Path(__file__).resolve().parent / "data" / "judicial_exam_core.db.gz"
+            if mirror_gz.resolve() != gz_path.resolve():
+                try:
+                    mirror_gz.parent.mkdir(parents=True, exist_ok=True)
+                except (FileExistsError, OSError):
+                    pass
+                tmp_mirror_gz = mirror_gz.with_name(f"{mirror_gz.name}.tmp")
+                shutil.copy2(gz_path, tmp_mirror_gz)
+                os.replace(str(tmp_mirror_gz), str(mirror_gz))
+        except Exception:
+            pass
 
     t_end = time.time()
     if verbose:

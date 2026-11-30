@@ -259,6 +259,32 @@ def _clean_inline_markdown(text: str) -> str:
     return s
 
 
+_XML_ILLEGAL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ud800-\udfff]")
+
+
+def _sanitize_xml_text(text: Any) -> str:
+    """移除 XML 1.0 非法控制字元與無效代理對，避免 python-docx / lxml 拋出 ValueError。"""
+    if text is None:
+        return ""
+    return _XML_ILLEGAL_RE.sub("", str(text))
+
+
+def _add_markdown_runs(paragraph, text: str) -> None:
+    """將含 **粗體** 與 Markdown 連結之文字安全寫入 python-docx Paragraph 並保留粗體格式。"""
+    if not text:
+        return
+    cleaned = _sanitize_xml_text(_MD_LINK_RE.sub(r"\1", str(text)).replace("`", ""))
+    lines = cleaned.splitlines() or [cleaned]
+    for l_idx, line in enumerate(lines):
+        if l_idx > 0:
+            paragraph.add_run("\n")
+        for seg, is_bold in _split_bold_spans(line):
+            if seg:
+                r = paragraph.add_run(_sanitize_xml_text(seg))
+                if is_bold:
+                    r.bold = True
+
+
 def _split_bold_spans(line: str) -> List[tuple]:
     """將單行文字中的 **粗體** 拆分為 [(segment_text, is_bold), ...]。"""
     parts = re.split(r"(\*\*[^*\n]+?\*\*)", line)
@@ -688,20 +714,25 @@ class LegalPdfDocument:
         self.cur_y += 8
 
     def get_pdf_bytes(self) -> bytes:
-        total_pages = len(self.doc)
-        for idx in range(total_pages):
-            page = self.doc[idx]
-            footer_text = f"第 {idx + 1} 頁 ／ 共 {total_pages} 頁  ｜  台灣司律法學研析系統 AI 智慧匯出"
-            page.draw_line((self.margin, self.height - self.margin - 12), (self.width - self.margin, self.height - self.margin - 12), color=(0.85, 0.85, 0.85), width=0.6)
-            page.insert_text(
-                (self.width / 2 - 80, self.height - self.margin - 2),
-                footer_text,
-                fontname=self.font_name,
-                fontsize=8,
-                color=(0.5, 0.55, 0.6)
-            )
-        buf = io.BytesIO(self.doc.tobytes())
-        return buf.getvalue()
+        try:
+            total_pages = len(self.doc)
+            for idx in range(total_pages):
+                page = self.doc[idx]
+                footer_text = f"第 {idx + 1} 頁 ／ 共 {total_pages} 頁  ｜  台灣司律法學研析系統 研析報告匯出"
+                page.draw_line((self.margin, self.height - self.margin - 12), (self.width - self.margin, self.height - self.margin - 12), color=(0.85, 0.85, 0.85), width=0.6)
+                page.insert_text(
+                    (self.width / 2 - 80, self.height - self.margin - 2),
+                    footer_text,
+                    fontname=self.font_name,
+                    fontsize=8,
+                    color=(0.5, 0.55, 0.6)
+                )
+            return self.doc.tobytes()
+        finally:
+            try:
+                self.doc.close()
+            except Exception:
+                pass
 
 
 

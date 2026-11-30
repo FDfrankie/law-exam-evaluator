@@ -71,12 +71,21 @@ def _verify_statutes_in_text(text: str) -> Dict[str, Any]:
     if not isinstance(law_map, dict) or not law_map:
         return {"checked": False, "statutes": [], "verified_count": 0, "unverified_count": 0}
 
-    candidate_names = sorted(set(law_map.keys()) | set(_STATUTE_LAW_ALIASES.keys()), key=len, reverse=True)
+    _extra_aliases = {
+        "消保法": "消費者保護法",
+        "勞基法": "勞動基準法",
+        "證交法": "證券交易法",
+        "行訴法": "行政訴訟法",
+        "強執法": "強制執行法",
+        "家事法": "家事事件法",
+    }
+    aliases = {**_STATUTE_LAW_ALIASES, **_extra_aliases}
+    candidate_names = sorted(set(law_map.keys()) | set(aliases.keys()), key=len, reverse=True)
     if not candidate_names:
         return {"checked": False, "statutes": [], "verified_count": 0, "unverified_count": 0}
 
     pattern = re.compile(
-        r"(" + "|".join(re.escape(name) for name in candidate_names) + r")\s*第?\s*(\d+(?:\s*(?:之|-)\s*\d+)?)\s*條"
+        r"(" + "|".join(re.escape(name) for name in candidate_names) + r")\s*第?\s*(\d+(?:\s*(?:之|-)\s*\d+)?)\s*條(?:\s*之\s*(\d+))?"
     )
 
     seen = set()
@@ -86,7 +95,9 @@ def _verify_statutes_in_text(text: str) -> Dict[str, Any]:
     for match in pattern.finditer(text):
         raw_law = match.group(1)
         raw_art = match.group(2)
-        canonical_law = raw_law if raw_law in law_map else _STATUTE_LAW_ALIASES.get(raw_law, raw_law)
+        if match.group(3):
+            raw_art = f"{raw_art}-{match.group(3)}"
+        canonical_law = raw_law if raw_law in law_map else aliases.get(raw_law, raw_law)
         norm_art = normalize_article_no(raw_art)
         dedup_key = (canonical_law, norm_art)
         if dedup_key in seen:
@@ -127,7 +138,10 @@ class LawExamEvaluator:
         self._explicit_api_key = api_key
         self.model_name = model_name or DEFAULT_GEMINI_MODEL
         self.reports_dir = Path(REPORTS_DIR)
-        self.reports_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            self.reports_dir.mkdir(parents=True, exist_ok=True)
+        except (FileExistsError, OSError):
+            pass
 
     @property
     def api_key(self) -> str:
@@ -151,7 +165,8 @@ class LawExamEvaluator:
         submission_text: Optional[str] = None,
         question_text: str = "",
         standard_rubric: Optional[str] = None,
-        lecture_notes: Optional[str] = None
+        lecture_notes: Optional[str] = None,
+        save_report: bool = False,
     ) -> Dict[str, Any]:
         """
         評閱考生的作答（可傳入手寫圖片清單，或 Word/PDF 純文字，或兩者混合）
@@ -165,7 +180,7 @@ class LawExamEvaluator:
    若本題提供有「評分要點/參考擬答（他人擬答）」，必須以此他人高分擬答之爭點廣度、推論深度與上位法理架構作為「唯一真理與錨定標準」。考生若能充分涵蓋他人擬答之核心爭點與法律效果，即應給予高分；若遺漏他人擬答列為重要爭點者，務必記入 missed_issues 並扣減爭點意識分數。
 2. 【司法裁判權威位階原則】：
    在評閱論理及給予優化建議（suggested_revision）時，若引用或要求考生引用法院判決，必須嚴格依照以下最高位階順序：
-   - 第一位階：憲法法院裁判 / 司法院大法官解釋（憲法位階最高拘束力）
+   - 第一位階：憲法法庭裁判 / 司法院大法官解釋（憲法位階最高拘束力）
    - 第二位階：最高法院民刑大法庭裁定 / 最高行政法院大法庭裁定（終審法院統一見解）
    - 第三位階：最高法院精選裁判 / 具有參考價值裁判 / 經典判例 / 決議
    - 嚴格禁忌：切勿引用高等法院或地方法院等下級審判決作為主要立論權威！
@@ -281,12 +296,14 @@ class LawExamEvaluator:
         if isinstance(result_json, list) and len(result_json) == 1 and isinstance(result_json[0], dict):
             result_json = result_json[0]
 
-        report_file = self.reports_dir / f"report_{os.getpid()}_{abs(hash((question_text or '')[:20]))}.json"
-        try:
-            with open(report_file, "w", encoding="utf-8") as f:
-                json.dump(result_json, f, ensure_ascii=False, indent=2)
-        except Exception as e_io:
-            logger.warning("儲存初始評分報告失敗: %s", e_io)
+        import time, uuid
+        report_file = self.reports_dir / f"report_{int(time.time())}_{uuid.uuid4().hex[:8]}.json"
+        if save_report:
+            try:
+                with open(report_file, "w", encoding="utf-8") as f:
+                    json.dump(result_json, f, ensure_ascii=False, indent=2)
+            except Exception as e_io:
+                logger.warning("儲存初始評分報告失敗: %s", e_io)
 
         # 全量實體裁判案號防偽、考卷字號真實性與法條存在性查核 (CaseCitationVerifier + six_codes_engine)
         if isinstance(result_json, dict):

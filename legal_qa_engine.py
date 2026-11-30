@@ -99,7 +99,7 @@ def calculate_vehicle_depreciation(
             current_value = round(current_value - month_dep, 2)
             steps.append(f"未滿 1 年之 {age_months} 個月折舊：折舊額 NT${month_dep:,.2f}，未折舊餘額 NT${current_value:,.2f}")
 
-        # 殘值底線保護 (依所得稅法施行細則第51-1條，殘值不低於 10%)
+        # 殘值底線保護 (依營利事業所得稅查核準則第 95 條及行政院固定資產折舊率表，定率遞減法最後年度未折減餘額不低於成本 10%)
         if current_value < min_residual_limit:
             steps.append(f"⚠️ 經計算零件餘額 NT${current_value:,.2f} 低於法定殘值底線（取得原價 10% 即 NT${min_residual_limit:,.2f}），依法以法定殘值 NT${min_residual_limit:,.2f} 計入！")
             final_part_value = min_residual_limit
@@ -139,7 +139,7 @@ def calculate_vehicle_depreciation(
         "comparative_negligence_pct": negligence_factor,
         "final_award": final_award,
         "steps": steps,
-        "legal_basis": "民法第196條（物被毀損之損害賠償）、民法第213條至第215條、最高法院77年度第九次民事庭會議決議、行政院固定資產耐用年數表。"
+        "legal_basis": "民法第196條（物被毀損之損害賠償）、民法第213條至第215條、最高法院77年度第九次民事庭會議決議、營利事業所得稅查核準則第95條及行政院固定資產折舊率表（固定資產耐用年數表）。"
     }
 
 def calculate_severance_pay(
@@ -227,13 +227,19 @@ def calculate_inheritance_shares(
     estate_total: float,
     has_spouse: bool,
     order: int,  # 1: 直系卑親屬(子女), 2: 父母, 3: 兄弟姊妹, 4: 祖父母, 0: 無其他順序
-    heir_count: int
+    heir_count: int,
+    apply_2026_amendment: bool = False,
 ) -> Dict[str, Any]:
     """
     民法第 1144 條法定應繼分與第 1223 條特留分精算。
     """
-    if heir_count <= 0 and order != 0:
-        heir_count = 1
+    if estate_total < 0:
+        estate_total = 0.0
+    if order not in (0, 1, 2, 3, 4):
+        raise ValueError(f"非法繼承順位 order={order}，僅允許 0（無血親繼承人）或 1~4。")
+    if heir_count <= 0:
+        order = 0
+        heir_count = 0
 
     heirs_summary = []
 
@@ -297,14 +303,19 @@ def calculate_inheritance_shares(
             })
             sib_total = estate_total * 0.5
             sib_each_amount = round(sib_total / heir_count, 2)
-            sib_each_reserved = round(sib_each_amount * (1.0 / 3.0), 2)
+            sib_each_reserved = 0.0 if apply_2026_amendment else round(sib_each_amount * (1.0 / 3.0), 2)
+            sib_note = (
+                "第三順序繼承人，依 115 年 8 月 17 日修正（116 年 2 月 17 日施行）刪除兄弟姊妹特留分，特留分為 0"
+                if apply_2026_amendment
+                else "第三順序繼承人，現行舊法特留分為應繼分之 1/3（註：115/08/17 修正、116/02/17 施行後刪除）"
+            )
             for i in range(1, heir_count + 1):
                 heirs_summary.append({
                     "role": f"兄弟姊妹 #{i}",
                     "fraction": f"1/{2 * heir_count}",
                     "amount": sib_each_amount,
                     "reserved": sib_each_reserved,
-                    "note": "第三順序繼承人，特留分為應繼分之 1/3"
+                    "note": sib_note
                 })
         elif order == 4:
             # 配偶 2/3，祖父母 1/3
@@ -340,21 +351,35 @@ def calculate_inheritance_shares(
                 "note": "無第一至四順序血親繼承人，由配偶全部繼承"
             })
     else:
-        # 無配偶，由血親繼承人均分
-        fraction_each = 1.0 / heir_count
-        amount_each = round(estate_total * fraction_each, 2)
-        reserved_ratio = 0.5 if order in (1, 2) else (1.0 / 3.0)
-        reserved_each = round(amount_each * reserved_ratio, 2)
-        order_names = {1: "子女 (直系血親卑親屬)", 2: "父母", 3: "兄弟姊妹", 4: "祖父母"}
-        name_prefix = order_names.get(order, "繼承人")
-        for i in range(1, heir_count + 1):
+        # 無配偶，由血親繼承人均分；若無第一至第四順位繼承人則依民法第 1185 條歸屬國庫
+        if order == 0 or heir_count <= 0:
             heirs_summary.append({
-                "role": f"{name_prefix} #{i}",
-                "fraction": f"1/{heir_count}",
-                "amount": amount_each,
-                "reserved": reserved_each,
-                "note": f"特留分為應繼分之 {'1/2' if reserved_ratio == 0.5 else '1/3'}"
+                "role": "國庫（無繼承人）",
+                "fraction": "全部 (1/1)",
+                "amount": round(estate_total, 2),
+                "reserved": 0.0,
+                "note": "無配偶且無第一至第四順位血親繼承人，依民法第 1185 條歸屬國庫",
             })
+        else:
+            fraction_each = 1.0 / heir_count
+            amount_each = round(estate_total * fraction_each, 2)
+            reserved_ratio = 0.0 if (order == 3 and apply_2026_amendment) else (0.5 if order in (1, 2) else (1.0 / 3.0))
+            reserved_each = round(amount_each * reserved_ratio, 2)
+            order_names = {1: "子女 (直系血親卑親屬)", 2: "父母", 3: "兄弟姊妹", 4: "祖父母"}
+            name_prefix = order_names.get(order, "繼承人")
+            note_str = (
+                "依 115/08/17 修正（116/02/17 施行）刪除兄弟姊妹特留分，特留分為 0"
+                if (order == 3 and apply_2026_amendment)
+                else f"特留分為應繼分之 {'1/2' if reserved_ratio == 0.5 else '1/3'}"
+            )
+            for i in range(1, heir_count + 1):
+                heirs_summary.append({
+                    "role": f"{name_prefix} #{i}",
+                    "fraction": f"1/{heir_count}",
+                    "amount": amount_each,
+                    "reserved": reserved_each,
+                    "note": note_str
+                })
 
     return {
         "estate_total": estate_total,
@@ -382,16 +407,27 @@ def calculate_statutory_interest(
     }
 
 
-def get_hoffman_factor(years: int, months: int = 0) -> float:
+def get_hoffman_factor(years: int, months: int = 0, timing: str = "start") -> float:
     """
     計算司法院標準年別單利霍夫曼係數（年息 5% 單利扣除中間利息）。
-    H(n) = Σ_{t=0}^{n-1} [1 / (1 + t * 0.05)]
+    - timing="start"（期初給付，預設）：H(n) = Σ_{t=0}^{n-1} [1 / (1 + t * 0.05)]
+    - timing="end"（期末給付）：H(n) = Σ_{t=1}^{n} [1 / (1 + t * 0.05)]
     """
+    if years < 0:
+        years = 0
+    if months < 0:
+        months = 0
     factor = 0.0
-    for t in range(years):
-        factor += 1.0 / (1.0 + t * 0.05)
-    if months > 0:
-        factor += (months / 12.0) * (1.0 / (1.0 + years * 0.05))
+    if str(timing).strip().lower() == "end":
+        for t in range(1, years + 1):
+            factor += 1.0 / (1.0 + t * 0.05)
+        if months > 0:
+            factor += (months / 12.0) * (1.0 / (1.0 + (years + 1) * 0.05))
+    else:
+        for t in range(years):
+            factor += 1.0 / (1.0 + t * 0.05)
+        if months > 0:
+            factor += (months / 12.0) * (1.0 / (1.0 + years * 0.05))
     return round(factor, 6)
 
 
@@ -414,7 +450,7 @@ def calculate_personal_injury_damages(
     1. 醫療費用
     2. 看護費用（含親屬看護，最高法院 94 年度台上字第 1543 號判決）
     3. 醫療期間不能工作之薪作損失
-    4. 勞動能力減損（曾玉堂失能等級對照表 + 司法院單利霍夫曼係數計算）
+    4. 勞動能力減損（勞工保險失能給付標準失能等級換算實務＋司法院單利霍夫曼係數計算）
     5. 精神慰撫金（民法第 195 條）
     6. 與有過失扣減（民法第 217 條）與強制汽車責任險扣除
     """
@@ -431,7 +467,11 @@ def calculate_personal_injury_damages(
     remaining_years = max(0, retirement_age - victim_age)
     hoffman_factor = get_hoffman_factor(remaining_years) if remaining_years > 0 and pct > 0 else 0.0
     annual_loss = round((monthly_wage * 12.0) * (pct / 100.0), 2)
-    labor_loss_total = round(annual_loss * hoffman_factor, 2)
+    raw_labor_loss = round(annual_loss * hoffman_factor, 2)
+    # 避免醫療不能工作期間（已計 100% 薪資損失）與永久勞動能力減損重疊期間重複計算
+    overlap_months = min(max(0.0, lost_work_months), float(remaining_years * 12))
+    overlap_deduction = round((overlap_months / 12.0) * annual_loss, 2) if (remaining_years > 0 and pct > 0) else 0.0
+    labor_loss_total = max(0.0, round(raw_labor_loss - overlap_deduction, 2))
 
     subtotal = round(medical_cost + total_care + total_lost_work + labor_loss_total + pain_suffering_amount, 2)
 
@@ -439,11 +479,12 @@ def calculate_personal_injury_damages(
     after_neg = round(subtotal * (1.0 - (neg_pct / 100.0)), 2)
     final_award = max(0.0, round(after_neg - insurance_paid, 2))
 
+    overlap_note = f"（已扣除與醫療停工期重疊 {overlap_months:.1f} 個月之減損額 NT${overlap_deduction:,.0f} 元，避免重複評價）" if overlap_deduction > 0 else ""
     steps = [
         f"1. 實支醫療與輔具費用：NT${medical_cost:,.0f} 元",
         f"2. 必要看護費用（以每日 NT${daily_care_rate:,.0f} 計，共 {care_days} 日）：NT${total_care:,.0f} 元（最高法院 94 台上 1543 號：親屬看護得比照常情評價）",
         f"3. 醫療不能工作薪資損失（{lost_work_months} 個月 × 月薪 NT${monthly_wage:,.0f}）：NT${total_lost_work:,.0f} 元",
-        f"4. 勞動能力減損（失能等級 {disability_level} 級，減損率 {pct:.2f}%，勞動年數自 {victim_age} 歲計至退休 {retirement_age} 歲共 {remaining_years} 年，司法院霍夫曼單利係數 {hoffman_factor:.4f}）：年減損額 NT${annual_loss:,.0f} × 霍夫曼係數 = NT${labor_loss_total:,.0f} 元",
+        f"4. 勞動能力減損（失能等級 {disability_level} 級，減損率 {pct:.2f}%，勞動年數自 {victim_age} 歲計至退休 {retirement_age} 歲共 {remaining_years} 年，司法院霍夫曼單利係數 {hoffman_factor:.4f}）：年減損額 NT${annual_loss:,.0f} × 霍夫曼係數{overlap_note} = NT${labor_loss_total:,.0f} 元",
         f"5. 精神慰撫金（民法第 195 條）：NT${pain_suffering_amount:,.0f} 元",
         f"➔ 損害總額合計（過失相抵前）：NT${subtotal:,.0f} 元"
     ]
@@ -641,7 +682,11 @@ class LegalQAEngine:
         final_appendices = []
         if statute_audit_md and (always_include_audit or has_findings):
             final_appendices.append(statute_audit_md)
-        if case_audit_md and "Ground Truth Case Audit" not in statute_audit_md:
+        if (
+            case_audit_md
+            and "Ground Truth Case Audit" not in statute_audit_md
+            and audit_res.get("total_cases_checked", 0) <= 0
+        ):
             final_appendices.append(case_audit_md)
 
         final_content = text.rstrip()
@@ -684,7 +729,7 @@ class LegalQAEngine:
         if any(k in t for k in ["哪一條", "何條", "條文是", "法條是", "第幾條", "法條依據是哪", "條文為何", "適用何條", "這是哪條", "條文代號", "法條名稱"]):
             return "📜 條文歸屬速查 (這是哪一條・構成要件・相鄰法條辨析)"
         # 2. 爭點深析
-        if any(k in t for k in ["爭點", "學說", "實務見解", "通說", "有力說", "大法庭", "決議", "判例", "憲判", "爭鳴", "見解歧異", "折衷說", "有權處分", "無權處分", "保證人地位", "不作為犯", "利益衡量", "irac", "擬答", "僅適用於", "目的性限縮", "限縮", "擴張解釋", "類推適用", "得否", "是否適用", "能否", "如何涵攝", "設立中公司", "嘗試", "意圖", "公司法第19條", "第19條"]):
+        if any(k in t for k in ["爭點", "學說", "實務見解", "通說", "有力說", "大法庭", "決議", "判例", "憲判", "爭鳴", "見解歧異", "折衷說", "有權處分", "無權處分", "保證人地位", "不作為犯", "利益衡量", "irac", "擬答", "僅適用於", "目的性限縮", "限縮", "擴張解釋", "類推適用", "得否", "是否適用", "能否", "如何涵攝"]):
             return "⚖️ 法學爭點深析 (實務通說 vs 學說爭鳴・大法庭裁定・作答架構)"
         # 3. 金錢與損害賠償精算
         if any(k in t for k in ["計算", "算式", "試算", "多少錢", "折舊", "定率遞減", "直線法", "資遣費", "預告工資", "特留分", "應繼分", "剩餘財產", "年資", "月薪", "利息", "遲延利息", "本利和", "賠償多少", "幾成", "比例", "工資折舊", "扣抵"]):
@@ -699,7 +744,8 @@ class LegalQAEngine:
         standpoint: str = "⚖️ 客觀中立立場 (全面衡平評估法理與雙方勝算)",
         output_mode: str = "📑 完整專業法律諮詢意見書 (定性・條文・權利・證據・流程・時效)",
         query_type: str = "🌟 智慧綜合判斷 (全自動意圖辨識)",
-        history: Optional[List[Dict[str, str]]] = None
+        history: Optional[List[Dict[str, str]]] = None,
+        include_user_notes: bool = False,
     ) -> Dict[str, Any]:
         """
         解答一般及進階法律問題，根據 query_type 自動切換至最合適之法學架構輸出。
@@ -726,21 +772,127 @@ class LegalQAEngine:
 
         # 針對不同意圖構建專屬 Prompt
         # 動態提取使用者問題中提及的法規條號與關鍵法學爭點
-        mentioned_statute_match = re.search(r'([^\s，。\n()（）:：]{1,10}法)\s*第\s*([0-9\-之]+)\s*條', q_clean)
+        mentioned_statute_match = re.search(
+            r'([^\s，。\n()（）:：]{1,15}(?:憲法|法|條例|規則|細則))\s*第\s*(\d+(?:[-之]\d+)?)\s*條(?:\s*之\s*(\d+))?',
+            q_clean,
+        )
         specific_statute_guide = ""
         if mentioned_statute_match:
             spec_law = mentioned_statute_match.group(1).strip()
             spec_art = mentioned_statute_match.group(2).strip()
+            if mentioned_statute_match.group(3):
+                spec_art = f"{spec_art}-{mentioned_statute_match.group(3).strip()}"
             specific_statute_guide = (
-                f"\n【重要：使用者提問已明確鎖定《{spec_law}》第{spec_art}條】：\n"
-                f"- 你必須以《{spec_law}》第{spec_art}條為絕對分析主軸！\n"
-                f"- 詳析該條之立法意旨、規範爭議、學說肯定說與否定說（有力學者見解），並點出最高法院裁判走向。\n"
-                f"- 嚴禁離題偏向其他無關法典（嚴禁隨意套用無關之侵權責任、物權附合或物之瑕疵等寫死公版套話）！\n"
+                f"\n【使用者提問鎖定法規：《{spec_law}》第{spec_art}條】：\n"
+                f"- 請以《{spec_law}》第{spec_art}條為主軸解析立法意旨、規範爭議與實務走向。\n"
+            )
+
+        # 真 RAG 檢索增強並建構編號來源清單 structured_sources ([法1]/[判1]/[筆1])
+        rag_blocks: List[str] = []
+        structured_sources: List[Dict[str, Any]] = []
+        try:
+            from six_codes_engine import search_articles, normalize_article_no, get_moj_article_url
+            if mentioned_statute_match:
+                _s_art = mentioned_statute_match.group(2).strip()
+                if mentioned_statute_match.group(3):
+                    _s_art = f"{_s_art}-{mentioned_statute_match.group(3).strip()}"
+                _s_hits = search_articles(_s_art, selected_law=mentioned_statute_match.group(1).strip())
+            else:
+                _s_hits = search_articles(q_clean[:40])
+            if _s_hits:
+                stat_lines = []
+                for idx, a in enumerate(_s_hits[:3], 1):
+                    tag = f"[法{idx}]"
+                    lname = a.get("law_name", "")
+                    ano = a.get("article_no", "")
+                    clean_ano = normalize_article_no(ano)
+                    ano_disp = f"第 {clean_ano} 條" if clean_ano else str(ano).strip()
+                    acontent = str(a.get("content", ""))
+                    title = f"{lname} {ano_disp}".strip()
+                    stat_lines.append(f"- {tag} {title}：{acontent[:260]}")
+                    structured_sources.append({
+                        "tag": tag,
+                        "kind": "statute",
+                        "title": title,
+                        "citation_copy": title,
+                        "snippet": acontent[:220],
+                        "full_text": acontent,
+                        "official_url": get_moj_article_url(lname, clean_ano or str(ano)),
+                        "verified": True,
+                    })
+                rag_blocks.append("【現行法條參考】：\n" + "\n".join(stat_lines))
+        except Exception:
+            pass
+        try:
+            from authority_engine import get_dynamic_legal_grounding
+            _g_res = get_dynamic_legal_grounding(q_clean[:1200], limit=3) or {}
+            _g_items = _g_res.get("cases") or _g_res.get("precedents") or _g_res.get("items") or []
+            _g_txt = _g_res.get("grounding_prompt_block", "")
+            if _g_items and isinstance(_g_items, list):
+                case_lines = []
+                for idx, c in enumerate(_g_items[:3], 1):
+                    tag = f"[判{idx}]"
+                    ctitle = c.get("case_number") or c.get("title") or c.get("precedent_id") or f"實務裁判 #{idx}"
+                    chold = str(c.get("holding") or c.get("summary") or c.get("full_text") or "")
+                    case_lines.append(f"- {tag} {ctitle}：{chold[:260]}")
+                    structured_sources.append({
+                        "tag": tag,
+                        "kind": "case",
+                        "title": ctitle,
+                        "citation_copy": ctitle,
+                        "snippet": chold[:220],
+                        "full_text": str(c.get("full_text") or chold),
+                        "official_url": c.get("url") or "https://judgment.judicial.gov.tw/",
+                        "verified": True,
+                    })
+                rag_blocks.append("【權威判解參考】：\n" + "\n".join(case_lines))
+            elif _g_txt:
+                structured_sources.append({
+                    "tag": "[判1]",
+                    "kind": "case",
+                    "title": "權威判解檢索摘錄",
+                    "citation_copy": "司法院權威判解檢索資料",
+                    "snippet": str(_g_txt)[:220],
+                    "full_text": str(_g_txt),
+                    "official_url": "https://judgment.judicial.gov.tw/",
+                    "verified": True,
+                })
+                rag_blocks.append(f"[判1] {_g_txt}")
+        except Exception:
+            pass
+        if include_user_notes:
+            try:
+                from distill_samsung_notes import search_user_notes
+                _n_hits = search_user_notes(q_clean[:120], limit=3)
+                if _n_hits:
+                    note_lines = []
+                    for idx, n in enumerate(_n_hits, 1):
+                        tag = f"[筆{idx}]"
+                        fname = n.get("filename", f"筆記 #{idx}")
+                        excerpt = str(n.get("excerpt", ""))
+                        note_lines.append(f"- {tag} 《{fname}》：{excerpt[:260]}")
+                        structured_sources.append({
+                            "tag": tag,
+                            "kind": "note",
+                            "title": fname,
+                            "citation_copy": f"個人法學筆記《{fname}》",
+                            "snippet": excerpt[:220],
+                            "full_text": str(n.get("content") or excerpt),
+                            "official_url": "",
+                            "verified": True,
+                        })
+                    rag_blocks.append("【個人筆記參考段落】：\n" + "\n".join(note_lines))
+            except Exception:
+                pass
+        if rag_blocks:
+            specific_statute_guide += (
+                "\n\n" + "\n\n".join(rag_blocks)
+                + "\n【引用規範】：引用上述資料時請於句末標註對應編號（如 [法1]、[判1]、[筆1]），嚴禁引用清單以外之未查證具體裁判字號。\n"
             )
 
         if "條文歸屬" in actual_intent or "哪一條" in actual_intent:
-            prompt = f"""你是一名精通中華民國法典體系之高階法學導航專家。使用者正在詢問某特定生活事實、法律關係或交易行為「適用現行法律之哪一條條文」。
-請針對該事實，以權威法學體系將適用條文精準定位，並進行要件拆解與相鄰條文辨析。
+            prompt = f"""你是一名熟悉中華民國法典體系的法學檢索顧問。使用者正在詢問某特定生活事實、法律關係或交易行為「適用現行法律之哪一條條文」。
+請針對該事實將適用條文精準定位，並進行要件拆解與相鄰條文辨析。
 
 【使用者查詢事實或情境】：
 {q_clean}
@@ -789,7 +941,7 @@ class LegalQAEngine:
 {history_context}
 【核心指示】：
 1. 你必須發揮高階法律專家水準，以使用者問題【{q_clean}】為絕對核心主體，嚴禁輸出偏離該爭點之任何無關公版寫死套話模板！
-2. 必須嚴密針對使用者輸入的具體法律爭點、條文、法學概念（例如：公司法第19條之目的性限縮、未經設立登記以公司名義營業、自始無設立意圖 vs. 設立中公司承認理論、最高法院109年度台上字第2979號民事判決等）進行深度論述。
+2. 必須嚴密針對使用者輸入的具體法律爭點、條文與法學概念進行深度論述。
 3. 嚴禁輸出無具體涵攝之抽象套話骨架（如空泛羅列『主體要件：具備權利能力』、『客觀行為：具備客觀給付』等無意義通用模板）！
 
 請以繁體中文與台灣法學專業術語，嚴格依照以下學術與實務論辯架構輸出：
@@ -799,7 +951,7 @@ class LegalQAEngine:
 - 指明相關核心法條與法益保護目的。
 
 ### 🏛️ 二、司法實務通說與最高法院統一見解 (Judicial Practice)
-- 闡述最高法院民/刑事庭會議決議、大法庭裁定、指標民事判決（如涉公司法第19條請引用最高法院109台上2979等先例）或憲法法庭判決之主流立場。
+- 闡述最高法院民/刑事庭會議決議、大法庭裁定、指標判決或憲法法庭判決之主流立場。
 - 完整引述具代表性裁判字號與其法理推論依據。
 
 ### 📚 三、法學界通說與有力說爭鳴 (Academic Theories)
@@ -819,7 +971,7 @@ class LegalQAEngine:
 """
 
         elif "金錢" in actual_intent or "精算" in actual_intent:
-            prompt = f"""你是一名精通臺灣民事賠償計算、勞資資遣計算、家事剩餘財產與遺產特留分之專業法學精算律師。
+            prompt = f"""你是一名精通臺灣民事賠償計算、勞資資遣計算與家事財產分配的法律精算顧問。
 使用者提出了一道包含金額、數值、年資、車齡或傷損之具體法律例題，需要精確之算式推導、法律扣抵及最終金額定奪。
 
 【使用者提供之金錢例題與案件事實】：
@@ -827,7 +979,7 @@ class LegalQAEngine:
 
 - 領域歸屬：{detected_domain}
 - 諮詢立場：{standpoint}
-
+{specific_statute_guide}
 {history_context}
 請以繁體中文與台灣法學專業術語，按以下步驟進行嚴謹數學與法理推導：
 
@@ -856,8 +1008,8 @@ class LegalQAEngine:
 
         else:
             # 完整六大維度通用生活與實務法扶意見書
-            prompt = f"""你是一名具備中華民國合格律師實務經驗、行政程序法理與最高法院判決心證精髓的高階法律諮詢顧問。
-請針對當事人所提出之生活或實務法律問題，依據現行《中華民國法律》、《最高法院權威判決/大法庭裁定》及《司法實務通說》，提出專業、嚴謹且極具實務可操作性的法律意見。
+            prompt = f"""你是一名具備台灣實務經驗與法理分析能力的法律諮詢顧問。
+請針對當事人所提出之生活或實務法律問題，依據現行《中華民國法律》與實務通說，提出清晰且具可操作性的法律意見。
 
 【使用者諮詢案件資訊】：
 - 法律問題事實：
@@ -866,7 +1018,7 @@ class LegalQAEngine:
 - 指定法律範疇：{detected_domain}
 - 諮詢立場角度：{standpoint}
 - 輸出模式：{output_mode}
-
+{specific_statute_guide}
 {history_context}
 請使用繁體中文（台灣法學專業術語），並嚴格按照以下六大標準結構進行深度剖析：
 
@@ -915,6 +1067,7 @@ class LegalQAEngine:
                 "raw_content": "",
                 "verification_audit": {},
                 "case_verification": {},
+                "sources": structured_sources,
             }
 
         final_content, audit_res, case_ver_res = self._verify_and_append_audits(
@@ -934,7 +1087,8 @@ class LegalQAEngine:
             "content": final_content,
             "raw_content": raw_annotated,
             "verification_audit": audit_res,
-            "case_verification": case_ver_res
+            "case_verification": case_ver_res,
+            "sources": structured_sources,
         }
 
     def generate_legal_notice(
@@ -1196,6 +1350,8 @@ class LegalQAEngine:
             "unverified_cases": unverified_cases,
             "verified_statutes": verified_statutes,
             "unverified_statutes": unverified_statutes,
+            "has_unverified_case": len(unverified_cases) > 0,
+            "has_unverified_statute": len(unverified_statutes) > 0,
             "audit_markdown": audit_markdown,
             "total_cases_checked": len(verified_cases) + len(unverified_cases),
             "total_statutes_checked": len(verified_statutes) + len(unverified_statutes)

@@ -112,7 +112,9 @@ __all__ = [
     "is_case_citation_query",
     "get_law_key_regulations",
     "get_admin_rulings_for_article",
-    "get_all_administrative_rulings"
+    "get_all_administrative_rulings",
+    "classify_document_nature",
+    "get_bar_exam_issues_for_article",
 ]
 
 try:
@@ -186,6 +188,9 @@ DATA_PATHS_REASONS_CACHE = [
 _CACHED_ARTICLES: Optional[List[Dict[str, Any]]] = None
 _CACHED_META: Optional[Dict[str, Any]] = None
 _CACHED_LAW_MAP: Optional[Dict[str, List[Dict[str, Any]]]] = None
+_CACHED_SORTED_LAW_KEYS: Optional[List[str]] = None
+_CACHED_ARTICLE_EXACT_INDEX: Optional[Dict[Tuple[str, str], List[Dict[str, Any]]]] = None
+_CACHED_ARTICLE_BRANCH_INDEX: Optional[Dict[Tuple[str, str], List[Dict[str, Any]]]] = None
 _CACHED_HISTORIES: Optional[Dict[str, Any]] = None
 _CACHED_LEGISLATIVE: Optional[Dict[str, Any]] = None
 _CACHED_STATUTE_REASONS: Optional[Dict[str, Any]] = None
@@ -246,7 +251,7 @@ def load_article_legislative_catalog() -> Dict[str, Any]:
 
 def load_six_codes_data() -> tuple:
     """載入六法條文與標註關聯目錄"""
-    global _CACHED_ARTICLES, _CACHED_META, _CACHED_LAW_MAP
+    global _CACHED_ARTICLES, _CACHED_META, _CACHED_LAW_MAP, _CACHED_SORTED_LAW_KEYS, _CACHED_ARTICLE_EXACT_INDEX, _CACHED_ARTICLE_BRANCH_INDEX
     if _CACHED_ARTICLES is not None and _CACHED_META is not None:
         return _CACHED_ARTICLES, _CACHED_META, _CACHED_LAW_MAP
 
@@ -273,29 +278,57 @@ def load_six_codes_data() -> tuple:
                 pass
 
     law_map = {}
+    exact_idx: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
+    branch_idx: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
     for a in articles:
         lname = a.get("law_name", "")
         if lname not in law_map:
             law_map[lname] = []
         law_map[lname].append(a)
+        norm_ano = normalize_article_no(a.get("article_no", ""))
+        if norm_ano:
+            ek = (lname, norm_ano)
+            if ek not in exact_idx:
+                exact_idx[ek] = []
+            exact_idx[ek].append(a)
+            if "-" in norm_ano:
+                main_no = norm_ano.split("-", 1)[0]
+                bk = (lname, main_no)
+                if bk not in branch_idx:
+                    branch_idx[bk] = []
+                branch_idx[bk].append(a)
+
+    candidate_keys = set(law_map.keys())
+    for alias, canonical in COMMON_LAW_ALIASES.items():
+        if canonical in law_map or alias in law_map:
+            candidate_keys.add(alias)
 
     _CACHED_ARTICLES = articles
     _CACHED_META = meta
     _CACHED_LAW_MAP = law_map
+    _CACHED_SORTED_LAW_KEYS = sorted(candidate_keys, key=len, reverse=True)
+    _CACHED_ARTICLE_EXACT_INDEX = exact_idx
+    _CACHED_ARTICLE_BRANCH_INDEX = branch_idx
     return _CACHED_ARTICLES, _CACHED_META, _CACHED_LAW_MAP
 
 def clear_six_codes_cache():
     """清除六法條文與標註快取，強制重新載入最新資料庫"""
-    global _CACHED_ARTICLES, _CACHED_META, _CACHED_LAW_MAP, _CACHED_HISTORIES, _CACHED_LEGISLATIVE, _CACHED_STATUTE_REASONS, _ARTICLE_ANNOTATIONS_CACHE, _CHORDER_ARTICLES_CACHE, _CACHED_STATUTE_ISSUES_MASSIVE
+    global _CACHED_ARTICLES, _CACHED_META, _CACHED_LAW_MAP, _CACHED_SORTED_LAW_KEYS, _CACHED_ARTICLE_EXACT_INDEX, _CACHED_ARTICLE_BRANCH_INDEX, _CACHED_HISTORIES, _CACHED_LEGISLATIVE, _CACHED_STATUTE_REASONS, _ARTICLE_ANNOTATIONS_CACHE, _CHORDER_ARTICLES_CACHE, _CACHED_STATUTE_ISSUES_MASSIVE, _NATIONAL_ORDERS_INDEX, _CACHED_UNIFIED_MATERIALS, _CACHED_UNIFIED_MATERIALS_TIME
     _CACHED_STATUTE_ISSUES_MASSIVE = None
     _ARTICLE_ANNOTATIONS_CACHE.clear()
     _CHORDER_ARTICLES_CACHE.clear()
     _CACHED_ARTICLES = None
     _CACHED_META = None
     _CACHED_LAW_MAP = None
+    _CACHED_SORTED_LAW_KEYS = None
+    _CACHED_ARTICLE_EXACT_INDEX = None
+    _CACHED_ARTICLE_BRANCH_INDEX = None
     _CACHED_HISTORIES = None
     _CACHED_LEGISLATIVE = None
     _CACHED_STATUTE_REASONS = None
+    _NATIONAL_ORDERS_INDEX = None
+    _CACHED_UNIFIED_MATERIALS = None
+    _CACHED_UNIFIED_MATERIALS_TIME = 0
 
 def get_laws_in_branch(branch_name: str) -> List[str]:
     """獲取指定法學門類下的所有法規名稱（核心主法優先，法規命令隨後，涵蓋全部典藏庫）"""
@@ -322,7 +355,9 @@ def get_laws_in_branch(branch_name: str) -> List[str]:
     user_laws = meta.get("user_uploaded_laws_catalog", {})
     branch_clean = branch_name.replace("🏛️", "").replace("📜", "").replace("⚖️", "").replace("⚔️", "").replace("🛡️", "").replace("🏢", "").replace("💼", "").replace("💡", "").strip()
     branch_keywords = []
-    if "憲法" in branch_clean or "公法" in branch_clean:
+    if "行政" in branch_clean or "公法與行政法典" in branch_clean:
+        branch_keywords = ["行政法", "行政", "公法"]
+    elif "憲法" in branch_clean or "公法" in branch_clean:
         branch_keywords = ["憲法", "公法"]
     elif "民事實體" in branch_clean or "民法" in branch_clean:
         branch_keywords = ["民法", "民事"]
@@ -332,8 +367,6 @@ def get_laws_in_branch(branch_name: str) -> List[str]:
         branch_keywords = ["刑事實體", "刑法"]
     elif "刑事程序" in branch_clean:
         branch_keywords = ["刑事程序", "刑事訴訟", "偵審"]
-    elif "行政" in branch_clean:
-        branch_keywords = ["行政法", "行政", "公法"]
     elif "商事" in branch_clean or "財經" in branch_clean:
         branch_keywords = ["商事", "公司", "證交", "保險", "票據", "銀行", "金融"]
     elif "智慧財產" in branch_clean or "勞動" in branch_clean:
@@ -370,9 +403,41 @@ def get_laws_in_branch(branch_name: str) -> List[str]:
     return available or list(law_map.keys())[:10]
 
 _CHORDER_ARTICLES_CACHE: "OrderedDict[str, List[Dict[str, Any]]]" = OrderedDict()
+_NATIONAL_ORDERS_INDEX: Optional[Dict[str, List[Dict[str, Any]]]] = None
+
+
+def _ensure_national_orders_index() -> Dict[str, List[Dict[str, Any]]]:
+    """模組級單例索引快取：委派共用 LegalCrossReferenceEngine._ensure_orders_loaded() 快取，避免重複載入 ChOrder/ChLaw。"""
+    global _NATIONAL_ORDERS_INDEX
+    if _NATIONAL_ORDERS_INDEX is not None:
+        return _NATIONAL_ORDERS_INDEX
+
+    index: Dict[str, List[Dict[str, Any]]] = {}
+    try:
+        from legal_cross_reference_engine import get_cross_reference_engine
+        cre = get_cross_reference_engine()
+        cre._ensure_orders_loaded()
+        for lname, item in (cre._orders_cache or {}).items():
+            arts = item.get("LawArticles", [])
+            if lname and arts:
+                index[lname] = [
+                    {
+                        "law_name": lname,
+                        "article_no": a.get("ArticleNo", "").strip(),
+                        "content": a.get("ArticleContent", "").strip(),
+                        "category": item.get("LawCategory", "")
+                    }
+                    for a in arts
+                ]
+    except Exception as exc:
+        logger.warning("Failed to delegate national orders index: %s", exc)
+
+    _NATIONAL_ORDERS_INDEX = index
+    return _NATIONAL_ORDERS_INDEX
+
 
 def get_articles_from_national_orders(law_name: str) -> List[Dict[str, Any]]:
-    """從全國行政法規命令庫 (ChOrder.json / ChLaw.json: 10,452 部法規) 極速調閱法定條文全文"""
+    """從全國行政法規命令庫 (ChOrder.json / ChLaw.json) 模組級單例索引極速調閱法定條文全文"""
     global _CHORDER_ARTICLES_CACHE
     if not law_name:
         return []
@@ -380,37 +445,18 @@ def get_articles_from_national_orders(law_name: str) -> List[Dict[str, Any]]:
     cached = _lru_cache_get(_CHORDER_ARTICLES_CACHE, clean)
     if cached is not None:
         return cached
-    
-    cand_paths = [
-        Path(DATA_DIR) / "national_laws" / "ChOrder.json",
-        Path("G:/我的雲端硬碟/LawExamData/national_laws/ChOrder.json"),
-        Path(__file__).resolve().parent / "data" / "national_laws" / "ChOrder.json",
-        Path(DATA_DIR) / "national_laws" / "ChLaw.json",
-        Path("G:/我的雲端硬碟/LawExamData/national_laws/ChLaw.json"),
-    ]
-    for cp in cand_paths:
-        if cp.exists():
-            try:
-                with open(cp, "r", encoding="utf-8-sig") as f:
-                    data = json.load(f)
-                laws = data.get("Laws", []) if isinstance(data, dict) else []
-                for item in laws:
-                    lname = item.get("LawName", "").strip()
-                    if lname == clean or (len(clean) >= 4 and (clean in lname or lname in clean)):
-                        res = [
-                            {
-                                "law_name": lname,
-                                "article_no": a.get("ArticleNo", "").strip(),
-                                "content": a.get("ArticleContent", "").strip(),
-                                "category": item.get("LawCategory", "")
-                            }
-                            for a in item.get("LawArticles", [])
-                        ]
-                        if res:
-                            _lru_cache_set(_CHORDER_ARTICLES_CACHE, clean, res, _MAX_CHORDER_CACHE_SIZE)
-                            return res
-            except Exception as exc:
-                logger.warning("Failed to load national order %s from %s: %s", clean, cp, exc)
+
+    index = _ensure_national_orders_index()
+    if clean in index:
+        res = index[clean]
+        _lru_cache_set(_CHORDER_ARTICLES_CACHE, clean, res, _MAX_CHORDER_CACHE_SIZE)
+        return res
+
+    if len(clean) >= 4:
+        for lname, res in index.items():
+            if clean in lname or lname in clean:
+                _lru_cache_set(_CHORDER_ARTICLES_CACHE, clean, res, _MAX_CHORDER_CACHE_SIZE)
+                return res
     return []
 
 def get_law_articles(law_name: str) -> List[Dict[str, Any]]:
@@ -509,13 +555,25 @@ def parse_article_query(keyword: str, known_laws: List[str] = None):
     is_case = is_case_citation_query(kw)
     
     if known_laws and not is_case:
-        for l in sorted(known_laws, key=len, reverse=True):
+        if _CACHED_SORTED_LAW_KEYS is not None and known_laws is _CACHED_SORTED_LAW_KEYS:
+            search_keys = known_laws
+            canonical_map = _CACHED_LAW_MAP or {}
+        else:
+            canonical_set = set(known_laws)
+            extra_aliases = [
+                alias for alias, canonical in COMMON_LAW_ALIASES.items()
+                if canonical in canonical_set and alias not in canonical_set
+            ]
+            search_keys = sorted(list(canonical_set) + extra_aliases, key=len, reverse=True)
+            canonical_map = canonical_set
+
+        for l in search_keys:
             if kw.startswith(l):
-                detected_law = l
+                detected_law = l if l in canonical_map else COMMON_LAW_ALIASES.get(l, l)
                 kw = kw[len(l):].strip()
                 break
             elif l in kw:
-                detected_law = l
+                detected_law = l if l in canonical_map else COMMON_LAW_ALIASES.get(l, l)
                 kw = kw.replace(l, "").strip()
                 break
 
@@ -546,12 +604,28 @@ def parse_article_query(keyword: str, known_laws: List[str] = None):
             
     return detected_law, target_no, is_pure_no, text_kw, False
 
+def _looks_like_boolean_query(query: str) -> bool:
+    """快速檢查是否含布林邏輯語法，避免一般查詢觸發 heavy import。"""
+    if not query:
+        return False
+    s = query.strip()
+    if any(c in s for c in ('＆', '&', '＋', '+', '－')):
+        return True
+    if re.search(r'(?:^|\s)[-－][^\s\d]', s):
+        return True
+    if ('(' in s and ')' in s) or ('（' in s and '）' in s):
+        return True
+    if re.search(r'\b(AND|OR|NOT)\b', s, re.IGNORECASE):
+        return True
+    return False
+
+
 def search_articles(keyword: str, selected_law: str = "", selected_branch: str = "") -> List[Dict[str, Any]]:
     """依據關鍵字、條號或法規精準搜尋條文（杜絕子字串誤判，如搜尋 184 不得匹配 1184）"""
     articles, meta, law_map = load_six_codes_data()
     raw_kw = keyword.strip()
 
-    parsed = parse_article_query(raw_kw, list(law_map.keys()))
+    parsed = parse_article_query(raw_kw, _CACHED_SORTED_LAW_KEYS if _CACHED_SORTED_LAW_KEYS is not None else list(law_map.keys()))
     if len(parsed) == 5:
         detected_law, target_no, is_pure_no, text_kw, is_case_query = parsed
     else:
@@ -560,6 +634,36 @@ def search_articles(keyword: str, selected_law: str = "", selected_branch: str =
     
     # 決定目標法典（關鍵字內偵測到的法名優先，如「民法184」優先鎖定民法）
     target_law = detected_law or selected_law
+
+    # 支援專業布林邏輯精確篩選 (Boolean Query)：僅在含布林符號時才延遲載入解析器
+    is_bool_query = False
+    if _looks_like_boolean_query(raw_kw):
+        try:
+            from legal_summarizer_engine import BooleanQueryParser, evaluate_boolean_query
+            if BooleanQueryParser.is_boolean_query(raw_kw):
+                is_bool_query = True
+        except Exception:
+            is_bool_query = False
+
+    # O(1) 條號快速索引通道：純法規+條號查詢直接命中，毫秒級回傳
+    if (
+        not is_bool_query
+        and not is_case_query
+        and target_law
+        and target_no
+        and is_pure_no
+        and _CACHED_ARTICLE_EXACT_INDEX is not None
+    ):
+        canonical_law = target_law if target_law in law_map else COMMON_LAW_ALIASES.get(target_law, target_law)
+        if canonical_law in law_map:
+            exact_hits = _CACHED_ARTICLE_EXACT_INDEX.get((canonical_law, target_no), [])
+            branch_hits = (
+                _CACHED_ARTICLE_BRANCH_INDEX.get((canonical_law, target_no), [])
+                if ("-" not in target_no and _CACHED_ARTICLE_BRANCH_INDEX is not None)
+                else []
+            )
+            if exact_hits or branch_hits:
+                return (exact_hits + branch_hits)[:50]
     
     # 決定搜尋母體：嚴格尊重使用者選擇之法規，杜絕非該法規條文（如憲法）錯置外溢
     pool = []
@@ -571,15 +675,6 @@ def search_articles(keyword: str, selected_law: str = "", selected_branch: str =
             pool.extend(get_law_articles(l))
     else:
         pool = articles
-
-    # 支援專業布林邏輯精確篩選 (Boolean Query)
-    is_bool_query = False
-    try:
-        from legal_summarizer_engine import BooleanQueryParser, evaluate_boolean_query
-        if BooleanQueryParser.is_boolean_query(raw_kw):
-            is_bool_query = True
-    except Exception:
-        is_bool_query = False
 
     prec_index = meta.get("precedents_article_index", {})
 
@@ -1226,7 +1321,7 @@ def get_precise_relevant_notes(law_name: str, article_no: str, content: str = ""
                 elif art_num == 65 and "消滅時效" in fn:
                     score += 200
                     match_reason = "保險法消滅時效專題"
-                elif art_num in [54, 54-1] and "契約條款" in fn:
+                elif normalize_article_no(article_no) in ("54", "54-1") and "契約條款" in fn:
                     score += 180
                     match_reason = "保險契約條款解釋原則"
                 elif 70 <= art_num <= 99 and "損害保險" in fn:
@@ -1314,7 +1409,6 @@ def load_statute_issues_massive() -> Dict[str, Any]:
     cand = [
         Path(DATA_DIR) / "statute_issues_massive.json",
         Path(__file__).resolve().parent / "data" / "statute_issues_massive.json",
-        Path("G:/我的雲端硬碟/LawExamData/data/statute_issues_massive.json")
     ]
     p = next((f for f in cand if f.exists()), None)
     if p:
@@ -1332,8 +1426,17 @@ def get_bar_exam_issues_for_article(law_name: str, article_no: str, content: str
     data = load_statute_issues_massive()
     if not data:
         return []
-    clean_no = re.sub(r'[^\d]', '', str(article_no))
+    norm_no = normalize_article_no(article_no)
     clean_law = law_name.strip()
+    if "-" in norm_no:
+        main_p, sub_p = norm_no.split("-", 1)
+        art_pattern = re.compile(
+            rf"(?<![\d之-])第?\s*{re.escape(main_p)}\s*(?:條\s*之\s*|之|-)\s*{re.escape(sub_p)}(?:\s*條)?(?!\d)"
+        )
+    else:
+        art_pattern = re.compile(
+            rf"(?<![\d之-])第?\s*{re.escape(norm_no)}\s*條(?!\s*之\s*\d|-\d)"
+        )
     matches = []
     seen = set()
 
@@ -1348,7 +1451,7 @@ def get_bar_exam_issues_for_article(law_name: str, article_no: str, content: str
                     path_str = " > ".join(new_path)
                     hit = False
                     if clean_law in path_str or clean_law in item_str:
-                        if f"{clean_no}條" in item_str or f"第{clean_no}條" in item_str or f"第 {clean_no} 條" in item_str or f"{clean_no}之" in item_str:
+                        if art_pattern.search(item_str):
                             hit = True
                         elif content and any(len(kw) >= 3 and kw in item_str for kw in re.findall(r'[一-龥]{3,6}', content[:60])):
                             hit = True
@@ -1652,10 +1755,8 @@ def get_moj_article_url(law_name: str, article_no: str) -> str:
         return f"https://law.moj.gov.tw/Law/LawSearchLaw.aspx?keyword={encoded_name}"
 
 def get_ly_article_url(law_name: str, article_no: str) -> str:
-    """產生指定法規與條號在《立法院法律系統 (lis.ly.gov.tw)》之官方立法理由與公報查詢連結"""
-    encoded_name = urllib.parse.quote(law_name)
-    clean_no = normalize_article_no(article_no)
-    return f"https://lis.ly.gov.tw/lglawc/lawsingle?00^{encoded_name}^{clean_no}"
+    """產生《立法院法律系統 (lis.ly.gov.tw)》官方查詢入口"""
+    return "https://lis.ly.gov.tw/lglawc/lglawkm"
 
 def get_judicial_article_url(law_name: str, article_no: str) -> str:
     """產生指定法規與條號在《司法院法學資料檢索系統 (judgment.judicial.gov.tw)》之裁判查詢連結"""
@@ -1804,6 +1905,12 @@ def get_article_legislative_details(law_name: str, article_no: str, content: str
         "law_name": law_name,
         "article_no": clean_no,
         "has_curated_data": bool(curated_data),
+        "is_ai_synthesized": bool(curated_data.get("is_ai_synthesized")) if isinstance(curated_data, dict) else False,
+        "source_label": (
+            "🤖 AI 輔助整理（非官方公報原文）"
+            if (isinstance(curated_data, dict) and curated_data.get("is_ai_synthesized"))
+            else ("🏛️ 立法院／全國法規資料庫原始沿革" if timeline_hits else "📜 現行法規條文檢索整理")
+        ),
         "legislative_intent": curated_data.get("legislative_intent", default_intent) if curated_data else default_intent,
         "summary_reasons": curated_data.get("summary_reasons", default_summary) if curated_data else default_summary,
         "curated_amendments": formatted_amends,
@@ -1849,7 +1956,10 @@ def save_article_legislative_details(law_name: str, article_no: str, data: Dict[
 
     for p in DATA_PATHS_REASONS_CACHE:
         try:
-            p.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                p.parent.mkdir(parents=True, exist_ok=True)
+            except (FileExistsError, OSError):
+                pass
             with open(p, "w", encoding="utf-8") as f:
                 json.dump(statute_cache, f, ensure_ascii=False, indent=2)
         except Exception:
@@ -1862,7 +1972,10 @@ def save_article_legislative_details(law_name: str, article_no: str, data: Dict[
 
     for p in DATA_PATHS_LEGISLATIVE:
         try:
-            p.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                p.parent.mkdir(parents=True, exist_ok=True)
+            except (FileExistsError, OSError):
+                pass
             with open(p, "w", encoding="utf-8") as f:
                 json.dump(leg_cat, f, ensure_ascii=False, indent=2)
         except Exception:
@@ -1888,13 +2001,13 @@ def synthesize_article_legislative_details(law_name: str, article_no: str, conte
 
     timeline_lines = []
     if timeline_hits:
-        timeline_lines.append("【官方公報歷史沿革紀錄（本條文曾經歷以下公布修正）】：")
+        timeline_lines.append("【🏛️ 立法院／全國法規資料庫原始沿革紀錄（本條文曾經歷以下公布修正）】：")
         for h in timeline_hits:
             timeline_lines.append(f"- 📅 {h.get('date', '')} ｜ {h.get('decree', '')} ｜ {h.get('action', '')}：{h.get('content', '')}")
     else:
         enact_year = parse_enactment_year_from_text(law_hist.get("histories_raw", ""))
         enact_str = f"民國 {enact_year} 年" if enact_year else "初次制定公布"
-        timeline_lines.append(f"【官方沿革狀態】：本法規於 {enact_str} 制定公布。本條文自制定迄今查無後續修正紀錄（維持初次制定條文完整適用）。")
+        timeline_lines.append(f"【🏛️ 立法院／全國法規資料庫原始沿革狀態】：本法規於 {enact_str} 制定公布。本條文自制定迄今查無後續修正紀錄（維持初次制定條文完整適用）。")
 
     timeline_context = chr(10).join(timeline_lines)
 
@@ -1953,6 +2066,8 @@ def synthesize_article_legislative_details(law_name: str, article_no: str, conte
         "article_no": clean_no,
         "current_title": f"{law_name}第{clean_no}條",
         "current_article_text": content,
+        "is_ai_synthesized": True,
+        "source_label": "🤖 AI 輔助整理（非官方公報原文）",
         "legislative_intent": parsed.get("legislative_intent", ""),
         "summary_reasons": parsed.get("summary_reasons", ""),
         "amendments": parsed.get("amendments", []),
@@ -2003,14 +2118,32 @@ class SixCodesDeepAnnotator:
         self.model_name = model_name
 
     def annotate_article(self, law_name: str, article_no: str, content: str) -> str:
+        clean_ano = normalize_article_no(article_no) or str(article_no).strip()
+        ano_disp = f"第 {clean_ano} 條" if clean_ano else str(article_no).strip()
+        grounding_block = ""
+        try:
+            from authority_engine import get_dynamic_legal_grounding
+            _g = get_dynamic_legal_grounding(f"{law_name}{ano_disp} {content[:120]}", limit=4)
+            grounding_block = (_g or {}).get("grounding_prompt_block", "")
+        except Exception:
+            grounding_block = ""
+
+        grounding_section = (
+            f"【實務權威裁判檢索資料（僅可引用下方查證字號或明確法學原則，嚴禁編造案號）】：\n{grounding_block}"
+            if grounding_block
+            else ""
+        )
+
         prompt = f"""
-你是一位司律典試委員兼立法院法制局法學專家。
-請針對【{law_name}】{article_no}進行「智慧六法全書・條文深度註釋」：
+你是一位台灣法學研究員與國考命題分析師。
+請針對【{law_name}】{ano_disp}進行「智慧六法全書・條文深度註釋」：
 
 【條文全文】：
 {content}
 
-請嚴謹、精確輸出以下五大專業法學註解板塊（請排版為工整 Markdown）：
+{grounding_section}
+
+請嚴謹、精確輸出以下六大專業法學註解板塊（請排版為工整 Markdown）：
 
 ### 一、📜 立法意旨、修法理由與規範沿革
 - 立法院原始立法之立法目的與保護法益
@@ -2038,11 +2171,23 @@ class SixCodesDeepAnnotator:
 - 說明各關聯條文在實例題中如何相互牽動、開標組裝
 """
         try:
-            return generate_content(
+            raw_md = generate_content(
                 prompt,
                 primary_model=self.model_name,
                 temperature=0.2,
             )
+            try:
+                from case_citation_verifier import get_citation_verifier
+                ver = get_citation_verifier().verify_and_decorate_response(
+                    raw_md, context_topic=f"{law_name}第{article_no}條", auto_badge=True
+                )
+                annotated = ver.get("annotated_text") or raw_md
+                audit_md = ver.get("audit_markdown", "")
+                if audit_md:
+                    annotated = f"{annotated.rstrip()}\n\n{audit_md}"
+                return annotated
+            except Exception:
+                return raw_md
         except Exception as e:
             logger.warning("SixCodesDeepAnnotator failed for %s %s: %s", law_name, article_no, e)
             raise RuntimeError(f"條文深度註釋生成失敗: {e}") from e
@@ -2084,17 +2229,24 @@ def render_formatted_article_html(content: str, title: str = "") -> str:
     if not content or not isinstance(content, str):
         return ""
     
-    clean_title = sanitize_article_title(title)
-    raw_lines = [line.strip() for line in content.replace('\r\n', '\n').replace('\r', '\n').split('\n') if line.strip()]
+    import html as _html
+
+    def _hl(raw_txt: str) -> str:
+        esc = _html.escape(str(raw_txt), quote=True)
+        esc = re.sub(r'(?<=[。；，、：:\s])(但)(?!書)([^。；]+[。；]?)', r'<span style="background: rgba(245, 158, 11, 0.18); color: #b45309; padding: 1px 4px; border-radius: 3px; font-weight: 600;"></span>', esc)
+        esc = re.sub(r'(準用)', r'<span style="background: rgba(59, 130, 246, 0.18); color: #1d4ed8; padding: 1px 4px; border-radius: 3px; font-weight: 600;"></span>', esc)
+        return esc
+
+    clean_title = _html.escape(sanitize_article_title(title), quote=True)
+    raw_lines = [line.strip() for line in str(content).replace('\r\n', '\n').replace('\r', '\n').split('\n') if line.strip()]
     if not raw_lines:
         return ""
 
     lines_html = []
-    lines_html.append('<div style="background: rgba(37, 99, 235, 0.03); border: 1px solid rgba(37, 99, 235, 0.2); border-left: 5px solid #2563eb; border-radius: 8px; padding: 16px 20px; margin: 12px 0; font-family: -apple-system, BlinkMacSystemFont, \'Segoe UI\', Roboto, \'Noto Sans TC\', sans-serif; line-height: 1.85;">')
+    lines_html.append('<div style="background: rgba(37, 99, 235, 0.03); border: 1px solid rgba(37, 99, 235, 0.2); border-left: 5px solid #2563eb; border-radius: 8px; padding: 16px 20px; margin: 12px 0; font-family: -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Noto Sans TC, sans-serif; line-height: 1.85;">')
     if clean_title:
         lines_html.append(f'<div style="font-weight: 700; color: #1e293b; font-size: 1.05rem; margin-bottom: 10px; display: flex; align-items: center; gap: 8px;"><span>{clean_title}</span></div>')
 
-    # 檢驗是否有明確的項次（如 "1   ", "2   "）或純多段落
     has_numbered_paras = any(re.match(r'^\d+\s+', l) for l in raw_lines)
     narrative_paras_count = sum(1 for l in raw_lines if not re.match(r'^[一二三四五六七八九十百]+[、\s]', l) and not re.match(r'^[（(][一二三四五六七八九十百]+[)）]', l))
     show_para_badges = has_numbered_paras or narrative_paras_count > 1
@@ -2102,40 +2254,28 @@ def render_formatted_article_html(content: str, title: str = "") -> str:
     current_para_num = 0
 
     for l in raw_lines:
-        # 1. 檢查是否為款 (Item): 一、, 二、, 十一、, 十一  ...
         m_item = re.match(r'^([一二三四五六七八九十百]+[、\s]+)(.*)', l)
         if m_item:
             prefix, body = m_item.groups()
-            body = re.sub(r'(但)([^。；]+[。；]?)', r'<span style="background: rgba(245, 158, 11, 0.18); color: #b45309; padding: 1px 4px; border-radius: 3px; font-weight: 600;">\1</span>\2', body)
-            body = re.sub(r'(準用)', r'<span style="background: rgba(59, 130, 246, 0.18); color: #1d4ed8; padding: 1px 4px; border-radius: 3px; font-weight: 600;">\1</span>', body)
-            lines_html.append(f'<div style="padding-left: 28px; text-indent: -28px; margin: 4px 0; color: #334155;"><strong style="color: #0f172a;">{prefix}</strong>{body}</div>')
+            lines_html.append(f'<div style="padding-left: 28px; text-indent: -28px; margin: 4px 0; color: #334155;"><strong style="color: #0f172a;">{_html.escape(prefix, quote=True)}</strong>{_hl(body)}</div>')
             continue
 
-        # 2. 檢查是否為目 (Sub-item): (一), （一）...
         m_subitem = re.match(r'^([（(][一二三四五六七八九十百]+[)）]\s*)(.*)', l)
         if m_subitem:
             prefix, body = m_subitem.groups()
-            body = re.sub(r'(但)([^。；]+[。；]?)', r'<span style="background: rgba(245, 158, 11, 0.18); color: #b45309; padding: 1px 4px; border-radius: 3px; font-weight: 600;">\1</span>\2', body)
-            body = re.sub(r'(準用)', r'<span style="background: rgba(59, 130, 246, 0.18); color: #1d4ed8; padding: 1px 4px; border-radius: 3px; font-weight: 600;">\1</span>', body)
-            lines_html.append(f'<div style="padding-left: 48px; text-indent: -20px; margin: 3px 0; color: #475569;"><strong style="color: #1e293b;">{prefix}</strong>{body}</div>')
+            lines_html.append(f'<div style="padding-left: 48px; text-indent: -20px; margin: 3px 0; color: #475569;"><strong style="color: #1e293b;">{_html.escape(prefix, quote=True)}</strong>{_hl(body)}</div>')
             continue
 
-        # 3. 檢查是否為帶編號之項 (Numbered Paragraph): 1   左列事項...
         m_para = re.match(r'^(\d+)\s+(.*)', l)
         if m_para:
             current_para_num = int(m_para.group(1))
-            body = m_para.group(2)
-            body = re.sub(r'(但)([^。；]+[。；]?)', r'<span style="background: rgba(245, 158, 11, 0.18); color: #b45309; padding: 1px 4px; border-radius: 3px; font-weight: 600;">\1</span>\2', body)
-            body = re.sub(r'(準用)', r'<span style="background: rgba(59, 130, 246, 0.18); color: #1d4ed8; padding: 1px 4px; border-radius: 3px; font-weight: 600;">\1</span>', body)
+            body = _hl(m_para.group(2))
             p_badge = f'<span style="background: #e2e8f0; color: #475569; font-size: 0.78rem; font-weight: 700; padding: 2px 7px; border-radius: 4px; margin-right: 8px;">第 {current_para_num} 項</span>'
             lines_html.append(f'<div style="margin: 6px 0; color: #1e293b; font-size: 1.02rem;">{p_badge}{body}</div>')
             continue
 
-        # 4. 一般敘述段落 (Unnumbered Paragraph)
         current_para_num += 1
-        body = l
-        body = re.sub(r'(但)([^。；]+[。；]?)', r'<span style="background: rgba(245, 158, 11, 0.18); color: #b45309; padding: 1px 4px; border-radius: 3px; font-weight: 600;">\1</span>\2', body)
-        body = re.sub(r'(準用)', r'<span style="background: rgba(59, 130, 246, 0.18); color: #1d4ed8; padding: 1px 4px; border-radius: 3px; font-weight: 600;">\1</span>', body)
+        body = _hl(l)
         p_badge = f'<span style="background: #e2e8f0; color: #475569; font-size: 0.78rem; font-weight: 700; padding: 2px 7px; border-radius: 4px; margin-right: 8px;">第 {current_para_num} 項</span>' if show_para_badges else ''
         lines_html.append(f'<div style="margin: 6px 0; color: #1e293b; font-size: 1.02rem;">{p_badge}{body}</div>')
 

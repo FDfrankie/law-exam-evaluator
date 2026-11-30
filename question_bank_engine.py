@@ -17,6 +17,7 @@ import io
 import json
 import os
 import sqlite3
+import tempfile
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -53,8 +54,17 @@ except ImportError:
 _INITIALIZED_SCHEMAS: Set[str] = set()
 
 
+def _safe_mkdir(path: Path) -> None:
+    """Safely create directory, guarding against Google DriveFS WinError 183 / OSError."""
+    try:
+        if not path.exists():
+            path.mkdir(parents=True, exist_ok=True)
+    except (FileExistsError, OSError):
+        pass
+
+
 def _resolve_db_path(db_path: Optional[str] = None) -> Path:
-    """解析 SQLite 資料庫目標路徑，優先使用明確傳入路徑或現存有效資料庫。"""
+    """解析 SQLite 資料庫目標路徑，優先使用明確傳入路徑或現存有效資料庫（含 judicial_exam_core.db）。"""
     if db_path is not None:
         return Path(db_path)
 
@@ -65,16 +75,26 @@ def _resolve_db_path(db_path: Optional[str] = None) -> Path:
     except Exception:
         pass
 
+    base_dir = Path(__file__).resolve().parent
     cands = [
         DATA_DIR / "judicial_authority.db",
         PROJECT_ROOT / "data" / "judicial_authority.db",
-        Path(__file__).resolve().parent.parent / "data" / "judicial_authority.db",
+        base_dir / "data" / "judicial_authority.db",
+        base_dir.parent / "data" / "judicial_authority.db",
         Path("data/judicial_authority.db"),
-        Path("G:/我的雲端硬碟/LawExamData/data/judicial_authority.db"),
+        DATA_DIR / "judicial_exam_core.db",
+        PROJECT_ROOT / "data" / "judicial_exam_core.db",
+        base_dir / "data" / "judicial_exam_core.db",
+        base_dir.parent / "data" / "judicial_exam_core.db",
+        Path("data/judicial_exam_core.db"),
+        Path(tempfile.gettempdir()) / "judicial_exam_core.db",
     ]
     for c in cands:
-        if c.exists() and c.stat().st_size > 0:
-            return c
+        try:
+            if c.exists() and c.stat().st_size > 0:
+                return c
+        except OSError:
+            pass
 
     try:
         return Path(get_db_path())
@@ -104,7 +124,7 @@ def _get_connection(db_path: Optional[str] = None, read_only: bool = False) -> s
         except Exception:
             pass
 
-    target.parent.mkdir(parents=True, exist_ok=True)
+    _safe_mkdir(target.parent)
     conn = sqlite3.connect(str(target), timeout=10.0)
     conn.row_factory = sqlite3.Row
     try:
@@ -1098,8 +1118,8 @@ def render_shared_question_pool_ui() -> None:
     """Streamlit 共享題庫隨選刷題介面（0 Token 秒讀）"""
     import streamlit as st
 
-    st.markdown("### 📚 共享題庫隨選刷題中心（⚡ 0 Token 秒級載入）")
-    st.caption("所有考生透過 AI 命題系統生成的精質試卷均自動去重典藏於此。支援一試選擇即時盲測、二試實例 IRAC 擬答研讀，全流程免重複消耗 API 配額！")
+    st.markdown("### 📚 共享題庫隨選刷題中心（0 Token 快速載入）")
+    st.caption("所有考生透過 AI 命題系統生成的精選試卷均自動去重典藏於此。支援一試選擇即時盲測、二試實例 IRAC 擬答研讀，免重複消耗 API 配額！")
 
     stats = get_question_pool_stats()
     m_col1, m_col2, m_col3, m_col4 = st.columns(4)
@@ -1180,10 +1200,20 @@ def render_shared_question_pool_ui() -> None:
                     u_choice = st.radio(f"作答選擇（點選即時核對）：", choice_list, index=None, key=f"mcq_radio_{qid}")
                     if u_choice:
                         user_letter = u_choice.split(")")[0].replace("(", "").strip().upper()
+                        recorded_wrong = st.session_state.setdefault("_shared_pool_recorded_wrong_choices", {})
                         if user_letter == correct_letter:
+                            recorded_wrong.pop(qid, None)
                             st.success(f"🎉 **回答正確！** 標準解答為 ({correct_letter})")
                         else:
                             st.error(f"❌ **答錯了！** 您的選擇為 ({user_letter}) ｜ 正確答案應為 **({correct_letter})**")
+                            if correct_letter and recorded_wrong.get(qid) != user_letter:
+                                record_wrong_mcq(
+                                    q,
+                                    user_letter,
+                                    correct_letter,
+                                    subject=sub_name,
+                                )
+                                recorded_wrong[qid] = user_letter
 
                 with st.expander(f"💡 查看本題詳解與法規出處 (標準解答: {correct_letter})"):
                     st.markdown("**【詳細法理解析】**：")
@@ -1192,8 +1222,8 @@ def render_shared_question_pool_ui() -> None:
                         st.markdown(f"**【規範依據與實務裁判】**：:blue[{q['laws_cited']}]")
 
             else:
-                with st.expander("🏆 查看榜首級示範擬答與 IRAC 三段論解析（0 Token 秒讀）", expanded=False):
-                    st.markdown("### 🏆 評分指標與示範擬答：")
+                with st.expander("📖 查看高分示範擬答與 IRAC 三段論解析（0 Token 載入）", expanded=False):
+                    st.markdown("### 📖 評分指標與示範擬答：")
                     st.markdown(q.get("explanation", "尚未產生擬答內容"))
                     if q.get("laws_cited"):
                         st.caption(f"引用裁判與法條：{q['laws_cited']}")
@@ -1201,16 +1231,83 @@ def render_shared_question_pool_ui() -> None:
                 col_btn_eval, _ = st.columns([1.5, 2.5])
                 with col_btn_eval:
                     if st.button("📝 帶入此題至【試卷批改】進行作答批改", key=f"btn_take_to_eval_{qid}"):
-                        st.session_state["question_text_content"] = q.get("stem", "")
-                        st.session_state["imported_from_bank_label"] = f"【共享題庫實例題 - {sub_name}】"
-                        st.session_state["app_mode"] = MODE_EVAL
-                        st.session_state["nav_sidebar_radio_mode"] = MODE_EVAL
-                        st.rerun()
+                        extra = {
+                            "question_text_content": q.get("stem", ""),
+                            "imported_from_bank_label": f"【共享題庫實例題 - {sub_name}】",
+                        }
+                        try:
+                            from ui.navigation import navigate_to
+                        except ImportError:
+                            try:
+                                from code.ui.navigation import navigate_to
+                            except ImportError:
+                                navigate_to = None
+                        if navigate_to is not None:
+                            navigate_to(MODE_EVAL, extra_state=extra, rerun=True)
+                        else:
+                            st.session_state.update(extra)
+                            st.session_state["app_mode"] = MODE_EVAL
+                            st.session_state["nav_sidebar_radio_mode"] = MODE_EVAL
+                            st.session_state["main_app_nav_radio"] = MODE_EVAL
+                            st.rerun()
+
+
+def _is_submission_file_allowed(file_path: Path) -> bool:
+    """Verify submission attachment path resides within allowed submission directories (block Path Traversal)."""
+    try:
+        if file_path.is_symlink():
+            return False
+        resolved = file_path.resolve()
+    except OSError:
+        return False
+
+    allowed_roots: List[Path] = [
+        DATA_DIR / "student_submissions",
+        DATA_DIR / "uploads",
+        PROJECT_ROOT / "data" / "student_submissions",
+        Path(__file__).resolve().parent / "data" / "student_submissions",
+    ]
+    try:
+        from config import STUDENT_PAPERS_DIR
+        allowed_roots.append(Path(STUDENT_PAPERS_DIR))
+    except ImportError:
+        try:
+            from code.config import STUDENT_PAPERS_DIR
+            allowed_roots.append(Path(STUDENT_PAPERS_DIR))
+        except ImportError:
+            pass
+
+    for root in allowed_roots:
+        try:
+            if resolved.is_relative_to(root.resolve()):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def _check_is_developer_session(st_module: Any) -> bool:
+    """Enforce developer authentication before reading private submission files."""
+    if not st_module.session_state.get("is_developer_authenticated", False):
+        return False
+    pwd = str(st_module.session_state.get("inp_developer_pwd", "")).strip()
+    try:
+        from config import verify_developer_password
+    except ImportError:
+        try:
+            from code.config import verify_developer_password
+        except ImportError:
+            return False
+    return bool(verify_developer_password(pwd))
 
 
 def render_developer_submission_viewer_ui() -> None:
     """🔒 開發者專屬：歷次考生上傳作答與批改調閱室"""
     import streamlit as st
+
+    if not _check_is_developer_session(st):
+        st.error("🔒 【權限不足・存取遭拒】歷次考生作答與附件僅限已驗證之開發者調閱，請先於側邊欄輸入開發者金鑰。")
+        return
 
     st.markdown("### 🔒 開發者專屬：歷次考生上傳作答與批改調閱室")
     st.caption("依據平台隱私權保護規範，考生上傳之手寫卷與個人作答受嚴格權限隔離，僅供系統管理員/開發者進行系統維護與作答模型調優。")
@@ -1250,17 +1347,21 @@ def render_developer_submission_viewer_ui() -> None:
                     if files:
                         st.markdown(f"**📎 考生上傳之原始附件檔案（共 {len(files)} 個）：**")
                         for f_path in files:
-                            p = Path(f_path)
-                            st.caption(f"• 檔案路徑：`{p.name}` ({f_path})")
+                            p = Path(str(f_path))
+                            safe_display_name = Path(p.name).name
+                            if not _is_submission_file_allowed(p):
+                                st.caption(f"• 檔案路徑已略過（非授權上傳目錄）：`{safe_display_name}`")
+                                continue
+                            st.caption(f"• 檔案路徑：`{safe_display_name}`")
                             if p.exists() and p.is_file():
                                 try:
                                     with open(p, "rb") as fp:
                                         f_bytes = fp.read()
                                     st.download_button(
-                                        f"📥 下載作答附件：{p.name}",
+                                        f"📥 下載作答附件：{safe_display_name}",
                                         data=f_bytes,
-                                        file_name=p.name,
-                                        key=f"dl_subm_file_{sub_id}_{p.name}"
+                                        file_name=safe_display_name,
+                                        key=f"dl_subm_file_{sub_id}_{safe_display_name}"
                                     )
                                 except Exception:
                                     pass

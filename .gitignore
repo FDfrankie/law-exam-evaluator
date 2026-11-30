@@ -1,75 +1,40 @@
-# 敏感憑證與私密金鑰 (絕對禁止推送到 GitHub)
-.env
-.env.*
-*.key
-*.pem
-secrets.toml
-
-# Python 編譯快取與暫存目錄
+# Python / Pytest caches
 __pycache__/
 *.py[cod]
-*$py.class
-*.so
 .pytest_cache/
-.mypy_cache/
-.ruff_cache/
+.venv/
+venv/
 
-# 系統隱藏檔與雲端硬碟同步衝突檔/備份目錄
-.DS_Store
-Thumbs.db
-desktop.ini
-* (*).py
-* (*).json
-* (*).md
-* (*)/
-archive_*/
-temp_*
+# Patch backups, temp & scratch
+_backup_patch_*/
+archive_legacy/
+scratch/
+dropin/
 *.tmp
-~$*
-
-# 資料輸出與大型模型衍生目錄
-evaluation_reports/
-student_submissions/
-checkpoints/
-model_weights/
+*.bak
+*.orig
 *.log
-_cache/
-logs/
+*.zip
+*.sha256
+AUDIT_10AGENT_*.md
+user_bookmarks.db
 
-# 大檔排除 (超過 GitHub 100MB 限制之全量合成庫與權重)
-*1m_judicial_reasoning*.jsonl
-*master_sft_unified*.jsonl
-*balanced_weighted*.jsonl
-*.safetensors
-*.bin
-*.pt
+# Windows / Google Drive OS metadata
+desktop.ini
+Thumbs.db
 
-# 資料庫與大庫檔案
+# Secrets & local env
+.env
+.streamlit/secrets.toml
+
+# SQLite transient journals & oversized local master DBs (keep *.db.gz tracked)
 *.db
+*.sqlite3
 *.db-wal
 *.db-shm
-*.sqlite3
-data/*.db
-data/*.sqlite3
-
-# 忽略 data 內的動態暫存目錄與本地個人筆記原檔（單一真理來源已收斂至主 data/）
-data/evaluation_reports/
-data/student_submissions/
-data/checkpoints/
-data/model_weights/
-data/SamsungNotes/
-data/community_archives/
+*.db-journal
+data/judgements/
 data/judicial_1m_db/
-data/judicial_opendata/
-data/opendata_inbox/
-data/lost_and_found_archive/
-data/judgements/*.rar
-data/judgements/*.zip
-data/judgements/*.7z
+data/judicial_authority.db
+data/judicial_exam_core.db
 data/ingest_log.jsonl
-
-# Jupyter Notebook 快取
-.ipynb_checkpoints/
-
-# 本地暫存與除錯腳本
-scratch/

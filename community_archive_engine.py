@@ -8,6 +8,8 @@
 import os
 import sys
 import json
+import shutil
+import threading
 import time
 import uuid
 import re
@@ -23,19 +25,73 @@ NOTES_DIR = ARCHIVE_BASE_DIR / "notes"
 
 QUESTIONS_CATALOG_FILE = ARCHIVE_BASE_DIR / "community_questions_catalog.json"
 NOTES_CATALOG_FILE = ARCHIVE_BASE_DIR / "community_notes_catalog.json"
+_ARCHIVE_LOCK = threading.RLock()
+
+
+def _safe_mkdir(path: Path) -> None:
+    try:
+        if not path.exists():
+            path.mkdir(parents=True, exist_ok=True)
+    except (FileExistsError, OSError):
+        pass
+
+
+def _atomic_write_json(path: Path, data: Any) -> None:
+    """Thread-safe atomic JSON write: RLock + same-dir .tmp + fsync + os.replace()."""
+    payload = json.dumps(data, ensure_ascii=False, indent=2)
+    with _ARCHIVE_LOCK:
+        _safe_mkdir(path.parent)
+        tmp_path = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        try:
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                f.write(payload)
+                f.flush()
+                os.fsync(f.fileno())
+            try:
+                os.replace(str(tmp_path), str(path))
+            except (PermissionError, OSError):
+                shutil.copyfile(str(tmp_path), str(path))
+        finally:
+            try:
+                if tmp_path.exists():
+                    tmp_path.unlink()
+            except OSError:
+                pass
+
+
+def _atomic_write_bytes(path: Path, data: bytes) -> None:
+    """Thread-safe atomic binary write: RLock + same-dir .tmp + fsync + os.replace()."""
+    with _ARCHIVE_LOCK:
+        _safe_mkdir(path.parent)
+        tmp_path = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        try:
+            with open(tmp_path, "wb") as f:
+                f.write(data)
+                f.flush()
+                os.fsync(f.fileno())
+            try:
+                os.replace(str(tmp_path), str(path))
+            except (PermissionError, OSError):
+                shutil.copyfile(str(tmp_path), str(path))
+        finally:
+            try:
+                if tmp_path.exists():
+                    tmp_path.unlink()
+            except OSError:
+                pass
+
 
 def init_community_archives():
     """初始化社群典藏庫目錄與清單檔案"""
-    QUESTIONS_DIR.mkdir(parents=True, exist_ok=True)
-    NOTES_DIR.mkdir(parents=True, exist_ok=True)
+    with _ARCHIVE_LOCK:
+        _safe_mkdir(QUESTIONS_DIR)
+        _safe_mkdir(NOTES_DIR)
 
-    if not QUESTIONS_CATALOG_FILE.exists():
-        with open(QUESTIONS_CATALOG_FILE, "w", encoding="utf-8") as f:
-            json.dump([], f, ensure_ascii=False, indent=2)
+        if not QUESTIONS_CATALOG_FILE.exists():
+            _atomic_write_json(QUESTIONS_CATALOG_FILE, [])
 
-    if not NOTES_CATALOG_FILE.exists():
-        with open(NOTES_CATALOG_FILE, "w", encoding="utf-8") as f:
-            json.dump([], f, ensure_ascii=False, indent=2)
+        if not NOTES_CATALOG_FILE.exists():
+            _atomic_write_json(NOTES_CATALOG_FILE, [])
 
 init_community_archives()
 
@@ -101,23 +157,22 @@ def archive_uploaded_question(
         "file_path": str(q_file_path)
     }
 
-    # 1. 寫入獨立收藏檔案 (供備份與後續下載)
+    # 1. 寫入獨立收藏檔案 (原子寫入)
     try:
-        with open(q_file_path, "w", encoding="utf-8") as f:
-            json.dump(record, f, ensure_ascii=False, indent=2)
+        _atomic_write_json(q_file_path, record)
     except Exception as e:
         print(f"Failed to write single question file: {e}")
 
-    # 2. 追加至社群總題庫索引
-    catalog = load_community_questions()
-    # 避免完全相同內容重複寫入
-    if not any(c.get("content") == record["content"] for c in catalog):
-        catalog.insert(0, record)
-        try:
-            with open(QUESTIONS_CATALOG_FILE, "w", encoding="utf-8") as f:
-                json.dump(catalog, f, ensure_ascii=False, indent=2)
-        except Exception as e:
-            print(f"Failed to update questions catalog: {e}")
+    # 2. 追加至社群總題庫索引（RLock + 原子寫入）
+    with _ARCHIVE_LOCK:
+        catalog = load_community_questions()
+        # 避免完全相同內容重複寫入
+        if not any(c.get("content") == record["content"] for c in catalog):
+            catalog.insert(0, record)
+            try:
+                _atomic_write_json(QUESTIONS_CATALOG_FILE, catalog)
+            except Exception as e:
+                print(f"Failed to update questions catalog: {e}")
 
     return record
 
@@ -143,15 +198,20 @@ def archive_uploaded_note(
     if not orig_ext:
         orig_ext = ".pdf"
     stem_name = Path(filename).stem
-    safe_stem = re.sub(r'[\\/*?:"<>|]', '_', stem_name)
-    archive_filename = f"{subject}_{safe_stem}_{timestamp_str}{orig_ext}"
+    safe_subject = re.sub(r'[\\/*?:"<>|.\s]+', '_', str(subject or "法學筆記")).strip('_') or "法學筆記"
+    safe_stem = re.sub(r'[\\/*?:"<>|]', '_', stem_name).strip() or "note"
+    archive_filename = f"{safe_subject}_{safe_stem}_{timestamp_str}{orig_ext}"
 
     target_path = NOTES_DIR / archive_filename
-
-    # 1. 保存獨立二進位筆記檔案
     try:
-        with open(target_path, "wb") as f:
-            f.write(file_bytes)
+        if not target_path.resolve().is_relative_to(NOTES_DIR.resolve()):
+            return {}
+    except OSError:
+        return {}
+
+    # 1. 保存獨立二進位筆記檔案（原子寫入）
+    try:
+        _atomic_write_bytes(target_path, file_bytes)
     except Exception as e:
         print(f"Failed to save archived note file: {e}")
         return {}
@@ -172,39 +232,51 @@ def archive_uploaded_note(
         "uploaded_at": now.strftime("%Y-%m-%d %H:%M:%S")
     }
 
-    # 2. 追加至社群筆記總表
-    notes_catalog = load_community_notes()
-    notes_catalog.insert(0, record)
-    try:
-        with open(NOTES_CATALOG_FILE, "w", encoding="utf-8") as f:
-            json.dump(notes_catalog, f, ensure_ascii=False, indent=2)
-    except Exception as e:
-        print(f"Failed to update community notes catalog: {e}")
-
-    # 3. 實時注入六法標註 metadata (六法即刻可查閱)
-    meta_path = Path(DATA_DIR) / "national_laws" / "six_codes_annotated_metadata.json"
-    if meta_path.exists():
+    # 2. 追加至社群筆記總表（RLock + 原子寫入）
+    with _ARCHIVE_LOCK:
+        notes_catalog = load_community_notes()
+        notes_catalog.insert(0, record)
         try:
-            with open(meta_path, "r", encoding="utf-8") as f:
-                meta = json.load(f)
-
-            nc = meta.get("notes_catalog", {})
-            if subject not in nc:
-                nc[subject] = []
-
-            # 加入前排
-            nc[subject].insert(0, {
-                "filename": archive_filename,
-                "size_kb": size_kb,
-                "path": str(target_path),
-                "is_community_upload": True
-            })
-            meta["notes_catalog"] = nc
-
-            with open(meta_path, "w", encoding="utf-8") as f:
-                json.dump(meta, f, ensure_ascii=False, indent=2)
+            _atomic_write_json(NOTES_CATALOG_FILE, notes_catalog)
         except Exception as e:
-            print(f"Failed to inject into six codes metadata: {e}")
+            print(f"Failed to update community notes catalog: {e}")
+
+        # 3. 實時注入六法標註 metadata (RLock + 原子寫入)
+        meta_path = Path(DATA_DIR) / "national_laws" / "six_codes_annotated_metadata.json"
+        if meta_path.exists():
+            try:
+                with open(meta_path, "r", encoding="utf-8") as f:
+                    meta = json.load(f)
+
+                nc = meta.get("notes_catalog", {})
+                if subject not in nc:
+                    nc[subject] = []
+
+                nc[subject].insert(0, {
+                    "filename": archive_filename,
+                    "size_kb": size_kb,
+                    "path": str(target_path),
+                    "is_community_upload": True
+                })
+                meta["notes_catalog"] = nc
+
+                _atomic_write_json(meta_path, meta)
+            except Exception as e:
+                print(f"Failed to inject into six codes metadata: {e}")
+
+    # 4. 清除六法與雲端筆記快取，確保即時反映新歸檔筆記
+    try:
+        from six_codes_engine import clear_six_codes_cache
+        clear_six_codes_cache()
+    except Exception:
+        pass
+    try:
+        iun_mod = sys.modules.get("ingest_user_notes_to_sft")
+        if iun_mod is not None:
+            iun_mod._DRIVE_NOTES_CACHE = None
+            iun_mod._DRIVE_NOTES_CACHE_TIME = 0
+    except Exception:
+        pass
 
     return record
 

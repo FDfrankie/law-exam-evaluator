@@ -1,12 +1,12 @@
 """
 手寫筆記與個人法學筆記 SFT 資料蒸餾引擎 (Ingest User Notes to SFT)
-1. 自動讀取 G:\\我的雲端硬碟\\LawExamData\\SamsungNotes 內的所有個人手寫/打字筆記（PDF、圖片、Word 等 68+ 份筆記）
+1. 自動讀取 data/SamsungNotes 與資源目錄內的所有個人手寫/打字筆記（PDF、圖片、Word 等筆記）
 2. 支援一鍵自 Google Drive「資源」目錄同步身分法、民總、憲法、專利法、民訴等最新筆記
-3. 透過 Gemini 2.0 Flash 多模態神經網路進行高精度手寫繁體中文辨識與法學架構復原（具備高速本機快取）
+3. 透過 Gemini 多模態模型進行高精度手寫繁體中文辨識與法學架構復原（具備高速本機快取）
 4. 依據手寫爭點與體系，自動生成高品質的：
    - 司律二試實例申論題解（IRAC 架構、法條大前提、實務見解、學說肯否二說、涵攝）
    - 司律一試單選題與逐選項深入適法性剖析
-   - 四維度國家考試評分診斷與上位卷升級引導
+   - 四維度國家考試評分診斷與高分寫作引導
 5. 輸出標準化 5 欄位綱要（id, source_type, instruction, input, output），
    無縫擴充入 law_exam_verified_sft.jsonl 與 law_exam_master_sft_unified.jsonl
 """
@@ -57,6 +57,7 @@ except ImportError:
         NEW_SDK = False
 
 from config import DATA_DIR, get_gemini_api_key, DEFAULT_GEMINI_MODEL, get_gemini_models_to_try
+from llm_client import generate_content, LlmCallError, MissingApiKeyError
 try:
     from merge_all_sft_datasets import merge_datasets
 except ImportError:
@@ -66,6 +67,15 @@ SAMSUNG_NOTES_DIR = Path(DATA_DIR) / "SamsungNotes"
 CACHE_DIR = SAMSUNG_NOTES_DIR / "_cache"
 TRAINING_DIR = Path(DATA_DIR) / "training_data"
 OUT_SFT_FILE = TRAINING_DIR / "law_exam_user_notes_sft.jsonl"
+
+
+def _safe_mkdir(path: Path) -> None:
+    """Safely create directory, guarding against DriveFS FileExistsError/OSError."""
+    try:
+        if not path.exists():
+            path.mkdir(parents=True, exist_ok=True)
+    except (FileExistsError, OSError):
+        pass
 
 try:
     from six_codes_engine import classify_document_nature
@@ -243,17 +253,38 @@ def classify_resource_file(full_path: Path, resources_dir: Path):
     normalized_name = normalized_name.replace("/", "_").replace("\\", "_")
     return subject, normalized_name, author
 
-def get_resources_dir() -> Optional[Path]:
-    """偵測 Google Drive「資源」資料夾路徑"""
-    for candidate in [
+def get_resources_dirs() -> List[Path]:
+    """偵測所有可能之 Google Drive「資源」與「Samsung Notes」資料夾路徑"""
+    candidates: List[Path] = []
+    env_res = os.environ.get("LAW_RESOURCES_DIR", "").strip()
+    if env_res:
+        candidates.append(Path(env_res))
+    candidates.extend([
+        Path(DATA_DIR).parent.parent / "資源",
+        Path(DATA_DIR).parent.parent / "Samsung Notes",
         Path(__file__).resolve().parent.parent / "資源",
         Path(__file__).resolve().parent / "資源",
         Path(DATA_DIR).parent / "資源",
-        Path(DATA_DIR) / "資源"
-    ]:
-        if candidate.exists() and candidate.is_dir():
-            return candidate
-    return None
+        Path(DATA_DIR) / "資源",
+    ])
+    found: List[Path] = []
+    seen = set()
+    for c in candidates:
+        try:
+            if c.exists() and c.is_dir():
+                rp = str(c.resolve())
+                if rp not in seen:
+                    seen.add(rp)
+                    found.append(c)
+        except OSError:
+            pass
+    return found
+
+
+def get_resources_dir() -> Optional[Path]:
+    """偵測 Google Drive「資源」資料夾路徑"""
+    dirs = get_resources_dirs()
+    return dirs[0] if dirs else None
 
 def sync_all_drive_notes_to_samsung_notes() -> int:
     """自動自 Google Drive「資源」目錄與 SamsungNotes 動態掃描並同步所有法學考科最新檔案（涵蓋 550+ 份講義筆記，整合 DriveFS lost_and_found）"""
@@ -285,7 +316,7 @@ def sync_all_drive_notes_to_samsung_notes() -> int:
         })
     for mp in manifest_paths:
         try:
-            mp.parent.mkdir(parents=True, exist_ok=True)
+            _safe_mkdir(mp.parent)
             with open(mp, "w", encoding="utf-8") as f:
                 json.dump(manifest_data, f, ensure_ascii=False, indent=2)
         except Exception:
@@ -298,8 +329,7 @@ def merge_subject_pdfs(subject: str, output_path: Optional[Path] = None) -> Dict
     例如：身分法 26 份獨立 PDF (親屬總論 -> 扣減權) 自動拼接為單一《身分法_全科整合手寫體系總筆記.pdf》
     """
     samsung_dir = SAMSUNG_NOTES_DIR
-    if not samsung_dir.exists():
-        samsung_dir.mkdir(parents=True, exist_ok=True)
+    _safe_mkdir(samsung_dir)
     
     all_notes = get_google_drive_notes_list()
     CIVIL_SUBS = {"民總", "債總", "債各", "物權", "身分法", "民法"}
@@ -378,7 +408,7 @@ def merge_subject_pdfs(subject: str, output_path: Optional[Path] = None) -> Dict
     if output_path is None:
         output_path = samsung_dir / f"{subject}_全科整合手寫體系總筆記.pdf"
         
-    output_path.parent.mkdir(parents=True, exist_ok=True)
+    _safe_mkdir(output_path.parent)
     merged_doc.save(output_path)
     
     # 鏡像備份至 code/data/SamsungNotes/ (供 Streamlit Cloud 下載)
@@ -401,7 +431,7 @@ def merge_subject_pdfs(subject: str, output_path: Optional[Path] = None) -> Dict
 def extract_subject_text_corpus(
     subject: str,
     auto_ocr: bool = True,
-    max_pages_per_note: int = 15,
+    max_pages_per_note: int = 0,
     progress_callback: Optional[Any] = None
 ) -> Dict[str, Any]:
     """
@@ -513,7 +543,7 @@ def extract_subject_text_corpus(
     full_markdown = "\n".join(md_lines)
     
     out_md_path = SAMSUNG_NOTES_DIR / f"{subject}_全科筆記文字總彙編.md"
-    out_md_path.parent.mkdir(parents=True, exist_ok=True)
+    _safe_mkdir(out_md_path.parent)
     out_md_path.write_text(full_markdown, encoding="utf-8")
     
     # 鏡像備份至 code/data/SamsungNotes/
@@ -571,10 +601,12 @@ def get_google_drive_notes_list(force_refresh: bool = False) -> List[Dict[str, A
     existing_caches = set(os.listdir(CACHE_DIR)) if CACHE_DIR.exists() else set()
     
     notes_dict = {}
-    resources_dir = get_resources_dir()
+    resources_dirs = get_resources_dirs()
     
-    # 1. 優先掃描 Google Drive「資源」目錄（包含民法、刑總、刑分、智財等所有子目錄）
-    if resources_dir and resources_dir.exists():
+    # 1. 優先掃描所有 Google Drive「資源」與「Samsung Notes」目錄（涵蓋民法、刑總、刑分、智財等講義與筆記）
+    for resources_dir in resources_dirs:
+        if not (resources_dir and resources_dir.exists()):
+            continue
         for root, dirs, files in os.walk(resources_dir):
             rel = os.path.relpath(root, resources_dir)
             top = rel.split(os.sep)[0]
@@ -698,8 +730,29 @@ def get_google_drive_notes_list(force_refresh: bool = False) -> List[Dict[str, A
         "法理學": 60, "法學考古題": 70, "法學實務": 80, "其他": 99
     }
     
+    # 邏輯章節鍵自動去重：同一筆記若存在多份匯出時間戳（如 _260705 vs _261123），僅保留最新版
+    _ts_re = re.compile(r"[_-](20\d{6}|\d{6})[_-](\d{6})(?=\.[^.]+$|$)")
+    _best_by_lkey = {}
+    for _item in notes_dict.values():
+        _fn = _item.get("filename") or ""
+        _subj = _item.get("subject") or "其他"
+        _base = _fn[len(_subj) + 1:] if _fn.startswith(f"{_subj}_") else _fn
+        _lkey = f"{_subj}::{_ts_re.sub('', _base).strip()}".lower()
+        _m_ts = _ts_re.search(_fn) or _ts_re.search(_item.get("orig_filename", ""))
+        _ts_val = (("20" + _m_ts.group(1) if len(_m_ts.group(1)) == 6 else _m_ts.group(1)) + _m_ts.group(2)) if _m_ts else ""
+        _p_obj = _item.get("path")
+        _mtime = 0.0
+        try:
+            if _p_obj and Path(_p_obj).exists():
+                _mtime = float(Path(_p_obj).stat().st_mtime)
+        except OSError:
+            pass
+        _rank = (_ts_val, _mtime, float(_item.get("size_mb", 0.0)))
+        if _lkey not in _best_by_lkey or _rank > _best_by_lkey[_lkey][0]:
+            _best_by_lkey[_lkey] = (_rank, _item)
+
     sorted_notes = sorted(
-        notes_dict.values(),
+        [v[1] for v in _best_by_lkey.values()],
         key=lambda n: (subject_order.get(n["subject"], 90), get_chapter_sort_key(n["path"]))
     )
     _DRIVE_NOTES_CACHE = sorted_notes
@@ -713,7 +766,8 @@ def render_pdf_to_images(pdf_path: Path, max_pages: int = 15):
         return images
     try:
         pdf = pdfium.PdfDocument(pdf_path)
-        total = min(len(pdf), max_pages)
+        total_len = len(pdf)
+        total = total_len if (not max_pages or max_pages <= 0) else min(total_len, max_pages)
         for i in range(total):
             page = pdf[i]
             pil_image = page.render(scale=2.0).to_pil()
@@ -722,33 +776,110 @@ def render_pdf_to_images(pdf_path: Path, max_pages: int = 15):
         print(f"  [警示] 渲染 PDF 失敗: {e}")
     return images
 
+def _upsert_note_to_sqlite(filename: str, text: str) -> None:
+    """以 SQLite 單筆 UPSERT 寫入 judicial_authority.db user_notes 表，消除每次覆寫整份 JSON 的 O(N^2) 瓶頸。"""
+    import sqlite3
+    db_file = Path(DATA_DIR) / "judicial_authority.db"
+    _safe_mkdir(db_file.parent)
+    subject = filename.split("_")[0] if "_" in filename else "其他"
+    conn = sqlite3.connect(str(db_file), timeout=30.0)
+    try:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS user_notes (
+                note_id TEXT PRIMARY KEY,
+                filename TEXT,
+                subject TEXT,
+                author TEXT,
+                page_count INTEGER,
+                size_mb REAL,
+                extracted_text TEXT,
+                summary TEXT,
+                has_ocr INTEGER DEFAULT 0,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+        """)
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO user_notes
+            (note_id, filename, subject, author, page_count, size_mb, extracted_text, summary, has_ocr, updated_at)
+            VALUES (?, ?, ?, '', 1, 0.0, ?, ?, 0, CURRENT_TIMESTAMP)
+            """,
+            (filename, filename, subject, text, text[:300]),
+        )
+        try:
+            conn.execute("DELETE FROM user_notes_fts WHERE note_id = ?", (filename,))
+            conn.execute(
+                "INSERT INTO user_notes_fts (note_id, filename, subject, extracted_text, summary) VALUES (?, ?, ?, ?, ?)",
+                (filename, filename, subject, text, text[:300]),
+            )
+        except Exception:
+            pass
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def export_samsung_notes_cache_json() -> Optional[Path]:
+    """批次作業結束後，一次性自 SQLite user_notes 匯出輕量 samsung_notes_cache.json。"""
+    import sqlite3
+    db_file = Path(DATA_DIR) / "judicial_authority.db"
+    if not db_file.exists():
+        return None
+    cache_dict: Dict[str, Any] = {}
+    conn = sqlite3.connect(str(db_file), timeout=30.0)
+    try:
+        rows = conn.execute(
+            "SELECT filename, subject, extracted_text, size_mb FROM user_notes WHERE length(extracted_text) > 0"
+        ).fetchall()
+        for fn, subj, txt, sz in rows:
+            if fn and txt:
+                cache_dict[fn] = {
+                    "subject": subj or "其他",
+                    "text": txt,
+                    "char_count": len(txt),
+                    "size_mb": sz or 0.0,
+                }
+    except Exception as exc:
+        print(f"[匯出筆記快取提示] {exc}")
+        return None
+    finally:
+        conn.close()
+
+    out_paths = [
+        Path(DATA_DIR) / "samsung_notes_cache.json",
+        Path(__file__).resolve().parent / "data" / "samsung_notes_cache.json",
+    ]
+    primary_out = out_paths[0]
+    seen_out = set()
+    for op in out_paths:
+        rp = str(op.resolve())
+        if rp in seen_out:
+            continue
+        seen_out.add(rp)
+        try:
+            op.parent.mkdir(parents=True, exist_ok=True)
+        except (FileExistsError, OSError):
+            pass
+        try:
+            with open(op, "w", encoding="utf-8") as f:
+                json.dump(cache_dict, f, ensure_ascii=False, indent=2)
+        except Exception:
+            pass
+    return primary_out
+
+
 def save_to_samsung_notes_cache(filename: str, text: str):
-    """將提取或視覺 OCR 解析之筆記內文同時寫入本地 _cache 目錄與 samsung_notes_cache.json"""
+    """將提取或視覺 OCR 解析之筆記內文寫入本地 _cache 目錄並以 SQLite 單筆 UPSERT 固化（避免 O(N^2) JSON 重寫）。"""
     if not filename or not text or text.startswith("["):
         return
     try:
-        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        _safe_mkdir(CACHE_DIR)
         (CACHE_DIR / f"{filename}.txt").write_text(text, encoding="utf-8")
     except Exception:
         pass
 
     try:
-        json_candidates = [
-            Path(DATA_DIR) / "samsung_notes_cache.json",
-            Path(__file__).resolve().parent / "data" / "samsung_notes_cache.json"
-        ]
-        for jp in json_candidates:
-            c_dict = {}
-            if jp.exists():
-                try:
-                    with open(jp, "r", encoding="utf-8") as f:
-                        c_dict = json.load(f)
-                except Exception:
-                    c_dict = {}
-            c_dict[filename] = {"text": text, "char_count": len(text)}
-            jp.parent.mkdir(parents=True, exist_ok=True)
-            with open(jp, "w", encoding="utf-8") as f:
-                json.dump(c_dict, f, ensure_ascii=False, indent=2)
+        _upsert_note_to_sqlite(filename, text)
     except Exception as e:
         print(f"[快取存檔提示] {e}")
 
@@ -758,10 +889,7 @@ def read_note_text(file_path: Any, max_pages: int = 60, auto_ocr: bool = True) -
         return ""
     if isinstance(file_path, str):
         file_path = Path(file_path)
-    try:
-        CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    except Exception:
-        pass
+    _safe_mkdir(CACHE_DIR)
     cache_candidates = [
         CACHE_DIR / f"{file_path.name}.txt",
         CACHE_DIR / f"{file_path.stem}.txt"
@@ -770,9 +898,18 @@ def read_note_text(file_path: Any, max_pages: int = 60, auto_ocr: bool = True) -
         cache_candidates.append(CACHE_DIR / f"{file_path.name.split('_', 1)[-1]}.txt")
         cache_candidates.append(CACHE_DIR / f"{file_path.name.split('_')[-1]}.txt")
 
+    src_mtime = 0.0
+    try:
+        if file_path.exists() and file_path.is_file():
+            src_mtime = float(file_path.stat().st_mtime)
+    except OSError:
+        src_mtime = 0.0
+
     for cf in cache_candidates:
         if cf.exists() and cf.stat().st_size > 0:
             try:
+                if src_mtime > 0.0 and float(cf.stat().st_mtime) + 1.0 < src_mtime:
+                    continue
                 txt = cf.read_text(encoding="utf-8")
                 if txt.strip():
                     return txt
@@ -826,7 +963,7 @@ def read_note_text(file_path: Any, max_pages: int = 60, auto_ocr: bool = True) -
         except Exception:
             pass
 
-        return f"[筆記《{file_path.name}》已收錄於 Google Drive 雲端庫]"
+        return ""
 
     ext = file_path.suffix.lower()
     text = ""
@@ -835,7 +972,7 @@ def read_note_text(file_path: Any, max_pages: int = 60, auto_ocr: bool = True) -
         try:
             doc = pdfium.PdfDocument(file_path)
             total_doc_pages = len(doc)
-            scan_pages = min(total_doc_pages, max_pages)
+            scan_pages = total_doc_pages if (not max_pages or max_pages <= 0) else min(total_doc_pages, max_pages)
             extracted = []
             for i in range(scan_pages):
                 t = doc[i].get_textpage().get_text_range()
@@ -893,7 +1030,12 @@ def read_note_text(file_path: Any, max_pages: int = 60, auto_ocr: bool = True) -
     return text
 
 
-def get_full_drive_note_content(note_info_or_path: Any, max_chars: int = 100000, auto_ocr: bool = True) -> Dict[str, Any]:
+def get_full_drive_note_content(
+    note_info_or_path: Any,
+    max_chars: int = 100000,
+    auto_ocr: bool = True,
+    max_pages: int = 60,
+) -> Dict[str, Any]:
     """
     深度提取 Google Drive 講義與筆記實體檔案之全文內容（真實 RAG 核心）：
     支援 PDF（自動多頁文字萃取 + 視覺 OCR）、Word、TXT、Markdown 與圖片。
@@ -903,12 +1045,14 @@ def get_full_drive_note_content(note_info_or_path: Any, max_chars: int = 100000,
         return {"filename": "", "subject": "其他", "author": "", "char_count": 0, "text": "", "path": None}
 
     fname = ""
+    orig_fname = ""
     subject = "其他"
     author = ""
     resolved_path = None
 
     if isinstance(note_info_or_path, dict):
         fname = note_info_or_path.get("filename", "")
+        orig_fname = note_info_or_path.get("orig_filename", "")
         subject = note_info_or_path.get("subject", "其他")
         author = note_info_or_path.get("author", "")
         raw_p = note_info_or_path.get("path")
@@ -920,29 +1064,38 @@ def get_full_drive_note_content(note_info_or_path: Any, max_chars: int = 100000,
         subject = fname.split("_")[0] if "_" in fname else "其他"
 
     if not resolved_path or not resolved_path.exists():
-        candidates = [
-            SAMSUNG_NOTES_DIR / fname,
-            Path(DATA_DIR) / "SamsungNotes" / fname,
-            Path(__file__).resolve().parent / "data" / "SamsungNotes" / fname,
-            Path("G:/我的雲端硬碟/LawExamData/SamsungNotes") / fname,
-            Path("G:/我的雲端硬碟/LawExamData/資源") / fname,
-        ]
-        r_dir = get_resources_dir()
-        if r_dir and r_dir.exists():
-            for root, _, files in os.walk(r_dir):
-                if fname in files:
-                    candidates.append(Path(root) / fname)
-                    break
+        search_names = [n for n in (fname, orig_fname) if n]
+        candidates = []
+        for s_name in search_names:
+            candidates.extend([
+                SAMSUNG_NOTES_DIR / s_name,
+                Path(DATA_DIR) / "SamsungNotes" / s_name,
+                Path(__file__).resolve().parent / "data" / "SamsungNotes" / s_name,
+            ])
+        for r_dir in get_resources_dirs():
+            if r_dir and r_dir.exists():
+                found_in_dir = False
+                for root, _, files in os.walk(r_dir):
+                    for s_name in search_names:
+                        if s_name in files:
+                            candidates.append(Path(root) / s_name)
+                            found_in_dir = True
+                            break
+                    if found_in_dir:
+                        break
         for cand in candidates:
-            if cand.exists() and cand.is_file():
-                resolved_path = cand
-                break
+            try:
+                if cand.exists() and cand.is_file():
+                    resolved_path = cand
+                    break
+            except OSError:
+                pass
 
     full_text = ""
     if resolved_path and resolved_path.exists():
-        full_text = read_note_text(resolved_path, max_pages=60, auto_ocr=auto_ocr)
+        full_text = read_note_text(resolved_path, max_pages=max_pages, auto_ocr=auto_ocr)
     elif fname:
-        full_text = read_note_text(fname, max_pages=60, auto_ocr=False)
+        full_text = read_note_text(fname, max_pages=max_pages, auto_ocr=False)
 
     if len(full_text) > max_chars:
         full_text = full_text[:max_chars]
@@ -959,25 +1112,7 @@ def get_full_drive_note_content(note_info_or_path: Any, max_chars: int = 100000,
 
 
 def ocr_and_distill_notes(images: List[Image.Image], doc_title: str) -> List[Dict[str, Any]]:
-    """調用 Gemini 2.0 Flash 對手寫筆記進行 OCR 並直接蒸餾為標準法學 SFT 訓練樣本"""
-    api_key = get_gemini_api_key()
-    if not api_key:
-        print("  [錯誤] 未配置 GEMINI_API_KEY，請確認 .env 設定！")
-        return []
-
-    if NEW_SDK:
-        client = genai.Client(api_key=api_key)
-        config = types.GenerateContentConfig(
-            temperature=0.2,
-            response_mime_type="application/json"
-        )
-    elif genai is not None:
-        genai.configure(api_key=api_key)
-        model = genai.GenerativeModel(model_name=DEFAULT_GEMINI_MODEL)
-    else:
-        print("  [錯誤] 系統未安裝 google-genai 套件！")
-        return []
-
+    """透過統一 llm_client 調用 Gemini 對手寫筆記進行 OCR 並直接蒸餾為標準法學 SFT 訓練樣本"""
     prompt = f"""
 你是一位精通台灣法學與國家考試閱卷命題之權威法學專家。
 這是一份考生珍貴的手寫法律筆記，檔名為《{doc_title}》。
@@ -992,7 +1127,7 @@ def ocr_and_distill_notes(images: List[Image.Image], doc_title: str) -> List[Dic
 3. "task_type": "irac_reasoning"（司律二試實例題推導）或 "stage1_mcq"（司律一試測驗題）或 "diagnostic_eval"（四維度評分診斷）
 4. "instruction": 給 AI 模型的系統指令（角色設定為命題閱卷委員）
 5. "input": 題目的案件事實或考題情境
-6. "output": 標準上位卷完整解答，必須完整融合筆記中記載的法條、實務字號、學者通說有力說之分歧對比與具體涵攝。
+6. "output": 標準高分示範完整解答，必須完整融合筆記中記載的法條、實務字號、學者通說有力說之分歧對比與具體涵攝。
 
 請輸出至少 5~8 組極具法學深度與高鑑別度的 SFT 訓練對象（請僅輸出標準 JSON 陣列，用 ```json ... ``` 包裹）。
 """
@@ -1003,26 +1138,14 @@ def ocr_and_distill_notes(images: List[Image.Image], doc_title: str) -> List[Dic
         chunk = images[i:i+batch_size]
         print(f"  正在辨識與蒸餾手寫筆記第 {i+1} ~ {min(i+batch_size, len(images))} 頁...")
         try:
-            resp_text = None
-            for m_name in get_gemini_models_to_try():
-                try:
-                    if NEW_SDK:
-                        response = client.models.generate_content(
-                            model=m_name,
-                            contents=[prompt] + chunk,
-                            config=config
-                        )
-                    else:
-                        cur_model = genai.GenerativeModel(model_name=m_name)
-                        response = cur_model.generate_content([prompt] + chunk)
-                    if response and response.text:
-                        resp_text = response.text.strip()
-                        break
-                except Exception:
-                    continue
+            resp_text = generate_content(
+                [prompt] + chunk,
+                temperature=0.2,
+                response_mime_type="application/json",
+            ).strip()
             if not resp_text:
                 continue
-            
+
             if "```json" in resp_text:
                 json_str = resp_text.split("```json")[1].split("```")[0].strip()
             elif "```" in resp_text:
@@ -1045,32 +1168,17 @@ def ocr_and_distill_notes(images: List[Image.Image], doc_title: str) -> List[Dic
                             "input": inp,
                             "output": out
                         })
-        except Exception as e:
+        except MissingApiKeyError:
+            print("  [錯誤] 未配置 GEMINI_API_KEY，請確認 .env 設定！")
+            return sft_records
+        except (LlmCallError, Exception) as e:
             print(f"  [警示] 處理第 {i+1} 頁失敗: {e}")
         time.sleep(1.0)
 
     return sft_records
 
 def distill_notes_from_text(text: str, doc_title: str) -> List[Dict[str, Any]]:
-    """調用 Gemini 2.0 Flash 對已解析之文字筆記進行法學 SFT 訓練資料蒸餾"""
-    api_key = get_gemini_api_key()
-    if not api_key:
-        print("  [錯誤] 未配置 GEMINI_API_KEY，請確認 .env 設定！")
-        return []
-
-    if NEW_SDK:
-        client = genai.Client(api_key=api_key)
-        config = types.GenerateContentConfig(
-            temperature=0.2,
-            response_mime_type="application/json"
-        )
-    elif genai is not None:
-        genai.configure(api_key=api_key)
-        model = genai.GenerativeModel(model_name=DEFAULT_GEMINI_MODEL)
-    else:
-        print("  [錯誤] 系統未安裝 google-genai 套件！")
-        return []
-
+    """透過統一 llm_client 調用 Gemini 對已解析之文字筆記進行法學 SFT 訓練資料蒸餾"""
     prompt = f"""
 你是一位精通台灣法學與國家考試閱卷命題之權威法學專家。
 這是一份考生個人法律筆記/課輔講義內容，檔名為《{doc_title}》：
@@ -1089,32 +1197,27 @@ def distill_notes_from_text(text: str, doc_title: str) -> List[Dict[str, Any]]:
 3. "task_type": "irac_reasoning"（司律二試實例題推導）或 "stage1_mcq"（司律一試測驗題）或 "diagnostic_eval"（四維度評分診斷）
 4. "instruction": 給 AI 模型的系統指令（角色設定為命題閱卷委員）
 5. "input": 題目的案件事實或考題情境
-6. "output": 標準上位卷完整解答，必須完整融合筆記中記載的法條、實務字號、學者通說有力說之分歧對比與具體涵攝。
+6. "output": 標準高分示範完整解答，必須完整融合筆記中記載的法條、實務字號、學者通說有力說之分歧對比與具體涵攝。
 
 請輸出至少 5~8 組極具法學深度與高鑑別度的 SFT 訓練對象（請僅輸出標準 JSON 陣列，用 ```json ... ``` 包裹）。
 """
-    resp_text = None
-    for m_name in get_gemini_models_to_try():
-        try:
-            if NEW_SDK:
-                response = client.models.generate_content(
-                    model=m_name,
-                    contents=[prompt],
-                    config=config
-                )
-            else:
-                response = model.generate_content([prompt])
-            if response and response.text:
-                resp_text = response.text.strip()
-                break
-        except Exception:
-            continue
+    try:
+        resp_text = generate_content(
+            [prompt],
+            temperature=0.2,
+            response_mime_type="application/json",
+        ).strip()
+    except MissingApiKeyError:
+        print("  [錯誤] 未配置 GEMINI_API_KEY，請確認 .env 設定！")
+        return []
+    except (LlmCallError, Exception) as e:
+        print(f"  [警示] 文字蒸餾失敗: {e}")
+        return []
 
     if not resp_text:
         return []
 
     try:
-        
         if "```json" in resp_text:
             json_str = resp_text.split("```json")[1].split("```")[0].strip()
         elif "```" in resp_text:
@@ -1179,7 +1282,7 @@ def distill_single_note_file(file_path: Path, max_pages: int = 15) -> List[Dict[
                 existing_hashes.add(h)
                 existing_samples.append(s)
         
-        OUT_SFT_FILE.parent.mkdir(parents=True, exist_ok=True)
+        _safe_mkdir(OUT_SFT_FILE.parent)
         with open(OUT_SFT_FILE, "w", encoding="utf-8") as f_out:
             for s in existing_samples:
                 f_out.write(json.dumps(s, ensure_ascii=False) + "\n")
@@ -1188,7 +1291,7 @@ def distill_single_note_file(file_path: Path, max_pages: int = 15) -> List[Dict[
         repo_data_sft = Path(__file__).resolve().parent / "data" / "training_data" / "law_exam_user_notes_sft.jsonl"
         if repo_data_sft.resolve() != OUT_SFT_FILE.resolve():
             try:
-                repo_data_sft.parent.mkdir(parents=True, exist_ok=True)
+                _safe_mkdir(repo_data_sft.parent)
                 shutil.copy2(OUT_SFT_FILE, repo_data_sft)
             except Exception:
                 pass
@@ -1207,7 +1310,7 @@ def process_all_samsung_notes():
     print("=" * 70)
 
     if not SAMSUNG_NOTES_DIR.exists():
-        SAMSUNG_NOTES_DIR.mkdir(parents=True, exist_ok=True)
+        _safe_mkdir(SAMSUNG_NOTES_DIR)
         print(f"  [建立目錄] {SAMSUNG_NOTES_DIR}")
 
     sync_all_drive_notes_to_samsung_notes()
@@ -1231,6 +1334,11 @@ def process_all_samsung_notes():
             print(f"  [警示] 處理 {f.name} 失敗: {e}")
 
     try:
+        export_samsung_notes_cache_json()
+    except Exception:
+        pass
+
+    try:
         print("\n  正在執行全量統一資料庫合併 (含百萬基準庫)...")
         merge_datasets(include_synthetic=True)
     except Exception as me:
@@ -1242,10 +1350,9 @@ def process_all_samsung_notes():
 
 def ingest_single_uploaded_file(file_bytes: bytes, filename: str) -> List[Dict[str, Any]]:
     """接收前端上傳之手寫檔案 byte 串流，自動儲存至 SamsungNotes 並蒸餾寫入 SFT 資料庫"""
-    if not SAMSUNG_NOTES_DIR.exists():
-        SAMSUNG_NOTES_DIR.mkdir(parents=True, exist_ok=True)
-    
-    saved_path = SAMSUNG_NOTES_DIR / filename
+    _safe_mkdir(SAMSUNG_NOTES_DIR)
+    safe_name = re.sub(r'[\\/*?:"<>|]', "_", Path(filename).name).strip() or "uploaded_note.bin"
+    saved_path = SAMSUNG_NOTES_DIR / safe_name
     with open(saved_path, "wb") as f:
         f.write(file_bytes)
     

@@ -25,6 +25,9 @@ import gzip
 import json
 import re
 import glob
+import stat
+import socket
+import threading
 import zlib
 import sqlite3
 import zipfile
@@ -37,10 +40,12 @@ import time
 import urllib.error
 import urllib.request
 import urllib.parse
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import List, Dict, Any, Optional
 
 logger = logging.getLogger(__name__)
+_GZ_UNPACK_LOCK = threading.Lock()
+_REMOTE_CALL_STATE = threading.local()
 
 try:
     from config import (
@@ -90,23 +95,36 @@ class MillionJudgmentsSQLiteEngine:
 
     @staticmethod
     def _unpack_gz_if_needed(db_path: Path) -> Optional[Path]:
-        """若存在壓縮版 .db.gz 且尚未解壓，自動快速解壓至目標路徑或 /tmp。"""
+        """若存在壓縮版 .db.gz 且尚未解壓，以執行緒鎖與 .tmp 原子取代安全解壓至目標路徑或暫存目錄。"""
         if db_path.exists():
             return db_path
         gz_path = Path(str(db_path) + ".gz")
         if not gz_path.exists():
             return None
         targets = [db_path, Path(tempfile.gettempdir()) / db_path.name]
-        for tgt in targets:
-            try:
-                if tgt.exists() and tgt.stat().st_size > 10000:
+        with _GZ_UNPACK_LOCK:
+            if db_path.exists():
+                return db_path
+            for tgt in targets:
+                tmp_tgt = None
+                try:
+                    if tgt.exists() and tgt.stat().st_size > 10000:
+                        return tgt
+                    tgt.parent.mkdir(parents=True, exist_ok=True)
+                    tmp_tgt = tgt.with_name(f"{tgt.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+                    with gzip.open(gz_path, "rb") as f_in, open(tmp_tgt, "wb") as f_out:
+                        shutil.copyfileobj(f_in, f_out, length=1024 * 1024)
+                    if tmp_tgt.stat().st_size <= 0:
+                        raise IOError(f"解壓後檔案大小為 0: {tmp_tgt}")
+                    os.replace(str(tmp_tgt), str(tgt))
                     return tgt
-                tgt.parent.mkdir(parents=True, exist_ok=True)
-                with gzip.open(gz_path, "rb") as f_in, open(tgt, "wb") as f_out:
-                    shutil.copyfileobj(f_in, f_out, length=1024 * 1024)
-                return tgt
-            except Exception:
-                continue
+                except Exception:
+                    if tmp_tgt is not None:
+                        try:
+                            tmp_tgt.unlink(missing_ok=True)
+                        except OSError:
+                            pass
+                    continue
         return None
 
     @staticmethod
@@ -123,7 +141,7 @@ class MillionJudgmentsSQLiteEngine:
             with open(p, "rb") as f:
                 if f.read(16) != b"SQLite format 3\x00":
                     return False
-            uri = f"file:///{p.resolve().as_posix()}?mode=ro"
+            uri = f"{p.resolve().as_uri()}?mode=ro"
             with sqlite3.connect(uri, uri=True, timeout=5, factory=ClosingConnection) as test_conn:
                 test_conn.execute("PRAGMA schema_version;").fetchone()
             return True
@@ -145,7 +163,7 @@ class MillionJudgmentsSQLiteEngine:
             self.base_dir = matched if matched else Path(JUDICIAL_1M_DIR)
 
         self.shards_dir = self.base_dir / "shards"
-        self.remote_api_url = (remote_api_url or os.environ.get("LOCAL_DB_API_URL", "")).strip().rstrip("/")
+        self.remote_api_url = self._resolve_remote_api_url(remote_api_url)
         self._meta_table = "judgments_meta"
         self._fts_table = "judgments_fts"
         self._has_redirects_table = True
@@ -219,7 +237,7 @@ class MillionJudgmentsSQLiteEngine:
 
     def _get_ro_conn(self, db_path: Path) -> sqlite3.Connection:
         """零鎖定唯讀連線，絕對不觸發檔案刪除、更名或 WAL/TRUNCATE 寫鎖。"""
-        uri = f"file:///{Path(db_path).resolve().as_posix()}?mode=ro"
+        uri = f"{Path(db_path).resolve().as_uri()}?mode=ro"
         conn = sqlite3.connect(uri, uri=True, timeout=60, factory=ClosingConnection)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA busy_timeout=60000;")
@@ -252,6 +270,23 @@ class MillionJudgmentsSQLiteEngine:
             pass
 
     @staticmethod
+    def _resolve_remote_api_url(explicit_url: Optional[str] = None) -> str:
+        if explicit_url and str(explicit_url).strip():
+            return str(explicit_url).strip().rstrip("/")
+        env_url = os.environ.get("LOCAL_DB_API_URL", "").strip()
+        if env_url:
+            return env_url.rstrip("/")
+        try:
+            import streamlit as st
+            if hasattr(st, "secrets") and "LOCAL_DB_API_URL" in st.secrets:
+                sec_url = str(st.secrets["LOCAL_DB_API_URL"]).strip()
+                if sec_url:
+                    return sec_url.rstrip("/")
+        except Exception:
+            pass
+        return ""
+
+    @staticmethod
     def _get_remote_auth_token() -> str:
         for env_key in ("DB_BRIDGE_TOKEN", "LOCAL_DB_API_TOKEN"):
             val = os.getenv(env_key, "").strip()
@@ -269,8 +304,46 @@ class MillionJudgmentsSQLiteEngine:
             pass
         return ""
 
+    @staticmethod
+    def _is_loopback_or_self_url(url: str) -> bool:
+        """判斷 URL 是否指向本機 loopback / 自身主機，避免本機橋接回退產生自我遞迴死鎖。"""
+        if not url:
+            return False
+        try:
+            parsed = urllib.parse.urlparse(url.strip())
+            host = (parsed.hostname or "").strip().lower()
+        except Exception:
+            return False
+        if not host:
+            return False
+        if host in ("localhost", "127.0.0.1", "::1", "0.0.0.0") or host.startswith("127."):
+            return True
+        try:
+            local_names = {
+                socket.gethostname().strip().lower(),
+                socket.getfqdn().strip().lower(),
+            }
+            if host in local_names:
+                return True
+        except Exception:
+            pass
+        return False
+
+    def _can_fallback_to_remote(self) -> bool:
+        """僅於非遠端模式、非重入中且目標非本機自身時，才允許回退至遠端橋接 API。"""
+        if not self.remote_api_url or getattr(self, "db_mode", "") == "remote":
+            return False
+        if getattr(_REMOTE_CALL_STATE, "active", False):
+            return False
+        if self._is_loopback_or_self_url(self.remote_api_url):
+            return False
+        return True
+
     def _remote_get_json(self, endpoint: str, params: Optional[Dict[str, Any]] = None, timeout: float = 4.0) -> Optional[Any]:
         if not self.remote_api_url:
+            return None
+        if getattr(_REMOTE_CALL_STATE, "active", False):
+            logger.warning("Blocked re-entrant remote DB API call on %s", endpoint)
             return None
         qs = f"?{urllib.parse.urlencode(params)}" if params else ""
         url = f"{self.remote_api_url}{endpoint}{qs}"
@@ -278,6 +351,7 @@ class MillionJudgmentsSQLiteEngine:
         token = self._get_remote_auth_token()
         if token:
             headers["Authorization"] = f"Bearer {token}"
+        _REMOTE_CALL_STATE.active = True
         try:
             req = urllib.request.Request(url, headers=headers)
             with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -288,6 +362,8 @@ class MillionJudgmentsSQLiteEngine:
             logger.warning("Remote DB API HTTP error on %s: %s %s", endpoint, exc.code, exc.reason)
         except Exception as exc:
             logger.debug("Remote DB API request failed on %s: %s", endpoint, exc)
+        finally:
+            _REMOTE_CALL_STATE.active = False
         return None
 
     def _get_conn(self, db_path: Path) -> sqlite3.Connection:
@@ -363,6 +439,14 @@ class MillionJudgmentsSQLiteEngine:
                 self._index_db_initialized = True
                 return
             else:
+                try:
+                    sz = self.index_db_path.stat().st_size
+                except OSError:
+                    sz = 0
+                if sz >= 50_000_000:
+                    raise sqlite3.OperationalError(
+                        f"拒絕更名或刪除 >=50MB 之大型資料庫 ({self.index_db_path}, {sz:,} bytes)，請檢查磁碟鎖定或同步狀態。"
+                    )
                 corrupted_bak = self.index_db_path.with_name(f"{self.index_db_path.name}.corrupted_{int(time.time())}.bak")
                 print(f"[!] 偵測到損壞或未水合之主索引庫: {self.index_db_path}，自動隔離至 {corrupted_bak.name} 並重建全新主庫...")
                 try:
@@ -508,13 +592,12 @@ class MillionJudgmentsSQLiteEngine:
         """
         生成司法院官方裁判書系統直連穿透連結：
         1. 若帶有標準 JID (如 TPSM,108,台上,1719,20190523,1)，直接進入官方完整裁判內容頁面
-        2. 若僅有案號字串，精準導向司法院裁判書查詢系統 qryresultlst 頁面
+        2. 若無標準 JID，一律回傳司法院裁判書系統首頁（絕不將中文案號塞進 qryresultlst.aspx?q=）
         """
-        if jid and "," in str(jid) and len(str(jid).split(",")) >= 4:
-            return f"https://judgment.judicial.gov.tw/FJUD/data.aspx?ty=JD&id={str(jid).strip()}"
-        import urllib.parse
-        clean_cid = re.sub(r'\(.*?\)|（.*?）', '', str(case_id or "")).strip()
-        return f"https://judgment.judicial.gov.tw/FJUD/qryresultlst.aspx?q={urllib.parse.quote(clean_cid)}"
+        jid_clean = re.sub(r"\s+", "", str(jid or "")).strip()
+        if jid_clean and "," in jid_clean and len(jid_clean.split(",")) >= 4:
+            return f"https://judgment.judicial.gov.tw/FJUD/data.aspx?ty=JD&id={jid_clean}"
+        return "https://judgment.judicial.gov.tw/FJUD/default.aspx"
 
     def get_db_info(self) -> Dict[str, Any]:
         """取得當前資料庫連線類型、收錄總筆數與狀態"""
@@ -1023,7 +1106,7 @@ class MillionJudgmentsSQLiteEngine:
         except Exception as e:
             print(f"[Search FTS Error] {e}")
 
-        if not results and self.remote_api_url and getattr(self, "db_mode", "") != "remote":
+        if not results and self._can_fallback_to_remote():
             remote_res = self._remote_get_json("/search", {k: v for k, v in kwargs.items() if v is not None})
             if isinstance(remote_res, list):
                 return remote_res[:top_k]
@@ -1048,11 +1131,14 @@ class MillionJudgmentsSQLiteEngine:
                 if m:
                     y, w, n = m.group(1), m.group(2), m.group(3)
                     w_base = re.sub(r"(?:民事|刑事|行政)?(?:字)?$", "", w).strip() or w
-                    word_candidates = list(dict.fromkeys([
-                        x for x in [w, w_base] + (
-                            ["台上大", "台上", "台上大四", "台抗", "台非"] if "台上" in w_base else []
-                        ) if x
-                    ]))
+                    if "大" in w_base:
+                        word_candidates = list(dict.fromkeys([x for x in [w, w_base, "台上大", "台抗大"] if x]))
+                    else:
+                        word_candidates = list(dict.fromkeys([
+                            x for x in [w, w_base] + (
+                                ["台上", "台抗", "台非"] if "台上" in w_base else []
+                            ) if x
+                        ]))
                     # 1. 優先走三欄等值複合索引 idx_meta_ywn (0.01~0.04s 毫秒級精準定位，避免 LIKE 全掃)
                     for wc in word_candidates:
                         row = conn.execute(
@@ -1073,8 +1159,6 @@ class MillionJudgmentsSQLiteEngine:
                             if w_base in cw or w_base in ccid:
                                 row = cr
                                 break
-                        if not row and cand_rows:
-                            row = cand_rows[0]
                 else:
                     row = conn.execute(
                         f"SELECT * FROM {meta_tbl} WHERE case_id = ? OR jid = ? LIMIT 1",
@@ -1143,7 +1227,7 @@ class MillionJudgmentsSQLiteEngine:
         except Exception:
             pass
 
-        if self.remote_api_url and getattr(self, "db_mode", "") != "remote":
+        if self._can_fallback_to_remote():
             res = self._remote_get_json("/lookup", {"citation": citation})
             if isinstance(res, dict) and res.get("found"):
                 return res
@@ -1196,7 +1280,7 @@ class MillionJudgmentsSQLiteEngine:
             return res if isinstance(res, dict) and res.get("is_redirect") else None
 
         if not self.index_db_path or not self.index_db_path.exists() or not self._has_redirects_table:
-            if self.remote_api_url and getattr(self, "db_mode", "") != "remote":
+            if self._can_fallback_to_remote():
                 res = self._remote_get_json("/redirect", {"case_id": case_id})
                 return res if isinstance(res, dict) and res.get("is_redirect") else None
             return None
@@ -1258,7 +1342,7 @@ class MillionJudgmentsSQLiteEngine:
         except Exception as e:
             logger.warning("get_redirect_target error: %s", e)
 
-        if self.remote_api_url and getattr(self, "db_mode", "") != "remote":
+        if self._can_fallback_to_remote():
             res = self._remote_get_json("/redirect", {"case_id": case_id})
             return res if isinstance(res, dict) and res.get("is_redirect") else None
         return None
@@ -1350,19 +1434,22 @@ class MillionJudgmentsSQLiteEngine:
         if not target_dir.exists():
             return {
                 "success": False,
-                "error": f"目錄不存在: {target_dir}",
+                "error": f"目錄或檔案不存在: {target_dir}",
                 "added": 0,
                 "files_processed": 0,
                 "total_in_db": self.get_total_count()
             }
 
-        all_files = sorted(
-            list(target_dir.rglob("*.rar")) +
-            list(target_dir.rglob("*.7z")) +
-            list(target_dir.rglob("*.zip")) +
-            list(target_dir.rglob("*.json")) +
-            list(target_dir.rglob("*.jsonl"))
-        )
+        if target_dir.is_file():
+            all_files = [target_dir]
+        else:
+            all_files = sorted(
+                list(target_dir.rglob("*.rar")) +
+                list(target_dir.rglob("*.7z")) +
+                list(target_dir.rglob("*.zip")) +
+                list(target_dir.rglob("*.json")) +
+                list(target_dir.rglob("*.jsonl"))
+            )
 
         buffer = []
         total_added = 0
@@ -1408,62 +1495,120 @@ class MillionJudgmentsSQLiteEngine:
                                 _feed_text(line)
                     files_done += 1
                 elif low.endswith(".zip"):
+                    max_total = int(os.getenv("MAX_ARCHIVE_EXTRACT_BYTES", str(4 * 1024 * 1024 * 1024)))
+                    max_entry = int(os.getenv("MAX_ARCHIVE_ENTRY_BYTES", str(256 * 1024 * 1024)))
+                    vroot = (fp.resolve().parent / "__zip_root__").resolve()
+                    total_zip_bytes = 0
                     with zipfile.ZipFile(fp, "r") as zf:
-                        for m in zf.namelist():
-                            if m.lower().endswith(".json"):
-                                try:
-                                    _feed_text(zf.read(m).decode("utf-8", errors="ignore"))
-                                except Exception:
+                        for info in zf.infolist():
+                            m = info.filename
+                            if info.is_dir() or not m.lower().endswith(".json") or m.startswith("__MACOSX"):
+                                continue
+                            mode = (info.external_attr >> 16) & 0o170000
+                            if stat.S_ISLNK(mode):
+                                continue
+                            clean_m = m.replace("\\", "/").strip()
+                            if not clean_m or clean_m.startswith("/") or re.match(r"^[A-Za-z]:", clean_m):
+                                continue
+                            if ".." in PurePosixPath(clean_m).parts:
+                                continue
+                            try:
+                                if not (vroot / clean_m).resolve().is_relative_to(vroot):
                                     continue
+                            except OSError:
+                                continue
+                            if info.file_size > max_entry or (total_zip_bytes + info.file_size) > max_total:
+                                raise ValueError(f"ZIP 容量超過安全上限: {m}")
+                            try:
+                                with zf.open(info, "r") as z_in:
+                                    chunks = []
+                                    entry_read = 0
+                                    while True:
+                                        chunk = z_in.read(65536)
+                                        if not chunk:
+                                            break
+                                        entry_read += len(chunk)
+                                        total_zip_bytes += len(chunk)
+                                        if entry_read > max_entry or total_zip_bytes > max_total:
+                                            raise ValueError(f"ZIP 串流解壓實際容量超過上限: {m}")
+                                        chunks.append(chunk)
+                                    _feed_text(b"".join(chunks).decode("utf-8", errors="ignore"))
+                            except ValueError:
+                                raise
+                            except Exception:
+                                continue
                     files_done += 1
                 elif low.endswith(".rar") or low.endswith(".7z"):
                     with tempfile.TemporaryDirectory() as tmpd:
-                        out_d = Path(tmpd) / "extracted"
+                        out_d = (Path(tmpd) / "extracted").resolve()
                         out_d.mkdir(parents=True, exist_ok=True)
                         extracted = False
+                        try:
+                            from import_judicial_opendata import extract_archive_to_temp
+                            extracted = extract_archive_to_temp(fp, out_d)
+                        except ImportError:
+                            max_total = int(os.getenv("MAX_ARCHIVE_EXTRACT_BYTES", str(4 * 1024 * 1024 * 1024)))
+                            if low.endswith(".7z"):
+                                try:
+                                    import py7zr
+                                    with py7zr.SevenZipFile(str(fp), mode="r") as sz:
+                                        total_sz = 0
+                                        for info in sz.list():
+                                            if getattr(info, "is_symlink", False) or getattr(info, "is_junction", False):
+                                                raise ValueError("拒絕 7Z 符號連結")
+                                            clean_n = str(info.filename or "").replace("\\", "/").strip()
+                                            if not getattr(info, "is_directory", False):
+                                                if not clean_n or clean_n.startswith("/") or ".." in PurePosixPath(clean_n).parts or not (out_d / clean_n).resolve().is_relative_to(out_d):
+                                                    raise ValueError("拒絕 7Z 路徑穿越")
+                                                total_sz += int(getattr(info, "uncompressed", 0) or 0)
+                                                if total_sz > max_total:
+                                                    raise ValueError("7Z 容量超過安全上限")
+                                        sz.extractall(path=str(out_d))
+                                    extracted = True
+                                except Exception:
+                                    extracted = False
+                            elif low.endswith(".rar"):
+                                try:
+                                    import rarfile
+                                    with rarfile.RarFile(str(fp)) as rf:
+                                        total_sz = 0
+                                        for info in rf.infolist():
+                                            if hasattr(info, "is_symlink") and info.is_symlink():
+                                                raise ValueError("拒絕 RAR 符號連結")
+                                            clean_n = str(info.filename or "").replace("\\", "/").strip()
+                                            if not info.is_dir():
+                                                if not clean_n or clean_n.startswith("/") or ".." in PurePosixPath(clean_n).parts or not (out_d / clean_n).resolve().is_relative_to(out_d):
+                                                    raise ValueError("拒絕 RAR 路徑穿越")
+                                                total_sz += int(getattr(info, "file_size", 0) or 0)
+                                                if total_sz > max_total:
+                                                    raise ValueError("RAR 容量超過安全上限")
+                                        rf.extractall(str(out_d))
+                                    extracted = True
+                                except Exception:
+                                    extracted = False
 
-                        if low.endswith(".rar"):
-                            try:
-                                import rarfile
-                                with rarfile.RarFile(str(fp)) as rf:
-                                    rf.extractall(str(out_d))
-                                extracted = True
-                            except Exception:
-                                pass
-                        elif low.endswith(".7z"):
-                            try:
-                                import py7zr
-                                with py7zr.SevenZipFile(str(fp), mode="r") as sz:
-                                    sz.extractall(path=str(out_d))
-                                extracted = True
-                            except Exception:
-                                pass
-
-                        if not extracted:
-                            cli_candidates = [
-                                ["unar", "-o", str(out_d), "-f", str(fp)],
-                                ["7z", "x", "-y", f"-o{out_d}", str(fp)],
-                                [r"C:\Program Files\7-Zip\7z.exe", "x", "-y", f"-o{out_d}", str(fp)],
-                                [r"C:\Program Files (x86)\7-Zip\7z.exe", "x", "-y", f"-o{out_d}", str(fp)],
-                                ["unrar", "x", "-y", str(fp), str(out_d)],
-                                [r"C:\Program Files\WinRAR\UnRAR.exe", "x", "-y", str(fp), str(out_d)],
-                                ["bsdtar", "-xf", str(fp), "-C", str(out_d)]
-                            ]
-                            for cmd in cli_candidates:
-                                if shutil.which(cmd[0]) or Path(cmd[0]).exists():
-                                    try:
-                                        subprocess.run(cmd, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=600)
-                                        if list(out_d.rglob("*.json")):
-                                            extracted = True
-                                            break
-                                    except Exception:
-                                        continue
-
-                        for j_file in out_d.rglob("*.json"):
-                            try:
-                                _feed_text(j_file.read_text(encoding="utf-8", errors="ignore"))
-                            except Exception:
-                                continue
+                        if extracted:
+                            max_total = int(os.getenv("MAX_ARCHIVE_EXTRACT_BYTES", str(4 * 1024 * 1024 * 1024)))
+                            total_seen = 0
+                            for root, dirs, files in os.walk(out_d, followlinks=False):
+                                rp = Path(root)
+                                if rp.is_symlink() or not rp.resolve().is_relative_to(out_d):
+                                    raise ValueError(f"拒絕非法目錄: {rp}")
+                                for fn in files:
+                                    j_file = rp / fn
+                                    if j_file.is_symlink():
+                                        raise ValueError(f"拒絕符號連結: {j_file}")
+                                    st = os.lstat(j_file)
+                                    if stat.S_ISLNK(st.st_mode) or st.st_nlink > 1 or not j_file.resolve().is_relative_to(out_d):
+                                        raise ValueError(f"拒絕不安全檔案: {j_file}")
+                                    total_seen += st.st_size
+                                    if total_seen > max_total:
+                                        raise ValueError("解壓後總容量超過安全上限")
+                                    if fn.lower().endswith(".json"):
+                                        try:
+                                            _feed_text(j_file.read_text(encoding="utf-8", errors="ignore"))
+                                        except Exception:
+                                            continue
                     files_done += 1
             except Exception as fe:
                 print(f"[Ingest Error] {fp.name}: {fe}")
@@ -1553,35 +1698,53 @@ class MillionJudgmentsSQLiteEngine:
         print(f"🌐 成功檢索到 {len(filesets_to_download)} 個司法院月度裁判書資料集檔案！")
 
         downloaded_count = 0
+        try:
+            self.inbox_dir.mkdir(parents=True, exist_ok=True)
+        except (FileExistsError, OSError):
+            pass
+        inbox_resolved = self.inbox_dir.resolve()
 
         for idx_fs, fs_info in enumerate(filesets_to_download, 1):
             if self.get_total_count() >= target_count:
                 print(f"🎉 資料庫總筆數已達到目標 {target_count:,} 筆，停止下載！")
                 break
 
-            fid = fs_info["fileSetId"]
-            fmt = fs_info["format"] or "rar"
-            file_name = f"opendata_{fid}.{fmt}"
-            dest_file = self.inbox_dir / file_name
+            raw_fid = str(fs_info.get("fileSetId") or "").strip()
+            safe_fid = re.sub(r"[^A-Za-z0-9_-]", "_", raw_fid) or f"item_{idx_fs}"
+            raw_fmt = re.sub(r"[^A-Za-z0-9]", "", str(fs_info.get("format") or "rar").strip().lower())
+            safe_fmt = raw_fmt if raw_fmt in ("rar", "zip", "7z", "json", "jsonl") else "rar"
+            file_name = f"opendata_{safe_fid}.{safe_fmt}"
+            dest_file = (inbox_resolved / file_name).resolve()
+            if not dest_file.is_relative_to(inbox_resolved):
+                logger.warning("略過不安全下載路徑: %s", file_name)
+                continue
+            tmp_file = dest_file.with_name(f"{dest_file.name}.tmp")
 
             if progress_cb:
                 progress_cb("downloading", idx_fs, len(filesets_to_download), fs_info["title"], self.get_total_count())
 
-            dl_url = f"https://opendata.judicial.gov.tw/api/FilesetLists/{fid}/file"
+            dl_url = f"https://opendata.judicial.gov.tw/api/FilesetLists/{urllib.parse.quote(raw_fid, safe='')}/file"
             print(f"⬇️ 正在下載 [{idx_fs}/{len(filesets_to_download)}]: {fs_info['title']} -> {dest_file.name}...")
 
             try:
                 with _safe_get(dl_url, headers=headers, stream=True, timeout=120) as r_dl:
                     if r_dl.status_code == 200:
-                        with open(dest_file, "wb") as f_out:
+                        with open(tmp_file, "wb") as f_out:
                             for chunk in r_dl.iter_content(chunk_size=1024 * 1024):
                                 if chunk:
                                     f_out.write(chunk)
+                        if not tmp_file.exists() or tmp_file.stat().st_size <= 0:
+                            raise IOError(f"下載檔案為空: {dest_file.name}")
+                        os.replace(str(tmp_file), str(dest_file))
                         downloaded_count += 1
                         print(f"✅ 下載完成 ({dest_file.stat().st_size / (1024*1024):.1f} MB)，立即啟動解壓入庫...")
-                        self.ingest_inbox_folder(folder_path=self.inbox_dir, max_records=target_count)
+                        self.ingest_inbox_folder(folder_path=dest_file, max_records=target_count)
             except Exception as dl_err:
-                print(f"⚠️ 下載異常 {fid}: {dl_err}")
+                print(f"⚠️ 下載異常 {raw_fid}: {dl_err}")
+                try:
+                    tmp_file.unlink(missing_ok=True)
+                except OSError:
+                    pass
 
         return {
             "success": True,
@@ -1793,7 +1956,7 @@ def main():
         print(f'  python build_million_judgments_db.py --ingest-inbox')
         print(f'  python build_million_judgments_db.py --download-opendata --target-count 1000000')
         print(f'  python build_million_judgments_db.py --search "借名登記"')
-        print(f'  python build_million_judgments_db.py --lookup "108台上大1719"')
+        print(f'  python build_million_judgments_db.py --lookup "108台抗大897"')
         print(f'  python build_million_judgments_db.py --prune')
 
 

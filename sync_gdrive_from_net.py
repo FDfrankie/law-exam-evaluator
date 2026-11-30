@@ -60,14 +60,10 @@ def get_default_target_dir() -> Path:
     except Exception:
         pass
 
-    # 優先順序 2: Windows 常見 Google Drive 路徑
-    for win_p in [
-        Path(r"G:\我的雲端硬碟\LawExamData"),
-        Path(r"G:\My Drive\LawExamData"),
-        Path(r"C:\Users\mis\Google Drive\LawExamData")
-    ]:
-        if win_p.exists():
-            return win_p
+    # 優先順序 2: 本機系統磁碟上相對常見 Google Drive 掛載資料夾（透過環境變數或使用者家目錄）
+    env_root = os.getenv("LAW_PROJECT_ROOT", "").strip()
+    if env_root and Path(env_root).exists():
+        return Path(env_root)
 
     # 優先順序 3: macOS 常見 CloudStorage 路徑
     mac_cs = Path.home() / "Library" / "CloudStorage"
@@ -165,8 +161,12 @@ def run_sync(target_path: Optional[Path] = None, batch_size: int = 100):
     print(f"⏰ 開始時間: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
     print("=" * 65)
 
+    if sys.platform.startswith("linux"):
+        print("⚠️ 偵測到 Linux 雲端容器環境，此同步腳本僅限本機 Google Drive 掛載環境使用。")
+        return
+
     if not target_path.exists():
-        print(f"❌ 錯誤: 目標資料夾不存在: {target_path}")
+        print(f"⚠️ 找不到實體 Google Drive 掛載目錄（{target_path}），此腳本僅限本機環境執行。")
         return
 
     fm = NSFileManager.defaultManager() if FOUNDATION_AVAILABLE else None

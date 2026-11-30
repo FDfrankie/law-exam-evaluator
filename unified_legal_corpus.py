@@ -44,7 +44,6 @@ class UnifiedLegalCorpusEngine:
             Path(NATIONAL_LAWS_DIR) / "ChLaw.json",
             Path(DATA_DIR) / "national_laws" / "ChLaw.json",
             Path(__file__).resolve().parent / "data" / "national_laws" / "ChLaw.json",
-            Path("G:/我的雲端硬碟/LawExamData/national_laws/ChLaw.json")
         ]
         self.chlaw_path = next((p for p in cand_chlaw if p.exists()), cand_chlaw[0])
 
@@ -52,7 +51,6 @@ class UnifiedLegalCorpusEngine:
             Path(NATIONAL_LAWS_DIR) / "ChOrder.json",
             Path(DATA_DIR) / "national_laws" / "ChOrder.json",
             Path(__file__).resolve().parent / "data" / "national_laws" / "ChOrder.json",
-            Path("G:/我的雲端硬碟/LawExamData/national_laws/ChOrder.json")
         ]
         self.chorder_path = next((p for p in cand_chorder if p.exists()), cand_chorder[0])
 
@@ -61,7 +59,6 @@ class UnifiedLegalCorpusEngine:
             Path(__file__).resolve().parent / "data" / "precedents_catalog.json",
             Path(DATA_DIR) / "raw_exams" / "precedents_catalog.json",
             Path(__file__).resolve().parent / "data" / "raw_exams" / "precedents_catalog.json",
-            Path("G:/我的雲端硬碟/LawExamData/raw_exams/precedents_catalog.json")
         ]
         self.precedents_path = next((p for p in cand_prec if p.exists()), cand_prec[0])
 
@@ -92,7 +89,6 @@ class UnifiedLegalCorpusEngine:
             Path(DATA_DIR) / "raw_exams" / "academic_coursework_index.json",
             Path(__file__).resolve().parent / "data" / "raw_exams" / "academic_coursework_index.json",
             Path(__file__).resolve().parent / "data" / "academic_coursework_index.json",
-            Path("G:/我的雲端硬碟/LawExamData/data/raw_exams/academic_coursework_index.json")
         ]
         self.coursework_path = next((p for p in cand_cw if p.exists()), cand_cw[0])
 
@@ -166,14 +162,14 @@ class UnifiedLegalCorpusEngine:
             chlaw_count = len(self._load_laws())
 
         live_count = max(manifest_count, chlaw_count, six_codes_count)
-        return live_count if live_count > 0 else 1351
+        return live_count
 
     def get_corpus_statistics(self) -> Dict[str, Any]:
         """動態統計全典藏大庫真實收錄數量"""
         if self._stats_cache is not None:
             return self._stats_cache
 
-        cw_count = len(self._load_coursework()) or 115
+        cw_count = len(self._load_coursework())
         laws_count = self._get_live_laws_count()
 
         jud_count = 0
@@ -196,19 +192,28 @@ class UnifiedLegalCorpusEngine:
         except Exception:
             pass
         if prec_count <= 0:
-            prec_count = len(self._load_precedents()) or 11625
+            prec_count = len(self._load_precedents())
         if auth_count <= 0:
-            auth_count = len(self._load_interpretations()) or 840
+            auth_count = len(self._load_interpretations())
+
+        orders_count = 0
+        try:
+            from legal_cross_reference_engine import get_cross_reference_engine
+            cre = get_cross_reference_engine()
+            cre._ensure_orders_loaded()
+            orders_count = len(cre._orders_cache or {})
+        except Exception:
+            orders_count = 0
 
         stats = {
             "master_judgments": jud_count,
             "judgments_mode": db_mode,
-            "administrative_orders": 10452,
+            "administrative_orders": orders_count,
             "national_laws": laws_count,
             "precedents_and_resolutions": prec_count,
             "constitutional_and_interpretations": auth_count,
             "academic_coursework": cw_count,
-            "total_items": jud_count + 10452 + laws_count + prec_count + auth_count + cw_count
+            "total_items": jud_count + orders_count + laws_count + prec_count + auth_count + cw_count
         }
         self._stats_cache = stats
         return stats
@@ -367,6 +372,7 @@ class UnifiedLegalCorpusEngine:
           - 'ORDERS': 行政命令、辦法與要點
           - 'STATUTES': 現行法律法條
           - 'JUDGMENTS': 實體裁判大庫 / 國考精華子庫
+          - 'MY_NOTES': 個人 Samsung Notes 筆記（需開發者授權）
         """
         if not query or not query.strip():
             return []
@@ -374,6 +380,7 @@ class UnifiedLegalCorpusEngine:
         safe_limit = max(1, int(limit or 15))
         q_raw = query.replace("\x00", "").strip()
         q_clean = q_raw.lower()
+        tokens = [t for t in re.split(r"[\s,，、]+", q_clean) if t] or [q_clean]
         cache_key = f"{q_clean}_{category}_{court_filter}_{safe_limit}"
         if cache_key in self._query_cache:
             cached = self._query_cache.pop(cache_key)
@@ -383,53 +390,131 @@ class UnifiedLegalCorpusEngine:
         bucket_cap = safe_limit
         buckets: List[List[Dict[str, Any]]] = []
 
+        if category == "MY_NOTES":
+            try:
+                from distill_samsung_notes import search_user_notes
+                note_hits = search_user_notes(q_raw, limit=bucket_cap)
+                return [
+                    {
+                        "category": "MY_NOTES",
+                        "badge": f"📒 個人筆記｜{n.get('subject', '')}",
+                        "title": n["filename"],
+                        "sub_title": f"{n.get('subject', '')} ｜ {n.get('note_id', '')}",
+                        "case_id": n["note_id"],
+                        "court": f"個人筆記｜{n['subject']}",
+                        "date": "",
+                        "holding": n["excerpt"],
+                        "source_path": n.get("source_path", ""),
+                        "url": "",
+                    }
+                    for n in note_hits
+                ]
+            except Exception:
+                return []
+
         # 1. 檢索現行法律法條
         if category in ("ALL", "STATUTES"):
             statute_hits = self._search_statutes(q_raw, q_clean, bucket_cap)
             if statute_hits:
                 buckets.append(statute_hits)
 
-        # 2. 檢索判例與最高法院決議
+        # 2. 檢索判例與最高法院決議（優先查 authority_engine，再以 JSON 備援去重）
         if category in ("ALL", "PRECEDENTS"):
             prec_hits: List[Dict[str, Any]] = []
-            for p in self._load_precedents():
-                c_id = p.get("case_id") or p.get("precedent_id") or ""
-                title = p.get("title", "")
-                holding = p.get("holding", "")
-                laws = p.get("laws_cited", "")
-                court = p.get("court", "最高法院")
+            seen_prec = set()
+            try:
+                from authority_engine import get_engine
+                ae_precs = get_engine().search_precedents(q_raw, limit=bucket_cap) or []
+                for ap in ae_precs:
+                    c_id = ap.get("precedent_id") or ap.get("case_number") or ap.get("title") or ""
+                    court = ap.get("court") or "最高法院"
+                    if court_filter and court_filter not in court:
+                        continue
+                    holding = str(ap.get("holding") or ap.get("summary") or "")
+                    if c_id and c_id not in seen_prec:
+                        seen_prec.add(c_id)
+                        prec_hits.append({
+                            "category": "最高法院判例與決議",
+                            "badge": f"🏛️ {court} 判例/決議",
+                            "title": c_id,
+                            "sub_title": ap.get("title") or c_id,
+                            "date": ap.get("date", ""),
+                            "holding": (holding[:160] + "...") if len(holding) > 160 else holding,
+                            "laws_cited": ap.get("laws_cited", ""),
+                            "status": ap.get("status", "有效判例"),
+                            "url": "https://judgment.judicial.gov.tw/FJUD/default.aspx",
+                        })
+            except Exception:
+                pass
+            if len(prec_hits) < bucket_cap:
+                for p in self._load_precedents():
+                    c_id = p.get("case_id") or p.get("precedent_id") or ""
+                    title = p.get("title", "")
+                    holding = p.get("holding", "")
+                    laws = p.get("laws_cited", "")
+                    court = p.get("court", "最高法院")
 
-                if court_filter and court_filter not in court:
-                    continue
+                    if court_filter and court_filter not in court:
+                        continue
+                    key_p = c_id or title
+                    if key_p in seen_prec:
+                        continue
 
-                text_block = f"{c_id} {title} {holding} {laws}".lower()
-                if q_clean in text_block:
-                    prec_hits.append({
-                        "category": "最高法院判例與決議",
-                        "badge": f"🏛️ {court} 判例/決議",
-                        "title": c_id or title,
-                        "sub_title": title,
-                        "date": p.get("date", ""),
-                        "holding": (holding[:160] + "...") if len(holding) > 160 else holding,
-                        "laws_cited": laws,
-                        "status": p.get("status", "有效判例"),
-                        "url": p.get("source_url") or "https://judgment.judicial.gov.tw/FJUD/default.aspx"
-                    })
-                    if len(prec_hits) >= bucket_cap:
-                        break
+                    text_block = f"{c_id} {title} {holding} {laws}".lower()
+                    if all(tok in text_block for tok in tokens):
+                        seen_prec.add(key_p)
+                        prec_hits.append({
+                            "category": "最高法院判例與決議",
+                            "badge": f"🏛️ {court} 判例/決議",
+                            "title": c_id or title,
+                            "sub_title": title,
+                            "date": p.get("date", ""),
+                            "holding": (holding[:160] + "...") if len(holding) > 160 else holding,
+                            "laws_cited": laws,
+                            "status": p.get("status", "有效判例"),
+                            "url": p.get("source_url") or "https://judgment.judicial.gov.tw/FJUD/default.aspx"
+                        })
+                        if len(prec_hits) >= bucket_cap:
+                            break
             if prec_hits:
                 buckets.append(prec_hits)
 
-        # 3. 檢索憲法法庭判決與大法官解釋
+        # 3. 檢索憲法法庭判決與大法官解釋（優先查 authority_engine，再以 JSON 備援去重並依案號精準排序）
         if category in ("ALL", "CONSTITUTION"):
             const_hits: List[Dict[str, Any]] = []
+            seen_const = set()
+            fetch_limit = max(bucket_cap * 4, 25)
+            try:
+                from authority_engine import get_engine
+                _ae = get_engine()
+                for _cat in ("CONSTITUTIONAL", "GRAND_BENCH"):
+                    for ca in (_ae.search_authority(q_raw, category=_cat, limit=fetch_limit) or []):
+                        c_no = ca.get("case_no") or ca.get("case_number") or ca.get("title") or ""
+                        if not c_no or c_no in seen_const:
+                            continue
+                        seen_const.add(c_no)
+                        holding = str(ca.get("holding") or ca.get("summary") or ca.get("full_text") or "")
+                        const_hits.append({
+                            "category": "憲法法庭與大法官解釋",
+                            "badge": f"⚖️ {'憲判/釋字' if _cat == 'CONSTITUTIONAL' else '大法庭裁定'}",
+                            "title": c_no,
+                            "sub_title": ca.get("title") or ca.get("issue") or "",
+                            "date": ca.get("date", ""),
+                            "holding": (holding[:160] + "...") if len(holding) > 160 else holding,
+                            "url": "https://cons.judicial.gov.tw" if _cat == "CONSTITUTIONAL" else "https://judgment.judicial.gov.tw/FJUD/default.aspx",
+                        })
+            except Exception:
+                pass
             for interp in self._load_interpretations():
                 c_no = interp.get("case_no") or interp.get("title", "")
+                if not c_no or c_no in seen_const:
+                    continue
                 holding = interp.get("holding") or interp.get("summary", "")
                 issue = interp.get("issue", "")
 
                 text_block = f"{c_no} {holding} {issue}".lower()
-                if q_clean in text_block:
+                if all(tok in text_block for tok in tokens):
+                    seen_const.add(c_no)
                     const_hits.append({
                         "category": "憲法法庭與大法官解釋",
                         "badge": "⚖️ 憲判/釋字",
@@ -439,10 +524,32 @@ class UnifiedLegalCorpusEngine:
                         "holding": (holding[:160] + "...") if len(holding) > 160 else holding,
                         "url": "https://cons.judicial.gov.tw"
                     })
-                    if len(const_hits) >= bucket_cap:
-                        break
+
             if const_hits:
-                buckets.append(const_hits)
+                q_compact = re.sub(r"\s+", "", q_clean)
+
+                def _const_rank(item: Dict[str, Any]):
+                    cno_low = str(item.get("title", "")).lower()
+                    cno_compact = re.sub(r"\s+", "", cno_low)
+                    sub_low = str(item.get("sub_title", "")).lower()
+                    if q_compact and q_compact == cno_compact:
+                        tier = 4
+                    elif q_compact and (
+                        q_compact in cno_compact
+                        and (not q_compact.isdigit() or bool(re.search(rf"(?<!\d){re.escape(q_compact)}(?!\d)", cno_compact)))
+                    ):
+                        tier = 3
+                    elif all(tok in cno_low for tok in tokens):
+                        tier = 2
+                    elif all(tok in f"{cno_low} {sub_low}" for tok in tokens):
+                        tier = 1
+                    else:
+                        tier = 0
+                    is_const_badge = 1 if "憲判/釋字" in str(item.get("badge", "")) else 0
+                    return (tier, is_const_badge, str(item.get("date", "")))
+
+                const_hits.sort(key=_const_rank, reverse=True)
+                buckets.append(const_hits[:bucket_cap])
 
         # 4. 檢索法學名師與學者評釋講義
         if category in ("ALL", "ACADEMIC"):
@@ -452,7 +559,7 @@ class UnifiedLegalCorpusEngine:
                 subj = cw.get("subject", "")
                 prev = cw.get("summary_preview", "")
                 text_block = f"{fname} {subj} {prev}".lower()
-                if q_clean in text_block:
+                if all(tok in text_block for tok in tokens):
                     cw_hits.append({
                         "category": "學者文章與名師講義",
                         "badge": "🎓 學者/名師講義",
@@ -590,3 +697,7 @@ def get_unified_corpus_engine() -> UnifiedLegalCorpusEngine:
     if _unified_corpus is None:
         _unified_corpus = UnifiedLegalCorpusEngine()
     return _unified_corpus
+
+
+# 向下相容別名（供自動化測試與外部呼叫端使用）
+get_unified_corpus = get_unified_corpus_engine

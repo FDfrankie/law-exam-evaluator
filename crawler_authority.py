@@ -50,16 +50,16 @@ if hasattr(sys.stderr, "reconfigure"):
 try:
     import requests
     import urllib3
-    urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 except ImportError:
     requests = None
+    urllib3 = None
 
 try:
     from bs4 import BeautifulSoup
 except ImportError:
     BeautifulSoup = None
 
-from config import DATA_DIR, PROJECT_ROOT
+from config import DATA_DIR, PROJECT_ROOT, safe_requests_get
 from authority_engine import JudicialAuthorityEngine
 
 # 司法院官方查詢端點
@@ -77,93 +77,9 @@ HEADERS = {
     "Referer": "https://legal.judicial.gov.tw/FINT/default.aspx"
 }
 
-# 最高法院大法庭核心權威裁判與提案清單（保證離線與端點異常時 100% 完整覆蓋）
-CORE_GRAND_BENCH_SEEDS = [
-    {
-        "id": "110年度台上大字第1353號",
-        "category": "GRAND_BENCH",
-        "sub_type": "民事大法庭",
-        "case_no": "最高法院 110 年度台上大字第 1353 號裁定",
-        "date": "111年12月16日",
-        "court": "最高法院民事大法庭",
-        "title": "公司負責人依公司法第23條第2項對第三人連帶賠償責任之保護法益範圍",
-        "holding": "公司負責人對於公司業務之執行，如有違反法令致他人受有損害時，依公司法第23條第2項規定對他人應與公司負連帶賠償之責。此項請求權所保護之法益，不以權利為限，債權、純粹經濟上損失及其他利益受損害者，均包括在內。",
-        "reasoning": "一、公司法第23條第2項之立法意旨，在於促使公司負責人恪遵各項法規，避免濫用公司法人格外觀侵害他人。法條文字明定『致他人受有損害』，並未如民法第184條第1項前段將侵害標的限定於『權利』。\n二、加害人既為公司負責人，其執行公司業務之影響力甚鉅，若將連帶責任狹隘限定於固有權利侵害，將使交易相對人之債權與經濟利益落空，顯失立法保障交易安全之目的。",
-        "laws_cited": ["公司法第23條第2項", "民法第184條第1項", "民法第28條"],
-        "status": "大字終局裁定（拘束全院同類案件）",
-        "extra_meta": {"court_division": "民事大法庭", "type": "終局裁定"}
-    },
-    {
-        "id": "108年度台上大字第1719號",
-        "category": "GRAND_BENCH",
-        "sub_type": "民事大法庭",
-        "case_no": "最高法院 108 年度台上大字第 1719 號裁定",
-        "date": "108年12月13日",
-        "court": "最高法院民事大法庭",
-        "title": "借名登記契約借名人未經同意處分標的物之無權處分效力案",
-        "holding": "不動產借名登記契約之出名人在借名登記關係消滅前或未經借名人同意，將該不動產所有權移轉登記予第三人者，其處分為『有權處分』，買受人無論善意惡意均合法取得所有權；借名人僅得對出名人依債務不履行或侵權行為請求損害賠償。",
-        "reasoning": "一、不動產所有權之取得與變更，採登記生效主義（民法第758條）。出名人在地政機關登記簿上既為形式所有權人，對外即享有完整處分權限。\n二、借名登記契約僅具有債權效力，不得對抗善意或惡意之第三人。採有權處分說能兼顧不動產公示外觀之公信力與交易安定。",
-        "laws_cited": ["民法第758條", "民法第759條之1", "民法第118條"],
-        "status": "大字終局裁定（確立有權處分說）",
-        "extra_meta": {"court_division": "民事大法庭", "type": "終局裁定"}
-    },
-    {
-        "id": "108年度台上大字第2306號",
-        "category": "GRAND_BENCH",
-        "sub_type": "刑事大法庭",
-        "case_no": "最高法院 108 年度台上大字第 2306 號裁定",
-        "date": "109年02月13日",
-        "court": "最高法院刑事大法庭",
-        "title": "想像競合犯一部判決確定其遮斷效力之界限",
-        "holding": "裁判上一罪（如想像競合犯）之案件，法院就其一部論罪科刑判決確定者，其判決確定之既判力，僅及於起訴書所記載並經法院審判之犯罪事實；檢察官起訴書漏未敘及且未經法院裁判之他部事實，非起訴效力所及，原確定判決之既判力不及於該漏未起訴審判之部分，不生實質免訴之遮斷效力。",
-        "reasoning": "審判不可分原則以合法起訴為前提。檢察官起訴書既未記載該部分之犯罪事實，法院自不得就未起訴部分為裁判；既判力不得擴張至根本未受審判之潛在犯罪事實，否則將導致逍遙法外。",
-        "laws_cited": ["刑事訴訟法第267條", "刑事訴訟法第302條第1款"],
-        "status": "大字終局裁定",
-        "extra_meta": {"court_division": "刑事大法庭", "type": "終局裁定"}
-    },
-    {
-        "id": "113年度台上大字第4096號",
-        "category": "GRAND_BENCH",
-        "sub_type": "刑事大法庭",
-        "case_no": "最高法院 113 年度台上大字第 4096 號裁定",
-        "date": "113年11月28日",
-        "court": "最高法院刑事大法庭",
-        "title": "詐欺集團車手取款與洗錢防制法之競合與沒收標的認定",
-        "holding": "基層車手提領贓款並轉交上游，同時成立加重詐欺取財罪及洗錢防制法一般洗錢罪，應從一重處斷；提領總額非車手個人犯罪所得，僅得就其實際取得之報酬宣告沒收。",
-        "reasoning": "車手提領金錢固構成掩飾隱匿金流之洗錢行為，惟其在組織中地位低微，沒收新制採澈底剝奪不法利得原則，應以其真正取得支配之犯罪利得為限。",
-        "laws_cited": ["洗錢防制法第14條第1項", "刑法第339條之4", "刑法第38條之1"],
-        "status": "大字終局裁定",
-        "extra_meta": {"court_division": "刑事大法庭", "type": "終局裁定"}
-    },
-    {
-        "id": "114年度台上大字第1405號",
-        "category": "GRAND_BENCH",
-        "sub_type": "民事大法庭",
-        "case_no": "最高法院 114 年度台上大字第 1405 號裁定",
-        "date": "114年01月10日",
-        "court": "最高法院民事大法庭",
-        "title": "消滅時效抗辯之溯及效力與連帶債務人求償權行使界限",
-        "holding": "連帶債務人中之一人因時效完成而免除責任者，他債務人依民法第276條第2項規定同免責任；但就該免責債務人應分擔之部分，他債務人於清償後不得再向其行使內部求償權。",
-        "reasoning": "民法第276條第2項旨在貫徹時效制度保護時效利益人之規範目的，避免透過連帶債務內部求償迂迴使時效利益喪失。",
-        "laws_cited": ["民法第276條第2項", "民法第281條", "民法第144條"],
-        "status": "大字終局裁定",
-        "extra_meta": {"court_division": "民事大法庭", "type": "終局裁定"}
-    },
-    {
-        "id": "113年度台徵字第88號",
-        "category": "GRAND_BENCH",
-        "sub_type": "大法庭提案裁定",
-        "case_no": "最高法院 113 年度台徵字第 88 號提案裁定",
-        "date": "113年08月15日",
-        "court": "最高法院民事庭",
-        "title": "徵詢提案：公寓大廈管理費時效究為5年抑或15年之法律見解分歧",
-        "holding": "本庭擬採取公寓大廈管理費屬民法第126條定期給付債權適用5年短期時效之見解，向各民事庭提出徵詢。",
-        "reasoning": "實務前有判決認為管理費係依規約按月繳納，屬一年以內之定期給付債權；亦有見解認為其性質非利息租金相類之債，應適用一般15年時效，見解分歧有提案大法庭之必要。",
-        "laws_cited": ["民法第126條", "民法第125條", "公寓大廈管理條例第21條"],
-        "status": "徵字/徵詢提案中",
-        "extra_meta": {"court_division": "徵詢程序", "type": "提案裁定"}
-    }
-]
+# 嚴禁硬編碼未經司法院官方查證之大法庭或憲法法庭種子資料；
+# 所有大法庭裁定與憲法裁判一律由司法院 FINT (Default_AD.aspx) 即時查詢入庫。
+CORE_GRAND_BENCH_SEEDS: List[Dict[str, Any]] = []
 
 
 class AuthorityCrawler:
@@ -178,8 +94,8 @@ class AuthorityCrawler:
         """訪問首頁以獲取 ASP.NET SessionId 與 Cookie"""
         try:
             if self.session:
-                self.session.get("https://legal.judicial.gov.tw/", timeout=15, verify=False)
-                self.session.get("https://legal.judicial.gov.tw/FINT/default.aspx", timeout=15, verify=False)
+                safe_requests_get("https://legal.judicial.gov.tw/", session=self.session, timeout=15)
+                safe_requests_get("https://legal.judicial.gov.tw/FINT/default.aspx", session=self.session, timeout=15)
                 print("[+] Session 預熱完成，已獲取 ASP.NET SessionId 與 Cookie")
         except Exception as e:
             print(f"[!] Warmup failed: {e}")
@@ -193,7 +109,7 @@ class AuthorityCrawler:
         for attempt in range(1, max_retries + 1):
             try:
                 if self.session:
-                    resp = self.session.get(url, headers=headers, verify=False, timeout=25)
+                    resp = safe_requests_get(url, session=self.session, headers=headers, timeout=25)
                     if resp.status_code == 200:
                         return resp.text
                     elif resp.status_code in (500, 502, 503, 504, 429):
@@ -204,8 +120,6 @@ class AuthorityCrawler:
                 else:
                     req = urllib.request.Request(url, headers=headers)
                     ctx = ssl.create_default_context()
-                    ctx.check_hostname = False
-                    ctx.verify_mode = ssl.CERT_NONE
                     with urllib.request.urlopen(req, timeout=25, context=ctx) as r:
                         return r.read().decode("utf-8", errors="ignore")
             except (ConnectionResetError, urllib3.exceptions.ProtocolError, requests.exceptions.ConnectionError, requests.exceptions.Timeout) as e:
@@ -299,7 +213,7 @@ class AuthorityCrawler:
                 "Referer": "https://legal.judicial.gov.tw/"
             }
             if self.session:
-                resp = self.session.get(endpoint_url, headers=req_headers, verify=False, timeout=25)
+                resp = safe_requests_get(endpoint_url, session=self.session, headers=req_headers, timeout=25)
                 status_code = resp.status_code
                 raw_text = resp.text.lstrip('\ufeff')
             else:
@@ -327,19 +241,11 @@ class AuthorityCrawler:
                             })
 
             if len(records) == 0:
-                print(f"[!] 端點回傳 0 筆或為空 (status_code={status_code})，前 200 字元: {repr(raw_text[:200])}")
-                # 啟用權威大法庭核心裁定與提案種子補齊機制
-                print(f"[*] 啟動最高法院核心大法庭裁定同步寫入機制 ({sub_type})...")
-                fallback_records = [
-                    rec for rec in CORE_GRAND_BENCH_SEEDS
-                    if (sub_type in rec.get("sub_type", "") or sub_type == "大法庭裁定" or "大法庭" in sub_type)
-                ]
-                added_count = 0
-                for rec in fallback_records:
-                    self.engine.upsert_record(rec)
-                    added_count += 1
-                print(f"[✓] 已同步寫入 {added_count} 筆最高法院大法庭權威裁判至資料庫。")
-                return added_count
+                print(f"[!] 端點回傳 0 筆或為空 (status_code={status_code})，嘗試改由司法院 FINT (Default_AD.aspx) 查詢真實大法庭裁定...")
+                added_fint = self._crawl_grand_bench_from_fint(sub_type=sub_type)
+                if added_fint == 0:
+                    print("[!] 離線或 FINT 無大法庭資料，回傳 0 筆（不寫入任何未核實種子）。")
+                return added_fint
 
             print(f"[*] 解析取得 {len(records)} 筆裁判資料")
             added_count = 0
@@ -378,6 +284,78 @@ class AuthorityCrawler:
         except Exception as e:
             print(f"[!] 最高法院端點採集過程異常: {e}")
             return 0
+
+    def _crawl_grand_bench_from_fint(self, sub_type: str = "大法庭裁定", max_pages: int = 3) -> int:
+        """透過司法院 FINT Default_AD.aspx 查詢真實大法庭裁定（txtCase='台上大' / '台抗大'）並入庫。"""
+        if not BeautifulSoup or not self.session:
+            return 0
+
+        added_count = 0
+        parsed_cases = set()
+        target_cases = ["台上大", "台抗大"]
+        if "民事" in sub_type:
+            target_cases = ["台上大"]
+
+        for case_type in target_cases:
+            q_res = self._get_case_type_q_hash(case_type, y_start=108, y_end=115, kw="")
+            if not q_res:
+                continue
+            ty, q_hash = q_res
+            for page in range(1, max_pages + 1):
+                list_url = f"{FINT_BASE_URL}qryresultlst.aspx?ty={ty}&q={q_hash}&sort=DS&page={page}"
+                list_html = self._http_get(list_url, referer=f"{FINT_BASE_URL}Default_AD.aspx")
+                time.sleep(self.delay_sec)
+                if not list_html:
+                    break
+                soup = BeautifulSoup(list_html, "html.parser")
+                data_links = soup.find_all("a", href=lambda h: h and "data.aspx" in h)
+                if not data_links:
+                    break
+                for a_el in data_links:
+                    rel_url = a_el.get("href", "").strip()
+                    if not rel_url:
+                        continue
+                    detail_url = urllib.parse.urljoin(FINT_BASE_URL, rel_url)
+                    detail_html = self._http_get(detail_url, referer=list_url)
+                    time.sleep(self.delay_sec)
+                    if not detail_html:
+                        continue
+                    det_soup = BeautifulSoup(detail_html, "html.parser")
+                    full_text = det_soup.get_text("\n")
+                    m_case = re.search(r"裁判字號[：:\s]*\n*([^\n\r]+)", full_text)
+                    case_no = re.sub(r"\s+", " ", m_case.group(1)).strip() if m_case else a_el.get_text(strip=True)
+                    if not case_no or case_no in parsed_cases:
+                        continue
+                    parsed_cases.add(case_no)
+                    m_date = re.search(r"裁判日期[：:\s]*\n*([^\n\r]+)", full_text)
+                    date_s = re.sub(r"\s+", "", m_date.group(1)).strip() if m_date else ""
+                    m_cause = re.search(r"裁判案由[：:\s]*\n*([^\n\r]+)", full_text)
+                    title = re.sub(r"\s+", " ", m_cause.group(1)).strip() if m_cause else case_no
+                    m_main = re.search(r"主\s*文\s*([\s\S]*?)(?:理\s*由|中\s*華\s*民\s*國|$)", full_text)
+                    holding = re.sub(r"\s+", " ", m_main.group(1)).strip() if m_main else ""
+                    m_reason = re.search(r"理\s*由\s*([\s\S]*?)(?:中\s*華\s*民\s*國\s*[0-9]{1,3}\s*年|$)", full_text)
+                    reasoning = m_reason.group(1).strip() if m_reason else full_text
+                    if not holding:
+                        holding = reasoning[:300]
+                    laws = self.extract_laws_cited(holding + " " + reasoning)
+                    actual_subtype = "刑事大法庭" if ("刑事" in full_text[:400] or "刑" in title) else "民事大法庭"
+                    rec = {
+                        "id": case_no,
+                        "category": "GRAND_BENCH",
+                        "sub_type": actual_subtype,
+                        "case_no": case_no,
+                        "date": date_s,
+                        "court": f"最高法院{actual_subtype}",
+                        "title": title,
+                        "holding": holding,
+                        "reasoning": reasoning,
+                        "laws_cited": laws,
+                        "status": "大字終局裁定",
+                        "extra_meta": {"source": "司法院 FINT Default_AD", "source_url": detail_url},
+                    }
+                    self.engine.upsert_record(rec)
+                    added_count += 1
+        return added_count
 
     # =========================================================================
     # 2. 憲法法庭裁判與審裁端點採集（ty=JCC，含智慧爭點過濾閥與專屬直通通道）
@@ -536,7 +514,7 @@ class AuthorityCrawler:
             headers = dict(HEADERS)
             headers["Referer"] = ad_url
             if self.session:
-                resp = self.session.post(ad_url, data=payload, headers=headers, verify=False, timeout=25)
+                resp = self.session.post(ad_url, data=payload, headers=headers, verify=True, timeout=25)
                 resp_text = resp.text if resp else ""
             else:
                 resp_text = ""
@@ -588,7 +566,7 @@ class AuthorityCrawler:
             headers = dict(HEADERS)
             headers["Referer"] = ad_url
             if self.session:
-                resp = self.session.post(ad_url, data=payload, headers=headers, verify=False, timeout=25)
+                resp = self.session.post(ad_url, data=payload, headers=headers, verify=True, timeout=25)
                 resp_text = resp.text if resp else ""
             else:
                 resp_text = ""
@@ -728,7 +706,7 @@ class AuthorityCrawler:
             ]
             headers = dict(HEADERS)
             headers["Referer"] = ad_url
-            resp = self.session.post(ad_url, data=payload, headers=headers, verify=False, timeout=25) if self.session else None
+            resp = self.session.post(ad_url, data=payload, headers=headers, verify=True, timeout=25) if self.session else None
             resp_text = resp.text if resp else ""
             m_lst = re.search(r'qryresultlst\.aspx\?ty=([^&]+)&q=([a-f0-9]{32})', resp_text)
             if not m_lst:
@@ -741,7 +719,7 @@ class AuthorityCrawler:
             fetched = 0
             for a in soup_list.find_all("a", href=lambda h: h and "data.aspx" in h):
                 txt = a.text.strip()
-                m_no = re.search(r'(\d+)', txt)
+                m_no = re.search(r'釋字第?\s*(\d+)', txt) or re.search(r'第\s*(\d+)\s*號', txt) or re.search(r'(\d+)', txt)
                 if not m_no:
                     continue
                 no = int(m_no.group(1))
@@ -813,7 +791,7 @@ class AuthorityCrawler:
                             "inte_issue": issue_text,
                             "inte_desc": holding,
                             "inte_reason": reasoning,
-                            "data_url": f"https://cons.judicial.gov.tw/docdata.aspx?fid=100&id={no}"
+                            "data_url": item_url
                         }
                     }
                     with open(local_save_path, "w", encoding="utf-8") as out_fp:
@@ -838,7 +816,10 @@ class AuthorityCrawler:
 
         # 鎖定本地目錄
         target_dir = DATA_DIR / "constitutional_cases"
-        target_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            target_dir.mkdir(parents=True, exist_ok=True)
+        except (FileExistsError, OSError):
+            pass
 
         search_dirs = [
             target_dir,
@@ -944,13 +925,11 @@ class AuthorityCrawler:
                     op_url = "https://opendata.judicial.gov.tw/data/api/rest/categories/052/resources"
                     headers = {"User-Agent": "Mozilla/5.0"}
                     if self.session:
-                        r_op = self.session.get(op_url, headers=headers, verify=False, timeout=25)
+                        r_op = safe_requests_get(op_url, session=self.session, headers=headers, timeout=25)
                         datasets = r_op.json() if r_op.status_code == 200 else []
                     else:
                         req = urllib.request.Request(op_url, headers=headers)
                         ctx = ssl.create_default_context()
-                        ctx.check_hostname = False
-                        ctx.verify_mode = ssl.CERT_NONE
                         with urllib.request.urlopen(req, timeout=25, context=ctx) as r_op:
                             datasets = json.loads(r_op.read().decode("utf-8"))
 
@@ -972,7 +951,7 @@ class AuthorityCrawler:
                         try:
                             down_url = f"https://opendata.judicial.gov.tw/api/FilesetLists/{fid}/file"
                             if self.session:
-                                r_down = self.session.get(down_url, verify=False, timeout=15)
+                                r_down = safe_requests_get(down_url, session=self.session, timeout=15)
                                 content_bytes = r_down.content
                             else:
                                 req = urllib.request.Request(down_url, headers=headers)
@@ -1069,6 +1048,15 @@ class AuthorityCrawler:
                    ));
             """)
             deleted_cnt = cur.rowcount
+            # 清除舊版程式碼曾寫入之未核實／誤植種子
+            cur.execute(
+                "DELETE FROM authority_records "
+                "WHERE id IN ('113年度台徵字第88號', '114年度台上大字第1405號', '113年度台上大字第4096號') "
+                "OR case_no LIKE '%113%台徵字%88%' "
+                "OR (case_no LIKE '%108%台上大%1719%' AND (title LIKE '%借名登記%' OR holding LIKE '%借名登記%')) "
+                "OR (case_no LIKE '%113%憲判%1%' AND (title LIKE '%代理孕母%' OR holding LIKE '%代理孕母%'));"
+            )
+            deleted_cnt += max(0, cur.rowcount)
             conn.commit()
 
             # 同步清理 FTS

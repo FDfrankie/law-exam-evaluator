@@ -109,7 +109,12 @@ def extract_statute_citations_from_text(text: str) -> List[Dict[str, Any]]:
     citations = []
     seen = set()
     current_law = ""
+    prev_end = 0
     for m in _STATUTE_CITATION_PATTERN.finditer(text):
+        gap = text[prev_end:m.start()]
+        if "。" in gap or "\n" in gap:
+            current_law = ""
+        prev_end = m.end()
         law, num1, sub1, sub2, sub3, par, item, pos = m.groups()
         if law:
             current_law = law
@@ -229,7 +234,6 @@ class LegalCrossReferenceEngine:
             Path(NATIONAL_LAWS_DIR) / "ChOrder.json",
             Path(DATA_DIR) / "national_laws" / "ChOrder.json",
             Path(__file__).resolve().parent / "data" / "national_laws" / "ChOrder.json",
-            Path("G:/我的雲端硬碟/LawExamData/national_laws/ChOrder.json")
         ]
         self.chorder_path = next((p for p in cand_chorder if p.exists()), cand_chorder[0])
 
@@ -237,7 +241,6 @@ class LegalCrossReferenceEngine:
             Path(NATIONAL_LAWS_DIR) / "ChLaw.json",
             Path(DATA_DIR) / "national_laws" / "ChLaw.json",
             Path(__file__).resolve().parent / "data" / "national_laws" / "ChLaw.json",
-            Path("G:/我的雲端硬碟/LawExamData/national_laws/ChLaw.json")
         ]
         self.chlaw_path = next((p for p in cand_chlaw if p.exists()), cand_chlaw[0])
 
@@ -259,6 +262,7 @@ class LegalCrossReferenceEngine:
         self._orders_cache: Optional[Dict[str, Dict[str, Any]]] = None
         self._orders_name_index: Optional[List[str]] = None
         self._precedents_cache: Optional[List[Dict[str, Any]]] = None
+        self._stage2_records_cache: Optional[List[Dict[str, Any]]] = None
         self._statute_cache: Dict[str, List[Dict[str, Any]]] = {}
         self._search_orders_cache: Dict[Tuple[str, str, int], List[Dict[str, Any]]] = {}
 
@@ -271,7 +275,6 @@ class LegalCrossReferenceEngine:
             Path(DATA_DIR) / "precedents_catalog.json",
             Path(__file__).resolve().parent / "data" / "precedents_catalog.json",
             Path(DATA_DIR) / "raw_exams" / "precedents_catalog.json",
-            Path("G:/我的雲端硬碟/LawExamData/code/data/precedents_catalog.json")
         ]
         p_path = next((p for p in cand_prec if p.exists()), cand_prec[0])
         if p_path.exists():
@@ -306,6 +309,133 @@ class LegalCrossReferenceEngine:
                     self._orders_name_index.append(name)
         except Exception:
             pass
+
+    def _ensure_stage2_loaded(self):
+        """單次預載 authority_records / precedents / exam_judgments_meta 輕量欄位至記憶體，消除跨條文重複 LIKE 全表掃描。"""
+        if self._stage2_records_cache is not None:
+            return
+        records: List[Dict[str, Any]] = []
+        raw_db_candidates = [
+            Path(DATA_DIR) / "judicial_authority.db",
+            Path(__file__).resolve().parent / "data" / "judicial_authority.db",
+            Path(DATA_DIR) / "judicial_exam_core.db",
+            Path(__file__).resolve().parent / "data" / "judicial_exam_core.db",
+            Path(tempfile.gettempdir()) / "judicial_exam_core.db",
+        ]
+        # 優先讓 judicial_exam_core.db 先讀取 precedents（I/O 明顯快於 authority DB），並依表去重載入
+        ordered_cands: List[Path] = []
+        seen_paths = set()
+        for db_cand in raw_db_candidates:
+            if db_cand.exists():
+                resolved_str = str(db_cand.resolve())
+                if resolved_str not in seen_paths:
+                    seen_paths.add(resolved_str)
+                    ordered_cands.append(db_cand)
+
+        exam_core_dbs = [p for p in ordered_cands if "exam_core" in p.name]
+        other_dbs = [p for p in ordered_cands if "exam_core" not in p.name]
+        precedents_loaded = False
+        seen_auth_cids = set()
+        seen_meta_cids = set()
+
+        for db_cand in other_dbs + exam_core_dbs:
+            try:
+                with _open_ro_sqlite(db_cand, timeout=10.0) as conn:
+                    existing_tables = {
+                        r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+                    }
+                    if "authority_records" in existing_tables:
+                        rows = conn.execute(
+                            "SELECT id, case_no, court, title, substr(holding, 1, 600), laws_cited, date "
+                            "FROM authority_records WHERE laws_cited IS NOT NULL AND laws_cited != ''"
+                        ).fetchall()
+                        for r in rows:
+                            cid = r[1] or r[0]
+                            if cid and cid not in seen_auth_cids:
+                                seen_auth_cids.add(cid)
+                                title_s = r[3] or cid
+                                hold_s = r[4] or title_s
+                                records.append({
+                                    "case_id": cid,
+                                    "court": r[2] or "最高法院大法庭/憲法裁判",
+                                    "year": "",
+                                    "word": "",
+                                    "no": cid,
+                                    "date": r[6] or "",
+                                    "title": title_s,
+                                    "level": "權威大法庭/憲法裁判",
+                                    "holding": hold_s,
+                                    "laws_cited": r[5] or "",
+                                    "official_url": "https://judgment.judicial.gov.tw/FJUD/default.aspx",
+                                })
+
+                    core_meta_tbl = next((t for t in ("judgments_meta", "exam_judgments_meta") if t in existing_tables), "")
+                    if core_meta_tbl:
+                        rows = conn.execute(
+                            f"SELECT case_id, jid, court, jud_year, jud_word, jud_no, date, title, level, substr(holding_preview, 1, 600), laws_cited "
+                            f"FROM {core_meta_tbl} WHERE laws_cited IS NOT NULL AND laws_cited != ''"
+                        ).fetchall()
+                        for r in rows:
+                            cid = r[0]
+                            if cid and cid not in seen_meta_cids:
+                                seen_meta_cids.add(cid)
+                                jid_val = r[1] or ""
+                                if jid_val and "," in str(jid_val) and len(str(jid_val).split(",")) >= 4:
+                                    u_url = f"https://judgment.judicial.gov.tw/FJUD/data.aspx?ty=JD&id={str(jid_val).strip()}"
+                                else:
+                                    u_url = "https://judgment.judicial.gov.tw/FJUD/default.aspx"
+                                title_s = r[7] or cid
+                                records.append({
+                                    "case_id": cid,
+                                    "court": r[2] or "",
+                                    "year": r[3] or "",
+                                    "word": r[4] or "",
+                                    "no": r[5] or "",
+                                    "date": r[6] or "",
+                                    "title": title_s,
+                                    "level": r[8] or "國考核心裁判",
+                                    "holding": r[9] or title_s,
+                                    "laws_cited": r[10] or "",
+                                    "official_url": u_url,
+                                })
+            except Exception as exc:
+                logger.warning("Stage 2 preload failed (%s): %s", db_cand, exc)
+
+        for db_cand in exam_core_dbs + other_dbs:
+            if precedents_loaded:
+                break
+            try:
+                with _open_ro_sqlite(db_cand, timeout=10.0) as conn:
+                    has_prec = conn.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='precedents'"
+                    ).fetchone()
+                    if has_prec:
+                        rows = conn.execute(
+                            "SELECT precedent_id, case_no, year, court, title, substr(holding, 1, 600), laws_cited, date "
+                            "FROM precedents WHERE laws_cited IS NOT NULL AND laws_cited != ''"
+                        ).fetchall()
+                        for r in rows:
+                            cid = r[1] or r[0]
+                            if cid:
+                                title_s = r[4] or cid
+                                records.append({
+                                    "case_id": cid,
+                                    "court": r[3] or "最高法院",
+                                    "year": r[2] or "",
+                                    "word": "",
+                                    "no": cid,
+                                    "date": r[7] or "",
+                                    "title": title_s,
+                                    "level": "最高法院判例/要旨",
+                                    "holding": r[5] or title_s,
+                                    "laws_cited": r[6] or "",
+                                    "official_url": "https://judgment.judicial.gov.tw/FJUD/default.aspx",
+                                })
+                        precedents_loaded = True
+            except Exception as exc:
+                logger.warning("Stage 2 precedents preload failed (%s): %s", db_cand, exc)
+
+        self._stage2_records_cache = records
 
     def search_administrative_orders(
         self,
@@ -350,13 +480,9 @@ class LegalCrossReferenceEngine:
 
         # 若依名稱匹配未滿，可進一步檢索條文內文（僅限前 500 部或命中即停）
         if len(results) < limit:
-            checked_count = 0
             for name in self._orders_name_index:
                 if any(r["name"] == name for r in results):
                     continue
-                checked_count += 1
-                if checked_count > 500:
-                    break
                 order = self._orders_cache.get(name, {})
                 for art in order.get("LawArticles", []):
                     c = art.get("ArticleContent", "")
@@ -409,22 +535,28 @@ class LegalCrossReferenceEngine:
                 continue
             seen_keys.add(clean_item)
 
-            # 正則萃取法規名與條號
-            m = re.search(r'([^\s第條款項]+法(?:規)?|民法|刑法|民事訴訟法|刑事訴訟法|行政訴訟法|公司法|票據法|海商法|保險法|憲法)\s*第\s*([0-9\-之]+)\s*條', clean_item)
+            # 正則萃取法規名與條號（含條例與第X條之Y）
+            m = re.search(r'([^\s第條款項]+(?:條例|法(?:規)?)|民法|刑法|民事訴訟法|刑事訴訟法|行政訴訟法|公司法|票據法|海商法|保險法|憲法)\s*第\s*([0-9\-之]+)\s*條(?:\s*之\s*(\d+))?', clean_item)
             if m:
                 law_name = m.group(1).strip()
                 art_no = m.group(2).strip()
+                if m.group(3):
+                    art_no = f"{art_no}-{m.group(3)}"
 
-                # 嘗試對接 six_codes_engine 取得條文內容
+                # 嘗試對接 six_codes_engine 取得條文內容與立法理由
                 content = ""
                 reason = ""
                 try:
-                    from six_codes_engine import get_six_codes_engine
-                    sc_engine = get_six_codes_engine()
-                    art_doc = sc_engine.get_article(law_name, art_no)
-                    if art_doc:
-                        content = art_doc.get("content", "")
-                        reason = art_doc.get("legislative_reason", "")
+                    import six_codes_engine as sc_mod
+                    arts = sc_mod.get_law_articles(law_name)
+                    norm_target = sc_mod.normalize_article_no(art_no)
+                    for a in arts:
+                        if sc_mod.normalize_article_no(a.get("article_no", "")) == norm_target:
+                            content = a.get("content", "")
+                            break
+                    leg_det = sc_mod.get_article_legislative_details(law_name, art_no, content=content)
+                    if isinstance(leg_det, dict):
+                        reason = leg_det.get("legislative_intent") or leg_det.get("summary_reasons") or ""
                 except Exception:
                     pass
 
@@ -614,158 +746,42 @@ class LegalCrossReferenceEngine:
                         if len(results) >= limit * 2:
                             break
 
-        # 2. 自權威先例庫 (judicial_authority.db) 與國考精華子庫 (judicial_exam_core.db) 快速檢索
-        raw_db_candidates = [
-            Path(DATA_DIR) / "judicial_authority.db",
-            Path(__file__).resolve().parent / "data" / "judicial_authority.db",
-            Path(DATA_DIR) / "judicial_exam_core.db",
-            Path(__file__).resolve().parent / "data" / "judicial_exam_core.db",
-            Path(tempfile.gettempdir()) / "judicial_exam_core.db",
-        ]
-        stage2_dbs: List[Path] = []
-        seen_db_paths = set()
-        for db_cand in raw_db_candidates:
-            if db_cand.exists():
-                resolved_str = str(db_cand.resolve())
-                if resolved_str not in seen_db_paths:
-                    seen_db_paths.add(resolved_str)
-                    stage2_dbs.append(db_cand)
+        # 2. 自權威先例庫 (judicial_authority.db) 與國考精華子庫 (judicial_exam_core.db) 記憶體索引檢索
+        if len(results) < limit * 2:
+            self._ensure_stage2_loaded()
+            if self._stage2_records_cache:
+                art_zhi = clean_art.replace("-", "之") if "-" in clean_art else clean_art.replace("之", "-")
+                art_pats = [f"第{clean_art}條", f"第 {clean_art} 條", f"_{clean_art}"]
+                if art_zhi != clean_art:
+                    art_pats.extend([f"第{art_zhi}條", f"第 {art_zhi} 條"])
+                law_cands = [clean_law]
+                if clean_law == "中華民國憲法":
+                    law_cands.append("憲法")
+                elif clean_law == "中華民國刑法":
+                    law_cands.append("刑法")
 
-        if len(results) < limit * 2 and stage2_dbs:
-            art_zhi = clean_art.replace("-", "之") if "-" in clean_art else clean_art.replace("之", "-")
-            sql_like_pats = [
-                f"%第{clean_art}條%",
-                f"%第 {clean_art} 條%",
-                f"%_{clean_art}%",
-            ]
-            if art_zhi != clean_art:
-                sql_like_pats.extend([f"%第{art_zhi}條%", f"%第 {art_zhi} 條%"])
-            sql_art_clause = " OR ".join("laws_cited LIKE ?" for _ in sql_like_pats)
-            sql_params_prefix = [f"%{clean_law}%", *sql_like_pats]
-
-            for db_cand in stage2_dbs:
-                if len(results) >= limit * 2:
-                    break
-                try:
-                    with _open_ro_sqlite(db_cand, timeout=10.0) as conn:
-                        existing_tables = {
-                            r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
-                        }
-                        fetch_cap = max((limit * 2 - len(results)) * 4, 40)
-
-                        if "authority_records" in existing_tables and len(results) < limit * 2:
-                            auth_rows = conn.execute(
-                                f"SELECT id, case_no, court, title, holding, laws_cited, date "
-                                f"FROM authority_records WHERE laws_cited LIKE ? AND ({sql_art_clause}) LIMIT ?",
-                                (*sql_params_prefix, fetch_cap)
-                            ).fetchall()
-                            for r in auth_rows:
-                                if not self._matches_statute_citation(r["laws_cited"], clean_law, clean_art):
-                                    continue
-                                cid = r["case_no"] or r["id"]
-                                if cid and cid not in seen_case_ids:
-                                    c_court = r["court"] or "最高法院大法庭/憲法裁判"
-                                    if court_filter and court_filter != "全部法院" and court_filter not in c_court:
-                                        continue
-                                    t_title = r["title"] or cid
-                                    h_holding = r["holding"] or t_title
-                                    if search_clean and search_clean not in cid and search_clean not in t_title and search_clean not in h_holding:
-                                        continue
-                                    seen_case_ids.add(cid)
-                                    results.append({
-                                        "case_id": cid,
-                                        "court": c_court,
-                                        "year": "",
-                                        "word": "",
-                                        "no": r["case_no"] or r["id"],
-                                        "date": r["date"] or "",
-                                        "title": t_title,
-                                        "level": "權威大法庭/憲法裁判",
-                                        "holding": h_holding,
-                                        "laws_cited": r["laws_cited"] or f"{clean_law}第{clean_art}條",
-                                        "official_url": "https://judgment.judicial.gov.tw/FJUD/default.aspx"
-                                    })
-                                    if len(results) >= limit * 2:
-                                        break
-
-                        if "precedents" in existing_tables and len(results) < limit * 2:
-                            prec_rows = conn.execute(
-                                f"SELECT precedent_id, case_no, year, court, title, holding, laws_cited, date "
-                                f"FROM precedents WHERE laws_cited LIKE ? AND ({sql_art_clause}) LIMIT ?",
-                                (*sql_params_prefix, fetch_cap)
-                            ).fetchall()
-                            for r in prec_rows:
-                                if not self._matches_statute_citation(r["laws_cited"], clean_law, clean_art):
-                                    continue
-                                cid = r["case_no"] or r["precedent_id"]
-                                if cid and cid not in seen_case_ids:
-                                    c_court = r["court"] or "最高法院"
-                                    if court_filter and court_filter != "全部法院" and court_filter not in c_court:
-                                        continue
-                                    t_title = r["title"] or cid
-                                    h_holding = r["holding"] or t_title
-                                    if search_clean and search_clean not in cid and search_clean not in t_title and search_clean not in h_holding:
-                                        continue
-                                    seen_case_ids.add(cid)
-                                    results.append({
-                                        "case_id": cid,
-                                        "court": c_court,
-                                        "year": r["year"] or "",
-                                        "word": "",
-                                        "no": r["case_no"] or r["precedent_id"],
-                                        "date": r["date"] or "",
-                                        "title": t_title,
-                                        "level": "最高法院判例/要旨",
-                                        "holding": h_holding,
-                                        "laws_cited": r["laws_cited"] or f"{clean_law}第{clean_art}條",
-                                        "official_url": "https://judgment.judicial.gov.tw/FJUD/default.aspx"
-                                    })
-                                    if len(results) >= limit * 2:
-                                        break
-
-                        core_meta_tbl = next((t for t in ("judgments_meta", "exam_judgments_meta") if t in existing_tables), "")
-                        if core_meta_tbl and len(results) < limit * 2:
-                            core_rows = conn.execute(
-                                f"SELECT case_id, jid, court, jud_year, jud_word, jud_no, date, title, level, holding_preview, laws_cited "
-                                f"FROM {core_meta_tbl} WHERE laws_cited LIKE ? AND ({sql_art_clause}) LIMIT ?",
-                                (*sql_params_prefix, fetch_cap)
-                            ).fetchall()
-                            for r in core_rows:
-                                if not self._matches_statute_citation(r["laws_cited"], clean_law, clean_art):
-                                    continue
-                                cid = r["case_id"]
-                                if cid and cid not in seen_case_ids:
-                                    c_court = r["court"] or ""
-                                    if court_filter and court_filter != "全部法院" and court_filter not in c_court:
-                                        continue
-                                    t_title = r["title"] or cid
-                                    h_holding = r["holding_preview"] or t_title
-                                    if search_clean and search_clean not in cid and search_clean not in t_title and search_clean not in h_holding:
-                                        continue
-                                    seen_case_ids.add(cid)
-                                    jid_val = r["jid"] or ""
-                                    if jid_val and "," in str(jid_val) and len(str(jid_val).split(",")) >= 4:
-                                        u_url = f"https://judgment.judicial.gov.tw/FJUD/data.aspx?ty=JD&id={str(jid_val).strip()}"
-                                    else:
-                                        clean_cid_url = re.sub(r"\(.*?\)|（.*?）", "", cid).strip()
-                                        u_url = f"https://judgment.judicial.gov.tw/FJUD/qryresultlst.aspx?q={urllib.parse.quote(clean_cid_url)}"
-                                    results.append({
-                                        "case_id": cid,
-                                        "court": c_court,
-                                        "year": r["jud_year"] or "",
-                                        "word": r["jud_word"] or "",
-                                        "no": r["jud_no"] or "",
-                                        "date": r["date"] or "",
-                                        "title": t_title,
-                                        "level": r["level"] or "國考核心裁判",
-                                        "holding": h_holding,
-                                        "laws_cited": r["laws_cited"] or f"{clean_law}第{clean_art}條",
-                                        "official_url": u_url,
-                                    })
-                                    if len(results) >= limit * 2:
-                                        break
-                except Exception as exc:
-                    logger.warning("Stage 2 cross-reference DB query failed (%s): %s", db_cand, exc)
+                for rec in self._stage2_records_cache:
+                    lc = rec["laws_cited"]
+                    if not any(lw in lc for lw in law_cands):
+                        continue
+                    if not any(ap in lc for ap in art_pats):
+                        continue
+                    if not any(self._matches_statute_citation(lc, lw, clean_art) for lw in law_cands):
+                        continue
+                    cid = rec["case_id"]
+                    if not cid or cid in seen_case_ids:
+                        continue
+                    c_court = rec["court"]
+                    if court_filter and court_filter != "全部法院" and court_filter not in c_court:
+                        continue
+                    t_title = rec["title"]
+                    h_holding = rec["holding"]
+                    if search_clean and search_clean not in cid and search_clean not in t_title and search_clean not in h_holding:
+                        continue
+                    seen_case_ids.add(cid)
+                    results.append(dict(rec))
+                    if len(results) >= limit * 2:
+                        break
 
         # 3. 實體裁判大庫檢索（統一透過 MillionJudgmentsSQLiteEngine FTS5 + 索引，支援 797 萬母庫與精華子庫）
         if len(results) < limit * 2:

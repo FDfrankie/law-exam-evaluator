@@ -8,7 +8,7 @@ _GLOBAL_CSS = """
 /* Modern Judicial / Scholarly Theme */
 html, body, [class*="css"] {
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans TC", "PingFang SC", "Microsoft JhengHei", Roboto, sans-serif;
-    color: #1e293b;
+    color: var(--text-color, #1e293b);
 }
 
 /* Page container breathing room */
@@ -166,6 +166,45 @@ div[data-testid="stAlert"] {
 /* Reading Ergonomics & Line Spacing (LawyerMan / LawBank) */
 p, div[data-testid="stMarkdownContainer"] p, div[data-testid="stMarkdownContainer"] li, textarea, .stTextArea textarea {
     line-height: 1.68 !important;
+}
+
+/* Lexpand-style Source Inspector & Pill Badges */
+.source-inspector-card {
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
+    border-radius: 10px;
+    padding: 14px 16px;
+    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.05);
+}
+.source-pill-statute {
+    display: inline-block;
+    background: #eff6ff;
+    color: #1d4ed8;
+    border: 1px solid #93c5fd;
+    border-radius: 999px;
+    padding: 2px 10px;
+    font-size: 0.80rem;
+    font-weight: 600;
+}
+.source-pill-case {
+    display: inline-block;
+    background: #f0fdf4;
+    color: #15803d;
+    border: 1px solid #86efac;
+    border-radius: 999px;
+    padding: 2px 10px;
+    font-size: 0.80rem;
+    font-weight: 600;
+}
+.source-pill-note {
+    display: inline-block;
+    background: #faf5ff;
+    color: #7e22ce;
+    border: 1px solid #d8b4fe;
+    border-radius: 999px;
+    padding: 2px 10px;
+    font-size: 0.80rem;
+    font-weight: 600;
 }
 </style>
 """

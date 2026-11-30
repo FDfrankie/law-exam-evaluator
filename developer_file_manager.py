@@ -135,13 +135,50 @@ SUBJECT_KEYWORDS_MAP = {
 }
 
 
+def _get_allowed_roots() -> List[Path]:
+    """Return whitelisted directories permitted for developer file operations."""
+    roots: List[Path] = [
+        Path(DATA_DIR) / "SamsungNotes",
+        Path(DATA_DIR).parent / "SamsungNotes",
+        Path(__file__).resolve().parent / "data" / "SamsungNotes",
+        Path(__file__).resolve().parent.parent / "SamsungNotes",
+        Path(DATA_DIR) / "community_archives" / "notes",
+    ]
+    try:
+        from ingest_user_notes_to_sft import get_resources_dirs
+        roots.extend(get_resources_dirs())
+    except Exception:
+        pass
+    return roots
+
+
+def _is_in_allowed_roots(target_path: Path) -> bool:
+    """Block path traversal & symlinks outside whitelisted note directories."""
+    try:
+        if target_path.is_symlink():
+            return False
+        resolved = target_path.resolve()
+    except OSError:
+        return False
+
+    for root in _get_allowed_roots():
+        try:
+            if resolved.is_relative_to(root.resolve()):
+                return True
+        except OSError:
+            continue
+    return False
+
+
 def sanitize_filename(filename: str) -> str:
-    """清理非法的檔名保留字元，替換為安全符號"""
-    # Windows / Unix 非法符號: \ / : * ? " < > |
-    cleaned = re.sub(r'[\\/*?:"<>|]', '_', filename)
+    """清理非法的檔名保留字元與路徑穿越字樣，替換為安全單層檔名"""
+    raw_name = Path(str(filename or "").replace("\x00", "")).name
+    # 防止 .. 穿越與 Windows / Unix 非法符號: \ / : * ? " < > |
+    cleaned = raw_name.replace("..", "_")
+    cleaned = re.sub(r'[\\/*?:"<>|]', '_', cleaned)
     # 去除前後空白與連續底線
-    cleaned = re.sub(r'_+', '_', cleaned).strip()
-    return cleaned
+    cleaned = re.sub(r'_+', '_', cleaned).strip(" .")
+    return cleaned or "unnamed_file"
 
 
 def is_raw_uninformative_name(filename: str) -> bool:
@@ -185,7 +222,6 @@ def get_all_managed_files() -> List[Dict[str, Any]]:
         Path(DATA_DIR) / "SamsungNotes",
         Path(__file__).resolve().parent / "data" / "SamsungNotes",
         Path(__file__).resolve().parent.parent / "SamsungNotes",
-        Path("/Users/liuguanfu/Library/CloudStorage/GoogleDrive-kennyliu950614@gmail.com/.shortcut-targets-by-id/1pzgFOqjs01oM9ohyn58hYeCDl73D-ihQ/LawExamData/SamsungNotes")
     ]
     samsung_dir = next((p for p in samsung_candidates if p.exists() and any(p.iterdir())), Path(DATA_DIR) / "SamsungNotes")
     try:
@@ -224,7 +260,6 @@ def get_all_managed_files() -> List[Dict[str, Any]]:
         Path(DATA_DIR) / "community_archives" / "notes",
         Path(DATA_DIR).parent / "community_archives" / "notes",
         Path(__file__).resolve().parent / "data" / "community_archives" / "notes",
-        Path(r"G:\我的雲端硬碟\LawExamData\code\data\community_archives\notes")
     ]
     for c_dir in comm_candidates:
         if c_dir.exists():
@@ -651,22 +686,30 @@ def suggest_name_by_content(
 def execute_rename_file(old_path: Path, new_filename: str) -> Dict[str, Any]:
     """
     嚴格安全的實體檔案重命名引擎：
-    1. 驗證合法檔名與原副檔名保證
+    1. 驗證路徑白名單、合法檔名與原副檔名保證
     2. 自動檢查磁碟衝突與重名防護（若衝突自動追加流水序號）
     3. 同步重命名或複製 _cache/ 內的文字快取檔案
     4. 同步更新 drive_notes_manifest.json 紀錄
     5. 回傳執行成果物件，供 Streamlit 即時渲染與一鍵復原
     """
+    old_path = Path(old_path)
+    if not _is_in_allowed_roots(old_path):
+        return {"success": False, "error": f"拒絕操作白名單目錄以外之路徑：{old_path}"}
     if not old_path.exists():
         return {"success": False, "error": f"原始檔案不存在：{old_path}"}
 
     clean_new_name = sanitize_filename(new_filename.strip())
     # 確保副檔名與原始一致
-    if not clean_new_name.lower().endswith(old_path.suffix.lower()):
+    if old_path.suffix and not clean_new_name.lower().endswith(old_path.suffix.lower()):
         clean_new_name += old_path.suffix
 
     parent_dir = old_path.parent
-    target_path = parent_dir / clean_new_name
+    target_path = (parent_dir / clean_new_name)
+    try:
+        if target_path.resolve().parent != parent_dir.resolve() or not _is_in_allowed_roots(target_path):
+            return {"success": False, "error": f"目標路徑越界或不在授權目錄內：{target_path}"}
+    except OSError as exc:
+        return {"success": False, "error": f"路徑驗證失敗：{exc}"}
 
     # 若新舊名稱完全一致，直接成功
     if old_path.resolve() == target_path.resolve():
@@ -819,9 +862,11 @@ def smart_resolve_note_file(item: Any) -> Tuple[Optional[Path], str]:
 
 
 def execute_undo_rename(history_item: Dict[str, Any]) -> Dict[str, Any]:
-    """一鍵復原前次重命名操作"""
+    """一鍵復原前次重命名操作（嚴格檢驗白名單與檔名消毒）"""
     current_path = Path(history_item["new_path"])
-    original_filename = history_item["old_filename"]
+    original_filename = sanitize_filename(str(history_item["old_filename"]))
+    if not _is_in_allowed_roots(current_path):
+        return {"success": False, "error": f"拒絕復原白名單目錄以外之路徑：{current_path}"}
     if not current_path.exists():
         return {"success": False, "error": f"當前檔案已不存在，無法復原：{current_path}"}
     return execute_rename_file(current_path, original_filename)
@@ -865,11 +910,24 @@ def render_developer_file_manager():
             up_files = st.file_uploader("選取欲上傳之檔案：", type=["pdf", "docx", "png", "jpg", "jpeg", "txt", "md"], accept_multiple_files=True, key="dev_empty_uploader")
             if up_files:
                 target_s_dir = Path(DATA_DIR) / "SamsungNotes"
-                target_s_dir.mkdir(parents=True, exist_ok=True)
+                try:
+                    target_s_dir.mkdir(parents=True, exist_ok=True)
+                except (FileExistsError, OSError):
+                    pass
+                saved_cnt = 0
                 for uf in up_files:
-                    with open(target_s_dir / uf.name, "wb") as fo:
+                    safe_name = sanitize_filename(uf.name)
+                    dest_path = target_s_dir / safe_name
+                    try:
+                        if dest_path.resolve().parent != target_s_dir.resolve() or not _is_in_allowed_roots(dest_path):
+                            st.error(f"略過不安全檔名：{uf.name}")
+                            continue
+                    except OSError:
+                        continue
+                    with open(dest_path, "wb") as fo:
                         fo.write(uf.getbuffer())
-                st.success(f"✅ 成功上傳 {len(up_files)} 份筆記！")
+                    saved_cnt += 1
+                st.success(f"✅ 成功上傳 {saved_cnt} 份筆記！")
                 st.rerun()
         return
 
@@ -943,33 +1001,58 @@ def render_developer_file_manager():
                 if sq in f["filename"].lower() or sq in f["cached_preview"].lower() or sq in f["subject"].lower()
             ]
 
-        st.caption(f"🎯 符合篩選條件：共 **{len(filtered_files)} 份** 檔案")
+        total_filtered = len(filtered_files)
+        page_size = 10
+        total_pages = max(1, (total_filtered + page_size - 1) // page_size)
+        p_col1, p_col2 = st.columns([2, 1])
+        with p_col1:
+            st.caption(f"🎯 符合篩選條件：共 **{total_filtered} 份** 檔案（每頁 {page_size} 份，共 {total_pages} 頁；按需載入預覽以防止記憶體耗盡）")
+        with p_col2:
+            cur_page = int(
+                st.number_input(
+                    "頁碼：",
+                    min_value=1,
+                    max_value=total_pages,
+                    value=1,
+                    step=1,
+                    key="dev_view_page_num",
+                )
+            )
+        start_idx = (cur_page - 1) * page_size
+        page_items = filtered_files[start_idx: start_idx + page_size]
 
-        # 檔案清單渲染
-        for idx, item in enumerate(filtered_files):
+        # 檔案清單渲染（分頁 10 筆 + 按需載入預覽，避免一次性 Base64 編碼造成 OOM）
+        for rel_idx, item in enumerate(page_items):
+            idx = start_idx + rel_idx
             badge_raw = "⚠️ 原始檔名待重命名" if item["is_raw"] else "✅ 已語義題名"
             badge_cache = f"⚡ 已快取 ({item['cached_len']} 字)" if item["is_cached"] else "📄 待提取文字"
-            badge_ext = item["ext"].upper()
 
             with st.expander(
                 f"【{item['subject']}】《{item['filename']}》 ｜ 💾 {item['size_str']} ｜ 📅 {item['mtime_str']} ｜ {badge_raw} ｜ {badge_cache}",
                 expanded=False
             ):
-                col_info, col_act = st.columns([3, 1])
-                with col_info:
-                    st.markdown(f"**實體路徑**：`{item['path_str']}`")
-                    if item["cached_preview"]:
-                        st.info(f"📝 **文字摘錄預覽**：{item['cached_preview']}...")
-                    else:
-                        st.caption("💡 尚未快取文字內容。點擊右側或下方「⚡ 立即提取文字」即可由 AI 高速辨識並快取。")
+                st.markdown(f"**實體路徑**：`{item['path_str']}`")
+                if item["cached_preview"]:
+                    st.info(f"📝 **文字摘錄預覽**：{item['cached_preview']}...")
+                else:
+                    st.caption("💡 尚未快取文字內容。")
 
-                resolved_path, cached_txt = smart_resolve_note_file(item)
                 clean_name = re.sub(r'\s*\([1-9]\)|\s*-\s*複製|_拷貝', '', item['filename'])
                 clean_stem = Path(clean_name).stem
 
-                with col_act:
-                    # 檔案下載按鈕（3-Tier Delivery Engine）
-                    if resolved_path and resolved_path.exists() and resolved_path.is_file():
+                load_preview = st.checkbox(
+                    "👁️ 載入此檔按需預覽與下載（僅於勾選時讀取實體檔案）",
+                    value=False,
+                    key=f"dev_load_preview_{idx}",
+                )
+                if not load_preview:
+                    continue
+
+                resolved_path, cached_txt = smart_resolve_note_file(item)
+
+                if resolved_path and resolved_path.exists() and resolved_path.is_file() and _is_in_allowed_roots(resolved_path):
+                    file_size = resolved_path.stat().st_size
+                    if file_size <= 30 * 1024 * 1024:
                         try:
                             with open(resolved_path, "rb") as fp:
                                 file_bytes = fp.read()
@@ -984,29 +1067,34 @@ def render_developer_file_manager():
                             )
                         except Exception:
                             pass
-                    elif cached_txt:
-                        st.download_button(
-                            label="📄 下載講義文字 (.md)",
-                            data=cached_txt,
-                            file_name=f"{clean_stem}.md",
-                            mime="text/markdown",
-                            use_container_width=True,
-                            key=f"dl_txt_file_{idx}"
-                        )
                     else:
-                        st.button("☁️ 私有儲存庫檔案", disabled=True, key=f"dis_dl_{idx}", help="高解析實體原始檔案存放於私有儲存庫")
+                        st.warning(f"檔案超過 30 MB ({item['size_str']})，請直接自本機儲存路徑開啟。")
+                elif cached_txt:
+                    st.download_button(
+                        label="📄 下載講義文字 (.md)",
+                        data=cached_txt,
+                        file_name=f"{clean_stem}.md",
+                        mime="text/markdown",
+                        use_container_width=True,
+                        key=f"dl_txt_file_{idx}"
+                    )
+                else:
+                    st.button("☁️ 私有儲存庫檔案", disabled=True, key=f"dis_dl_{idx}", help="高解析實體原始檔案存放於私有儲存庫")
 
-                # 在線預覽區塊
+                # 在線預覽區塊（僅於按需展開載入時執行）
                 st.markdown("#### 👁️ 在線多模態檔案檢視器：")
-                if resolved_path and resolved_path.exists() and resolved_path.is_file():
+                if resolved_path and resolved_path.exists() and resolved_path.is_file() and _is_in_allowed_roots(resolved_path):
                     ext_l = resolved_path.suffix.lower()
                     if ext_l == ".pdf":
                         try:
-                            with open(resolved_path, "rb") as f_pdf:
-                                pdf_bytes = f_pdf.read()
-                            b64_pdf = base64.b64encode(pdf_bytes).decode('utf-8')
-                            pdf_display = f'<iframe src="data:application/pdf;base64,{b64_pdf}" width="100%" height="600" type="application/pdf" style="border: 1px solid #ddd; border-radius: 8px;"></iframe>'
-                            st.markdown(pdf_display, unsafe_allow_html=True)
+                            if resolved_path.stat().st_size > 15 * 1024 * 1024:
+                                st.info("📄 PDF 超過 15 MB，請使用上方下載按鈕檢視原檔，避免瀏覽器記憶體不足。")
+                            else:
+                                with open(resolved_path, "rb") as f_pdf:
+                                    pdf_bytes = f_pdf.read()
+                                b64_pdf = base64.b64encode(pdf_bytes).decode('utf-8')
+                                pdf_display = f'<iframe src="data:application/pdf;base64,{b64_pdf}" width="100%" height="600" type="application/pdf" style="border: 1px solid #ddd; border-radius: 8px;"></iframe>'
+                                st.markdown(pdf_display, unsafe_allow_html=True)
                         except Exception as pe:
                             st.warning(f"在線 PDF 渲染提示: {pe}")
                     elif ext_l in [".jpg", ".jpeg", ".png", ".webp"]:

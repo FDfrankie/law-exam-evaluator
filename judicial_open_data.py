@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import shutil
 import sqlite3
 import sys
 import time
@@ -47,8 +48,29 @@ MOJ_ORDER_RESOURCE = {
 }
 
 
+def _safe_mkdir(path: Path) -> None:
+    """Safely create directory, guarding against DriveFS FileExistsError/OSError."""
+    try:
+        if not path.exists():
+            path.mkdir(parents=True, exist_ok=True)
+    except (FileExistsError, OSError):
+        pass
+
+
+def _safe_replace(src: Path, dst: Path) -> None:
+    """Replace dst with src, falling back to copyfile + unlink when DriveFS raises PermissionError."""
+    try:
+        os.replace(str(src), str(dst))
+    except (PermissionError, OSError):
+        shutil.copyfile(str(src), str(dst))
+        try:
+            src.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 def open_manifest() -> sqlite3.Connection:
-    RAW_DATA_DIR.mkdir(parents=True, exist_ok=True)
+    _safe_mkdir(RAW_DATA_DIR)
     connection = sqlite3.connect(MANIFEST_PATH)
     connection.execute(
         """
@@ -153,7 +175,7 @@ def download_resource(
     connection: sqlite3.Connection,
     resource: dict[str, str],
 ) -> Path:
-    DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    _safe_mkdir(DOWNLOAD_DIR)
     suffix = "".join(char for char in resource["resource_format"].lower() if char.isalnum())
     target = DOWNLOAD_DIR / f"{resource['file_set_id']}.{suffix or 'bin'}"
     partial = target.with_suffix(target.suffix + ".part")
@@ -181,7 +203,7 @@ def download_resource(
         if byte_count == 0:
             raise ValueError("The downloaded resource is empty")
 
-        partial.replace(target)
+        _safe_replace(partial, target)
         connection.execute(
             """
             UPDATE resources

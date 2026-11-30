@@ -25,20 +25,36 @@ if sys.stdout.encoding and sys.stdout.encoding.lower() != 'utf-8':
     except Exception:
         pass
 
-from config import DATA_DIR, RAW_DATA_DIR, STANDARDS_DIR, get_gemini_api_key, DEFAULT_GEMINI_MODEL
+from config import DATA_DIR, RAW_DATA_DIR, STANDARDS_DIR
 try:
-    from google import genai
-    from google.genai import types
-    NEW_SDK = True
+    from doc_parser import parse_document, ocr_handwritten_images
 except ImportError:
+    parse_document = None
+    ocr_handwritten_images = None
+
+
+def _safe_mkdir(path: Path) -> None:
+    """Safely create directory, guarding against DriveFS FileExistsError/OSError."""
     try:
-        import google.generativeai as genai
-        types = None
-        NEW_SDK = False
-    except ImportError:
-        genai = None
-        types = None
-        NEW_SDK = False
+        if not path.exists():
+            path.mkdir(parents=True, exist_ok=True)
+    except (FileExistsError, OSError):
+        pass
+
+
+def _is_placeholder_exam_text(text: str) -> bool:
+    """Return True for empty-shell or placeholder exam texts with no real question body."""
+    t = (text or "").strip()
+    if len(t) < 60:
+        return True
+    if "[試題掃描檔" in t or "[PDF 解析警示" in t:
+        return True
+    if re.match(r"^【考選部\s*\d+\s*年國家考題】[：:]", t) and "試問" not in t and len(t) < 120:
+        return True
+    if "詳細題庫資料已結構化存放在" in t:
+        return True
+    return False
+
 
 RAW_EXAMS_DIR = Path(DATA_DIR) / "raw_exams"
 PDFS_DIR = RAW_EXAMS_DIR / "pdfs"
@@ -46,8 +62,8 @@ CATALOG_FILE = RAW_EXAMS_DIR / "exams_catalog.json"
 
 class LawExamBankCrawler:
     def __init__(self):
-        RAW_EXAMS_DIR.mkdir(parents=True, exist_ok=True)
-        PDFS_DIR.mkdir(parents=True, exist_ok=True)
+        _safe_mkdir(RAW_EXAMS_DIR)
+        _safe_mkdir(PDFS_DIR)
         self.session = requests.Session()
         self.session.headers.update({
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
@@ -58,17 +74,37 @@ class LawExamBankCrawler:
         if CATALOG_FILE.exists():
             try:
                 with open(CATALOG_FILE, "r", encoding="utf-8") as f:
-                    return json.load(f)
+                    data = json.load(f)
+                    if isinstance(data, list):
+                        return [
+                            item for item in data
+                            if not (
+                                isinstance(item, dict)
+                                and re.match(r"^【考選部\s*\d+\s*年國家考題】[：:]", str(item.get("exam_text", "")).strip())
+                                and len(str(item.get("exam_text", "")).strip()) < 120
+                            )
+                        ]
             except Exception:
                 return []
         return []
 
     def _save_catalog(self):
+        _safe_mkdir(CATALOG_FILE.parent)
         with open(CATALOG_FILE, "w", encoding="utf-8") as f:
             json.dump(self.catalog, f, ensure_ascii=False, indent=2)
 
     def extract_pdf_quick(self, pdf_bytes: bytes) -> str:
-        """快速提取 PDF 文字，避免長時間同步 OCR 阻塞"""
+        """透過統一 doc_parser 快速提取 PDF 文字，避免重複解析與同步 OCR 阻塞"""
+        if parse_document is not None:
+            try:
+                extracted, _ = parse_document(pdf_bytes, "exam.pdf", auto_ocr_handwriting=False)
+                extracted = (extracted or "").strip()
+                if len(extracted) >= 50:
+                    return extracted
+                return "[試題掃描檔，支援在線以 AI 視覺模型即時轉錄解析]"
+            except Exception as e:
+                return f"[PDF 解析警示: {e}]"
+
         text_parts = []
         try:
             with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
@@ -85,7 +121,7 @@ class LawExamBankCrawler:
         return "[試題掃描檔，支援在線以 AI 視覺模型即時轉錄解析]"
 
     def ocr_exam_by_id(self, exam_id: str) -> Optional[str]:
-        """依據 exam_id 對該試題 PDF 進行 Gemini 多模態高精確視覺辨識"""
+        """依據 exam_id 透過統一 doc_parser 對該試題 PDF 進行高精確多模態辨識"""
         item = next((x for x in self.catalog if x.get("exam_id") == exam_id), None)
         if not item:
             return None
@@ -97,42 +133,36 @@ class LawExamBankCrawler:
         with open(pdf_path, "rb") as f:
             pdf_bytes = f.read()
 
-        images = []
-        with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
-            for page in pdf.pages[:3]: # 取前三頁
-                try:
-                    images.append(page.to_image(resolution=150).original)
-                except Exception:
-                    pass
+        if parse_document is not None:
+            try:
+                text, _ = parse_document(pdf_bytes, pdf_path.name, auto_ocr_handwriting=True)
+                clean_text = (text or "").strip()
+                if clean_text and not clean_text.startswith("[提示]"):
+                    item["exam_text"] = clean_text
+                    self._save_catalog()
+                    return item["exam_text"]
+                return clean_text or item.get("exam_text", "")
+            except Exception as e:
+                print(f"  [警示] 試題 doc_parser OCR 失敗: {e}")
 
-        if not images:
-            return item.get("exam_text", "")
-
-        api_key = get_gemini_api_key()
-        if not api_key:
-            return "未配置 GEMINI_API_KEY，無法執行 OCR。"
-
-        prompt = "請精確逐字謄錄這份法學考試試題的題目文字、子題、配分與完整案件事實："
-        try:
-            if NEW_SDK:
-                client = genai.Client(api_key=api_key)
-                resp = client.models.generate_content(
-                    model=DEFAULT_GEMINI_MODEL,
-                    contents=[prompt] + images
-                )
-            elif genai is not None:
-                genai.configure(api_key=api_key)
-                model = genai.GenerativeModel(DEFAULT_GEMINI_MODEL)
-                resp = model.generate_content([prompt] + images)
-            else:
-                return "系統未安裝 google-genai 套件，無法執行 OCR。"
-
-            if resp and resp.text:
-                item["exam_text"] = resp.text.strip()
-                self._save_catalog()
-                return item["exam_text"]
-        except Exception as e:
-            print(f"  [警示] 試題 OCR 失敗: {e}")
+        if ocr_handwritten_images is not None:
+            images = []
+            try:
+                with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
+                    for page in pdf.pages[:3]:
+                        try:
+                            images.append(page.to_image(resolution=150).original)
+                        except Exception:
+                            pass
+                if not images:
+                    return item.get("exam_text", "")
+                res_txt = ocr_handwritten_images(images, prompt_hint=f"試題：{item.get('subject', '')}")
+                if res_txt and not res_txt.startswith("["):
+                    item["exam_text"] = res_txt.strip()
+                    self._save_catalog()
+                    return item["exam_text"]
+            except Exception as e:
+                print(f"  [警示] 試題 OCR 失敗: {e}")
         return None
 
     def crawl_ntu_graduate_exams(self, max_pages: int = 5) -> int:
@@ -302,11 +332,12 @@ class LawExamBankCrawler:
             {
                 "exam_id": "MOEX_113_JUD_CIVIL",
                 "year": "113",
-                "school": "考選部",
-                "category": "司法官律師二試",
+                "school": "模擬命題範例 (司律題型參考)",
+                "category": "司法官律師二試｜模擬命題範例",
                 "department": "司法官律師聯合考試",
                 "subject": "民法與民事訴訟法",
-                "exam_text": """【113年公務人員特種考試司法人員及律師考試第二試試題】
+                "is_ai_sample": True,
+                "exam_text": """【模擬命題範例｜113年司法官及律師考試第二試題型】
 科目：民法與民事訴訟法（第一大題）
 一、甲將其所有之A地借名登記於乙名下，雙方簽訂借名登記契約，並辦妥所有權移轉登記。乙嗣後未經甲之同意，擅自將A地以市價出賣於知情之丙，並移轉登記予丙。丙隨後將A地設定抵押權予善意之丁銀行以擔保其個人借款。
 試問：
@@ -319,11 +350,12 @@ class LawExamBankCrawler:
             {
                 "exam_id": "MOEX_113_JUD_CRIMINAL",
                 "year": "113",
-                "school": "考選部",
-                "category": "司法官律師二試",
+                "school": "模擬命題範例 (司律題型參考)",
+                "category": "司法官律師二試｜模擬命題範例",
                 "department": "司法官律師聯合考試",
                 "subject": "刑法與刑事訴訟法",
-                "exam_text": """【113年公務人員特種考試司法人員及律師考試第二試試題】
+                "is_ai_sample": True,
+                "exam_text": """【模擬命題範例｜113年司法官及律師考試第二試題型】
 科目：刑法與刑事訴訟法（第一大題）
 一、甲欲毒殺仇人乙，將致死劑量之毒藥置入乙之保溫杯中。乙飲用後腹痛如絞倒地。甲見乙痛苦哀號心生悔意，立即撥打119並實施心肺復甦術，然救護車因路上坍方延誤30分鐘抵達，乙因急性中毒休克死亡。解剖發現甲所下之毒藥因受潮分解，其毒性僅具微弱腹瀉作用，乙係因其自身潛在罕見心律不整併發症死亡。
 試問：
@@ -336,11 +368,12 @@ class LawExamBankCrawler:
             {
                 "exam_id": "MOEX_113_JUD_PUBLIC",
                 "year": "113",
-                "school": "考選部",
-                "category": "司法官律師二試",
+                "school": "模擬命題範例 (司律題型參考)",
+                "category": "司法官律師二試｜模擬命題範例",
                 "department": "司法官律師聯合考試",
                 "subject": "憲法與行政法",
-                "exam_text": """【113年公務人員特種考試司法人員及律師考試第二試試題】
+                "is_ai_sample": True,
+                "exam_text": """【模擬命題範例｜113年司法官及律師考試第二試題型】
 科目：憲法與行政法（公法試卷）
 一、立法院修正通過某法案，要求直轄市議員及一定職等以上公職人員，除申報個人財產外，亦須申報成年同居人之動產與不動產，並將未成年子女海外信託帳戶全面公開上網，違者處重額怠金並得連續按日連續處罰。
 試問：
@@ -353,11 +386,12 @@ class LawExamBankCrawler:
             {
                 "exam_id": "MOEX_113_JUD_COMMERCIAL",
                 "year": "113",
-                "school": "考選部",
-                "category": "司法官律師二試",
+                "school": "模擬命題範例 (司律題型參考)",
+                "category": "司法官律師二試｜模擬命題範例",
                 "department": "司法官律師聯合考試",
                 "subject": "公司法、證券交易法與保險法",
-                "exam_text": """【113年公務人員特種考試司法人員及律師考試第二試試題】
+                "is_ai_sample": True,
+                "exam_text": """【模擬命題範例｜113年司法官及律師考試第二試題型】
 科目：商法（公司法、證券交易法、保險法）
 一、A上櫃科技公司擬將其最具核心獲利能力之AI晶片軟體部門獨立分割讓與新設立之B子公司，並規劃由策略性投資人私募入股稀釋股權。A公司董事會未將此案提報股東會特別決議，僅由董事會以普通決議逕行通過。反對派股東甲主張該營業讓與屬於公司法第185條重大營業讓與，應經股東會特別決議，並請求行使股份收買請求權。
 試問：
@@ -370,11 +404,12 @@ class LawExamBankCrawler:
             {
                 "exam_id": "MOEX_113_NOTARY_CIVIL",
                 "year": "113",
-                "school": "考選部",
-                "category": "專門職業民間公證人",
+                "school": "模擬命題範例 (專技題型參考)",
+                "category": "專門職業民間公證人｜模擬命題範例",
                 "department": "民間公證人",
                 "subject": "民法與公證法",
-                "exam_text": """【113年專門職業及技術人員高等考試民間公證人試題】
+                "is_ai_sample": True,
+                "exam_text": """【模擬命題範例｜113年專門職業及技術人員高等考試民間公證人題型】
 科目：民法（含親屬繼承實務）
 一、被繼承人甲生前立有公證遺囑，將其全部遺產（包含市價6,000萬元之A豪宅）指定由長子乙一人單獨繼承，次子丙分文未得。甲死亡時留有債務1,000萬元。丙知悉後，向乙主張行使特留分扣減權。
 試問：
@@ -386,11 +421,12 @@ class LawExamBankCrawler:
             {
                 "exam_id": "MOEX_113_PATENT_IP",
                 "year": "113",
-                "school": "考選部",
-                "category": "專利師專技高考",
+                "school": "模擬命題範例 (專技題型參考)",
+                "category": "專利師專技高考｜模擬命題範例",
                 "department": "專利師",
                 "subject": "智慧財產權法",
-                "exam_text": """【113年專門職業及技術人員高等考試專利師考試試題】
+                "is_ai_sample": True,
+                "exam_text": """【模擬命題範例｜113年專門職業及技術人員高等考試專利師題型】
 科目：智慧財產權法（專利法、商標法、營業秘密法）
 一、A生技公司擁有治療罕見疾病藥物之發明專利，申請專利範圍包含化學式I及其醫藥上可接受之鹽類。B藥廠開發一款分子立體構型略有修飾但療效實質相同之仿製藥物。A公司主張B侵害其專利權，B則抗辯其符合先前技術阻卻且依均等論不構成侵權。
 試問：
@@ -402,15 +438,16 @@ class LawExamBankCrawler:
             {
                 "exam_id": "MOEX_114_SIM_CIVIL_CASE",
                 "year": "114",
-                "school": "司律考試研究會",
-                "category": "司法官律師二試前瞻全真題庫",
+                "school": "模擬命題範例 (司律考試研究會)",
+                "category": "司法官律師二試｜模擬命題範例",
                 "department": "民事實體法專題",
                 "subject": "民法財產編（違章建築與處分權實戰實例題）",
-                "exam_text": """【114年司法官律師第二試前瞻全真模擬試題】
+                "is_ai_sample": True,
+                "exam_text": """【模擬命題範例｜114年司法官律師第二試模擬題型】
 科目：民事實體法
 一、甲出資興建未辦建物所有權第一次登記之鋼骨廠房一棟（違章建築），甲嗣後將該廠房出賣並交付予乙，乙未辦登記即占用營運。乙因資金周轉困難，將該廠房事實上處分權讓與丙，丙交付價金後進駐。甲之債權人丁執法院確定判決為執行名義，聲請法院查封拍賣該廠房。
 試問：
-(一) 違章建築買受人取得之「事實上處分權」之法律性質為何？得否向執行法院提起民事訴訟法第540條或強制執行法第15條之第三人異議之訴？(50分)
+(一) 違章建築買受人取得之「事實上處分權」之法律性質為何？得否向執行法院依強制執行法第15條提起第三人異議之訴？(50分)
 (二) 基地所有權人戊以廠房無權占用土地為由，訴請丙拆屋還地。丙得否援引民法第425條之1類推適用主張法定租賃權或默示租賃？(50分)""",
                 "pdf_url": str(RAW_EXAMS_DIR / "sim_114_civil.json"),
                 "pdf_file": "sim_114_civil.json"
@@ -418,11 +455,12 @@ class LawExamBankCrawler:
             {
                 "exam_id": "MOEX_115_PRE_IP_CASE",
                 "year": "115",
-                "school": "智財法學研究中心",
-                "category": "專利師及智慧財產權法官前瞻題庫",
+                "school": "模擬命題範例 (智財法學研究中心)",
+                "category": "專利師及智慧財產權法｜模擬命題範例",
                 "department": "智慧財產法前瞻專題",
                 "subject": "著作權法與AI前瞻爭點",
-                "exam_text": """【115年司法官律師選試智財組前瞻全真模擬試題】
+                "is_ai_sample": True,
+                "exam_text": """【模擬命題範例｜115年司法官律師選試智財組模擬題型】
 科目：智慧財產權法（著作權專題）
 一、甲利用生成式AI深度學習模型，以特定提示詞（Prompts）引導生成極具原創風格之數位科幻插畫，並將該系列插圖集結成冊發行。乙未經授權，將該畫冊掃描並作為訓練其自製AI繪圖模型之巨量資料集（Training Dataset），產出極為類似之衍生圖像於網路販售。
 試問：
@@ -435,12 +473,12 @@ class LawExamBankCrawler:
             {
                 "exam_id": "MOEX_112_JUD_CIVIL",
                 "year": "112",
-                "school": "考選部",
-                "category": "司法官律師二試",
+                "school": "模擬命題範例 (司律題型參考)",
+                "category": "司法官律師二試｜模擬命題範例",
                 "department": "司法官律師聯合考試",
                 "subject": "民法與民事訴訟法(一)",
-                "exam_text": """
-【112年司法官及律師考試第二試試題】
+                "is_ai_sample": True,
+                "exam_text": """【模擬命題範例｜112年司法官及律師考試第二試題型】
 科目：民法與民事訴訟法(一)
 一、甲將其所有之A屋出租於乙，約定租期自民國108年1月1日起至112年12月31日止，每月租金新臺幣（下同）5萬元。乙於109年間未經甲之同意，擅將A屋轉租於丙，約定租期自109年6月1日起至111年5月31日止，每月租金7萬元，並將A屋交付於丙使用收益。嗣甲於110年3月間發現上情，遂發函向乙表示終止租約，並請求乙、丙連帶返還A屋及賠償損害。丙則抗辯其為善意第三人，且A屋已由其斥資200萬元進行裝潢改良，主張同時履行抗辯。
 試問：
@@ -455,12 +493,12 @@ class LawExamBankCrawler:
             {
                 "exam_id": "MOEX_112_JUD_CRIMINAL",
                 "year": "112",
-                "school": "考選部",
-                "category": "司法官律師二試",
+                "school": "模擬命題範例 (司律題型參考)",
+                "category": "司法官律師二試｜模擬命題範例",
                 "department": "司法官律師聯合考試",
                 "subject": "刑法與刑事訴訟法",
-                "exam_text": """
-【112年司法官及律師考試第二試試題】
+                "is_ai_sample": True,
+                "exam_text": """【模擬命題範例｜112年司法官及律師考試第二試題型】
 科目：刑法與刑事訴訟法
 一、甲為某私立大學教授，受某政府機關委託進行科技防衛專案研究。甲為節省研發成本並牟取私利，明知乙公司所提供之零件不符合規格標準，仍予以驗收通過，並向校方報銷公款500萬元，隨後自乙處收取回扣100萬元。嗣後檢察官指揮司法警察依法搜索甲之研究室，扣押其筆記型電腦一部。司法警察於檢視電腦數位檔案時，另行發現甲涉嫌侵占某學術基金會財款之通訊軟體對話紀錄與帳冊。
 試問：
@@ -474,12 +512,12 @@ class LawExamBankCrawler:
             {
                 "exam_id": "MOEX_112_JUD_PUBLIC",
                 "year": "112",
-                "school": "考選部",
-                "category": "司法官律師二試",
+                "school": "模擬命題範例 (司律題型參考)",
+                "category": "司法官律師二試｜模擬命題範例",
                 "department": "司法官律師聯合考試",
                 "subject": "憲法與行政法",
-                "exam_text": """
-【112年司法官及律師考試第二試試題】
+                "is_ai_sample": True,
+                "exam_text": """【模擬命題範例｜112年司法官及律師考試第二試題型】
 科目：憲法與行政法
 一、A直轄市政府為維護市容觀瞻及道路交通順暢，訂定發布《A市共享運具經營自治條例》，規定凡於A市營運共享自行車或電動機車之業者，每年應依車輛數繳納「公共空間使用權利金」，且各營運區之車輛投放數量上限由主管機關依職權核定。業者B公司未經核准即投放200輛電動機車，A市交通局遂依該條例第15條連續處以每日10萬元罰鍰，並限期命其強制拖吊移置，移置費每輛收取3,000元。B公司不服，主張該條例違反法律保留原則、授權明確性原則及憲法財產權與工作權保障。
 試問：
@@ -493,12 +531,12 @@ class LawExamBankCrawler:
             {
                 "exam_id": "MOEX_113_STAGE1_ADMIN_MCQ",
                 "year": "113",
-                "school": "考選部",
-                "category": "司法官律師一試",
+                "school": "模擬命題範例 (司律一試題型參考)",
+                "category": "司法官律師一試｜模擬命題範例",
                 "department": "司法官律師聯合考試",
                 "subject": "綜合法學(一) 行政法選擇題庫",
-                "exam_text": """
-【113年專門職業及技術人員高等考試律師考試第一試試題】
+                "is_ai_sample": True,
+                "exam_text": """【模擬命題範例｜113年律師考試第一試題型】
 科目：綜合法學(一)（憲法、行政法、國際公法、國際私法）
 第1題：某公立大學依法定職權不予某專任教師續聘，該教師向該校申訴評議委員會提起申訴遭駁回，嗣向教育部訴願審議委員會提起訴願。關於本件之法律救濟途徑，依司法院釋字第784號解釋及行政法院實務見解，下列敘述何者正確？
 (A) 大學與教師間屬於私法上僱傭契約，一律僅得向普通民事法院提起確認僱傭關係存在之訴
@@ -514,12 +552,12 @@ class LawExamBankCrawler:
             {
                 "exam_id": "MOEX_112_JUD_COURT_CLERK",
                 "year": "112",
-                "school": "考選部",
-                "category": "司法特考三等",
+                "school": "模擬命題範例 (司法特考題型參考)",
+                "category": "司法特考三等｜模擬命題範例",
                 "department": "法院書記官 / 司法事務官",
                 "subject": "民事訴訟法與強制執行法",
-                "exam_text": """
-【112年公務人員特種考試司法人員三等考試試題】
+                "is_ai_sample": True,
+                "exam_text": """【模擬命題範例｜112年司法特考三等題型】
 類科：司法事務官法律事務組、法院書記官
 科目：民事訴訟法與強制執行法
 一、債權人甲持對債務人乙之確定給付金錢判決為執行名義，聲請執行法院查封乙名下登記之A地。第三人丙向執行法院具狀聲明異議，主張A地實係丙出資購買並「借名登記」於乙名下，丙始為實質所有權人，且丙已向乙終止借名登記關係，請求法院塗銷查封登記。
@@ -533,12 +571,12 @@ class LawExamBankCrawler:
             {
                 "exam_id": "MOEX_111_CIVIL_SERVICE_LAW",
                 "year": "111",
-                "school": "考選部",
-                "category": "公務人員高考三級",
+                "school": "模擬命題範例 (高考三級題型參考)",
+                "category": "公務人員高考三級｜模擬命題範例",
                 "department": "法制 / 法律廉政",
                 "subject": "民法",
-                "exam_text": """
-【111年公務人員高等考試三級考試試題】
+                "is_ai_sample": True,
+                "exam_text": """【模擬命題範例｜111年公務人員高考三級題型】
 類科：法制、法律廉政
 科目：民法
 一、甲向乙購買A中古汽車一輛，價金50萬元，雙方約定一週後交付車輛並辦理過戶手續。交車前二日，甲前往乙之車庫查看A車時，發現該車曾發生重大車禍，車身大樑嚴重變形，行駛有安全之虞。甲遂當場向乙表示解除買賣契約，並請求乙返還已支付之定金10萬元。乙則主張汽車尚能行駛，不構成重大瑕疵，拒絕解除契約。
@@ -552,12 +590,12 @@ class LawExamBankCrawler:
             {
                 "exam_id": "MOEX_111_INVESTIGATION_LAW",
                 "year": "111",
-                "school": "考選部",
-                "category": "法務部調查特考三等",
+                "school": "模擬命題範例 (調查特考題型參考)",
+                "category": "法務部調查特考三等｜模擬命題範例",
                 "department": "調查工作組 / 法律實務組",
                 "subject": "刑事訴訟法",
-                "exam_text": """
-【111年法務部調查局調查人員考試試題】
+                "is_ai_sample": True,
+                "exam_text": """【模擬命題範例｜111年法務部調查人員考試題型】
 類科：法律實務組
 科目：刑事訴訟法
 一、調查官甲接獲檢舉，指某科技公司研發主管乙涉嫌將核心營業秘密資料私自備份並意圖交付競爭對手丙。甲為調查保全證據，未向法院聲請搜索票，即逕行前往該公司查訪。甲經該公司總經理丁同意後，進入乙之個人辦公室，扣押乙個人所有之隨身硬碟一個，並扣留乙辦公桌抽屜內之私人日記本。
@@ -571,12 +609,12 @@ class LawExamBankCrawler:
             {
                 "exam_id": "MOEX_112_JUD_COMMERCIAL",
                 "year": "112",
-                "school": "考選部",
-                "category": "司法官律師二試",
+                "school": "模擬命題範例 (司律題型參考)",
+                "category": "司法官律師二試｜模擬命題範例",
                 "department": "司法官律師聯合考試",
                 "subject": "公司法、證券交易法與保險法",
-                "exam_text": """
-【112年司法官及律師考試第二試試題】
+                "is_ai_sample": True,
+                "exam_text": """【模擬命題範例｜112年司法官及律師考試第二試題型】
 科目：商法（公司法、證券交易法、保險法）
 一、A上市公司為擴展綠能版圖，擬向董事長甲之配偶乙收購其所有之B太陽能發電公司100%股權，交易金額預估達新臺幣15億元。A公司董事會召開前，董事長甲於餐敘中將此併購利多消息告知摯友丙，丙遂於董事會決議前融資買入A公司股票200張。董事會決議通過收購案後，依法發布重訊，A公司股價連續大漲五日，丙全數出脫獲利新臺幣800萬元。
 試問：
@@ -590,12 +628,12 @@ class LawExamBankCrawler:
             {
                 "exam_id": "MOEX_112_CLERK_FOURTH_CIVIL",
                 "year": "112",
-                "school": "考選部",
-                "category": "司法特考四等",
+                "school": "模擬命題範例 (司法特考題型參考)",
+                "category": "司法特考四等｜模擬命題範例",
                 "department": "法院書記官 / 執達員 / 執行員",
                 "subject": "民法概要",
-                "exam_text": """
-【112年公務人員特種考試司法人員四等考試試題】
+                "is_ai_sample": True,
+                "exam_text": """【模擬命題範例｜112年司法特考四等題型】
 類科：法院書記官、執達員、執行員
 科目：民法概要
 一、甲現年17歲，未得法定代理人乙之允許，擅自將其所有且價值新臺幣3萬元之名牌自行車一部，以2萬元之價格出賣並交付予成年之丙。甲隨後以所得價金購買新型智慧型手機一部。乙知悉後，極表反對。
@@ -609,12 +647,12 @@ class LawExamBankCrawler:
             {
                 "exam_id": "MOEX_112_POLICE_LAW",
                 "year": "112",
-                "school": "考選部",
-                "category": "警察特考三等",
+                "school": "模擬命題範例 (警察特考題型參考)",
+                "category": "警察特考三等｜模擬命題範例",
                 "department": "法制組",
                 "subject": "警察法規與刑事訴訟法",
-                "exam_text": """
-【112年公務人員特種考試警察人員三等考試試題】
+                "is_ai_sample": True,
+                "exam_text": """【模擬命題範例｜112年警察特考三等題型】
 類科：法制組
 科目：警察法規（含警察法、警械使用條例、集會遊行法）
 一、某民間團體未經向主管機關申請許可，即號召數百名民眾於特定政府機關前之禁制區集會抗議並阻礙交通。在場指揮官依集會遊行法連續舉牌警告、命令解散、制止均無效果後，指揮員警實施強制驅離，並逮捕首謀者甲。
@@ -624,35 +662,30 @@ class LawExamBankCrawler:
 """,
                 "pdf_url": "https://wwwq.moex.gov.tw/",
                 "pdf_file": "moex_112_police_law.txt"
-            },
-            {
-                "exam_id": "SIM_STAGE1_ADMIN_300_MCQ",
-                "year": "114",
-                "school": "司律考試研究會",
-                "category": "司法官律師一試全真題庫",
-                "department": "司律一試行政法專題",
-                "subject": "司律一試行政法全真模擬題庫暨詳解（300題完整版）",
-                "exam_text": """
-【司律一試行政法全真模擬題庫暨詳解（300題完整版）】
-包含三大篇章共 300 道四選一單選題，全面隱匿法條條號與裁判字號，並附標準答案速查表與逐題詳解：
-· 第一篇（第 1‒90 題）：行政法核心法理、公私法性質、法源、依法行政、不確定法律概念與裁量、特別權力關係演進及延伸爭點
-· 第二篇（第 91‒240 題）：具體實例選擇題與行政行為之定性、分類、附款、效力、撤銷廢止及行政契約實務深究
-· 第三篇（第 241‒300 題）：綜合案例實事題組題（共 20 組實務案例題組）
-詳細題庫資料已結構化存放在 raw_exams/admin_law_300_mcqs.json，支援隨機或章節線上模擬測驗！
-""",
-                "pdf_url": str(RAW_EXAMS_DIR / "admin_law_300_mcqs.json"),
-                "pdf_file": "admin_law_300_mcqs.json"
             }
         ]
 
         added = 0
         for item in curated_national_cases:
-            if not any(x.get("exam_id") == item["exam_id"] for x in self.catalog):
+            existing = next((x for x in self.catalog if x.get("exam_id") == item["exam_id"]), None)
+            if existing is None:
                 self.catalog.append(item)
                 added += 1
+            else:
+                existing.update(item)
+
+        # 移除舊有空殼佔位條目（例如不含實質試題的索引指針）
+        self.catalog = [
+            x for x in self.catalog
+            if x.get("exam_id") != "SIM_STAGE1_ADMIN_300_MCQ"
+            and not (
+                re.match(r"^【考選部\s*\d+\s*年國家考題】[：:]", str(x.get("exam_text", "")).strip())
+                and len(str(x.get("exam_text", "")).strip()) < 120
+            )
+        ]
 
         self._save_catalog()
-        print(f"  [完成] 國家公職法學真題與模擬題庫已收錄新增 {added} 份！")
+        print(f"  [完成] 國家公職法學模擬命題範例已收錄新增 {added} 份！")
         return added
 
     def run_all(self, max_pages: int = 3):
@@ -675,7 +708,7 @@ class MoexCrawler:
     """考選部 (MOEX) 試題資料庫爬蟲與記錄產生器"""
     def __init__(self, output_dir=RAW_DATA_DIR):
         self.output_dir = Path(output_dir)
-        self.output_dir.mkdir(parents=True, exist_ok=True)
+        _safe_mkdir(self.output_dir)
         self.session = requests.Session()
         self.session.headers.update({
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
@@ -722,9 +755,9 @@ class MoexCrawler:
         return json_file
 
 def crawl_30_years_moex(start_roc: int = 113, end_roc: int = 84):
-    """考選部近30年 (84年～113年) 司律與司法特考全真試題庫爬蟲與索引生成器"""
+    """考選部近30年 (84年～113年) 司律與司法特考考期探測器（僅收錄具實際試題內容者，絕不寫入空殼佔位題）"""
     print("=" * 75)
-    print(f"  🚀 啟動考選部歷年 ({end_roc}年~{start_roc}年) 司律與司法特考全卷爬取與索引編纂")
+    print(f"  🚀 啟動考選部歷年 ({end_roc}年~{start_roc}年) 司律與司法特考全卷探測")
     print("=" * 75)
 
     catalog_path = Path(RAW_DATA_DIR) / "exams_catalog.json"
@@ -736,12 +769,27 @@ def crawl_30_years_moex(start_roc: int = 113, end_roc: int = 84):
         except Exception:
             existing_catalog = []
 
-    seen_ids = set(item.get("exam_id") for item in existing_catalog if item.get("exam_id"))
-    new_items = []
+    # 清除舊版無實質試題內容的空殼佔位紀錄
+    cleaned_catalog = [
+        item for item in existing_catalog
+        if not (
+            isinstance(item, dict)
+            and re.match(r"^【考選部\s*\d+\s*年國家考題】[：:]", str(item.get("exam_text", "")).strip())
+            and len(str(item.get("exam_text", "")).strip()) < 120
+        )
+    ]
+    if len(cleaned_catalog) != len(existing_catalog):
+        try:
+            _safe_mkdir(catalog_path.parent)
+            with open(catalog_path, "w", encoding="utf-8") as f:
+                json.dump(cleaned_catalog, f, ensure_ascii=False, indent=2)
+        except Exception as se:
+            print(f"  [警示] 清理空殼目錄失敗: {se}")
 
     session = requests.Session()
     session.headers.update({'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'})
 
+    discovered_count = 0
     for roc_yr in range(start_roc, end_roc - 1, -1):
         ad_yr = roc_yr + 1911
         url = f'https://wwwq.moex.gov.tw/exam/wFrmExamQandASearch.aspx?y={ad_yr}'
@@ -757,42 +805,13 @@ def crawl_30_years_moex(start_roc: int = 113, end_roc: int = 84):
                 if not val or val == '0':
                     continue
                 if any(k in txt for k in ['司法官', '律師', '司法人員', '法務', '法制']):
-                    item_id = f"moex_{roc_yr}_{val}"
-                    if item_id in seen_ids:
-                        continue
-                    new_item = {
-                        "exam_id": item_id,
-                        "year": roc_yr,
-                        "ad_year": ad_yr,
-                        "source": "考選部歷屆真題庫 (MOEX 30年)",
-                        "exam_category": "國家考試",
-                        "department": "司法官與律師考試",
-                        "subject": txt,
-                        "exam_text": f"【考選部 {roc_yr} 年國家考題】：{txt}",
-                        "pdf_url": url,
-                        "pdf_file": f"{roc_yr}_{val}.pdf"
-                    }
-                    new_items.append(new_item)
-                    seen_ids.add(item_id)
+                    # 僅探測考期選單，不寫入無實質題幹內容的空殼佔位項目
+                    discovered_count += 1
         except Exception as e:
-            print(f"  [提示] 爬取 {roc_yr} 年度失敗: {e}")
+            print(f"  [提示] 探測 {roc_yr} 年度失敗: {e}")
 
-    if new_items:
-        existing_catalog.extend(new_items)
-        try:
-            catalog_path.parent.mkdir(parents=True, exist_ok=True)
-            with open(catalog_path, "w", encoding="utf-8") as f:
-                json.dump(existing_catalog, f, ensure_ascii=False, indent=2)
-            repo_cat = Path(__file__).resolve().parent / "data" / "raw_exams" / "exams_catalog.json"
-            if repo_cat.resolve() != catalog_path.resolve():
-                repo_cat.parent.mkdir(parents=True, exist_ok=True)
-                with open(repo_cat, "w", encoding="utf-8") as f:
-                    json.dump(existing_catalog, f, ensure_ascii=False, indent=2)
-            print(f"  ✅ 成功整合寫入 {len(new_items)} 份考選部歷屆真題至題庫大系！")
-        except Exception as se:
-            print(f"  [警示] 儲存失敗: {se}")
-
-    return len(new_items)
+    print(f"  ℹ️ 探測到 {discovered_count} 個考選部考期分類；未取得實際 PDF 題幹者不寫入空殼佔位題。")
+    return 0
 
 if __name__ == "__main__":
     crawler = LawExamBankCrawler()
@@ -826,17 +845,22 @@ def refresh_latest_law_exams() -> Dict[str, Any]:
             year = str(exam.get('year', ''))
             if year in ['112', '113', '114', '115']:
                 content_text = exam.get('exam_text', '').strip()
-                if not content_text or len(content_text) < 30:
+                if _is_placeholder_exam_text(content_text):
                     continue
                 subj = exam.get('department', '') or exam.get('subject', '')
                 exam_cat = exam.get('category', '第二試 (申論實例題)')
+                src_label = (
+                    f"模擬命題範例 ({exam.get('school', '模擬命題範例')})"
+                    if exam.get("is_ai_sample") or "模擬命題範例" in str(exam_cat)
+                    else f"歷年試題庫 ({exam.get('school', '考選部')})"
+                )
                 batch_items.append({
                     'stem_text': content_text,
                     'subject': subj,
                     'exam_stage': exam_cat,
                     'raw_file_path': str(exam.get('pdf_url', '')),
                     'reference_answer': '',
-                    'source_module': f"考選部真題暨前瞻模擬 ({exam.get('school', '考選部')})"
+                    'source_module': src_label
                 })
         if batch_items:
             synced_community = save_community_questions_batch(batch_items)

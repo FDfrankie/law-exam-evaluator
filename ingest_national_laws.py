@@ -2,7 +2,7 @@
 National Laws and Regulations Ingestion Engine
 Downloads and extracts the entire Republic of China (Taiwan) National Laws Database
 directly from the Ministry of Justice (MOJ) Open Data API.
-Outputs to: G:\\我的雲端硬碟\\LawExamData\\national_laws\\
+Outputs to: data/national_laws/
 """
 import os
 import sys
@@ -18,7 +18,18 @@ urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 from config import DATA_DIR, safe_requests_get
 
 OUTPUT_DIR = Path(DATA_DIR) / "national_laws"
-OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def _safe_mkdir(path: Path) -> None:
+    """Safely create directory, guarding against DriveFS FileExistsError/OSError."""
+    try:
+        if not path.exists():
+            path.mkdir(parents=True, exist_ok=True)
+    except (FileExistsError, OSError):
+        pass
+
+
+_safe_mkdir(OUTPUT_DIR)
 
 CH_LAW_URL = "https://law.moj.gov.tw/api/ch/law/json"
 CH_ORDER_URL = "https://law.moj.gov.tw/api/ch/order/json"
@@ -122,7 +133,7 @@ def build_corpus():
     ch_law_path = OUTPUT_DIR / "ChLaw.json"
     ch_order_path = OUTPUT_DIR / "ChOrder.json"
     training_dir = Path(DATA_DIR) / "training_data"
-    training_dir.mkdir(parents=True, exist_ok=True)
+    _safe_mkdir(training_dir)
 
     if not ch_law_path.exists():
         print(f"[提示] 下載最新法規庫...")

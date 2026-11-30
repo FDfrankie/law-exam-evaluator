@@ -64,7 +64,12 @@ def verify_bearer_token(authorization: Optional[str] = Header(default=None)) -> 
     """Validate optional Bearer token configured via DB_BRIDGE_TOKEN."""
     expected = _get_bridge_token()
     if not expected:
-        return
+        if os.getenv("DB_BRIDGE_ALLOW_UNAUTH", "").strip() == "1":
+            return
+        raise HTTPException(
+            status_code=503,
+            detail="DB_BRIDGE_TOKEN is not configured; anonymous access denied.",
+        )
     if not authorization:
         raise HTTPException(
             status_code=401,
@@ -89,18 +94,28 @@ def verify_bearer_token(authorization: Optional[str] = Header(default=None)) -> 
         )
 
 
+def _redact_value(val: Any) -> Any:
+    if isinstance(val, dict):
+        return _redact_local_paths(val)
+    if isinstance(val, list):
+        out = []
+        for item in val:
+            if isinstance(item, str) and _LOCAL_PATH_RE.match(item.strip()):
+                continue
+            out.append(_redact_value(item))
+        return out
+    return val
+
+
 def _redact_local_paths(payload: Dict[str, Any]) -> Dict[str, Any]:
-    """Remove local filesystem path fields and path-like string values."""
+    """Remove local filesystem path fields and path-like string values recursively."""
     cleaned: Dict[str, Any] = {}
     for key, val in payload.items():
         if key in _PATH_KEYS_TO_REDACT:
             continue
         if isinstance(val, str) and _LOCAL_PATH_RE.match(val.strip()):
             continue
-        if isinstance(val, dict):
-            cleaned[key] = _redact_local_paths(val)
-        else:
-            cleaned[key] = val
+        cleaned[key] = _redact_value(val)
     return cleaned
 
 
@@ -143,7 +158,7 @@ def stats():
 
 @app.get("/search", dependencies=[Depends(verify_bearer_token)])
 def search(
-    query: str = "",
+    query: str = Query(default="", max_length=500),
     jud_year: str = "",
     jud_word: str = "",
     jud_no: str = "",
@@ -174,7 +189,7 @@ def search(
 
 
 @app.get("/lookup", dependencies=[Depends(verify_bearer_token)])
-def lookup(citation: str):
+def lookup(citation: str = Query(..., max_length=500)):
     eng = get_million_db_engine()
     res = eng.find_by_citation(citation)
     return res if res else {"found": False, "citation": citation}

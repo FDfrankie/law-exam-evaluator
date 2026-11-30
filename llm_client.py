@@ -240,7 +240,11 @@ def generate_content(
 
     sdk_kind, sdk_mod, types_mod = _load_sdk()
     if sdk_kind == "modern":
-        client = sdk_mod.Client(api_key=resolved_key)
+        try:
+            http_opts = types_mod.HttpOptions(timeout=90_000)
+            client = sdk_mod.Client(api_key=resolved_key, http_options=http_opts)
+        except (TypeError, AttributeError):
+            client = sdk_mod.Client(api_key=resolved_key)
     else:
         sdk_mod.configure(api_key=resolved_key)
         client = None

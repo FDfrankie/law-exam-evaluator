@@ -1,6 +1,6 @@
 """
 法學名師與課輔講義資源整合管道 (Ingest Academic Resources)
-自動讀取 G:\\我的雲端硬碟\\資源 內各法學考科講義與簡報（過濾近代物理與DLCV等非關科目），
+自動讀取資源目錄（支援 LAW_RESOURCES_DIR / LEGAL_RESOURCES_DIR）內各法學考科講義與簡報（過濾近代物理與DLCV等非關科目），
 提取名師體系、爭點肯否二說、課輔實例題與解答，蒸餾為標準法學 SFT 訓練資料集。
 """
 import os
@@ -31,18 +31,44 @@ except ImportError:
     Presentation = None
 
 from config import DATA_DIR
+try:
+    from doc_parser import parse_document as _doc_parse_document
+except ImportError:
+    _doc_parse_document = None
 
-env_res = os.getenv("LEGAL_RESOURCES_DIR")
-if env_res:
-    RESOURCES_DIR = Path(env_res)
-else:
-    candidates = [
+
+def _safe_mkdir(path: Path) -> None:
+    """Safely create directory, guarding against DriveFS FileExistsError/OSError."""
+    try:
+        if not path.exists():
+            path.mkdir(parents=True, exist_ok=True)
+    except (FileExistsError, OSError):
+        pass
+
+
+def _resolve_resources_dir() -> Path:
+    env_candidates = [
+        os.getenv("LAW_RESOURCES_DIR", "").strip(),
+        os.getenv("LEGAL_RESOURCES_DIR", "").strip(),
+    ]
+    candidates: List[Path] = [Path(e) for e in env_candidates if e]
+    candidates.extend([
+        DATA_DIR.parent.parent / "資源",
         DATA_DIR.parent / "資源",
         DATA_DIR / "資源",
         Path(__file__).resolve().parent.parent / "資源",
-        Path(__file__).resolve().parent / "資源"
-    ]
-    RESOURCES_DIR = next((c for c in candidates if c.exists()), DATA_DIR.parent / "資源")
+        Path(__file__).resolve().parent / "資源",
+    ])
+    for c in candidates:
+        try:
+            if c.exists() and c.is_dir():
+                return c
+        except OSError:
+            pass
+    return candidates[0] if candidates else (DATA_DIR.parent / "資源")
+
+
+RESOURCES_DIR = _resolve_resources_dir()
 
 TRAINING_DIR = Path(DATA_DIR) / "training_data"
 RAW_EXAMS_DIR = Path(DATA_DIR) / "raw_exams"
@@ -122,6 +148,35 @@ def extract_text_from_pptx(pptx_path: Path) -> str:
         print(f"    [PPTX讀取警示] {pptx_path.name}: {e}")
     return "\n\n".join(text_chunks)
 
+
+def extract_text_from_docx(docx_path: Path) -> str:
+    """從 DOCX 檔擷取文字與表格（優先使用統一 doc_parser，備援 python-docx）"""
+    if _doc_parse_document is not None:
+        try:
+            text, _ = _doc_parse_document(
+                docx_path.read_bytes(),
+                docx_path.name,
+                auto_ocr_handwriting=False,
+            )
+            if text and text.strip():
+                return text.strip()
+        except Exception as e:
+            print(f"    [DOCX解析警示] {docx_path.name}: {e}")
+
+    try:
+        import docx
+        doc = docx.Document(str(docx_path))
+        parts = [p.text.strip() for p in doc.paragraphs if p.text.strip()]
+        for tbl in doc.tables:
+            for row in tbl.rows:
+                row_txt = " | ".join(c.text.strip() for c in row.cells if c.text.strip())
+                if row_txt:
+                    parts.append(row_txt)
+        return "\n".join(parts)
+    except Exception as e:
+        print(f"    [DOCX讀取警示] {docx_path.name}: {e}")
+    return ""
+
 def distill_sft_samples(raw_text: str, subject: str, doc_name: str) -> List[Dict[str, Any]]:
     """
     將長篇講義文字依章節、案例與爭點，蒸餾為高品質 SFT (Instruction / Input / Output) 訓練樣本
@@ -198,7 +253,7 @@ def ingest_all_resources():
     coursework_catalog = []
     seen_hashes = set()
 
-    # 遍歷 G:\我的雲端硬碟\資源
+    # 遍歷法學資源目錄
     for sub_dir_name in os.listdir(RESOURCES_DIR):
         sub_path = RESOURCES_DIR / sub_dir_name
         if not sub_path.is_dir() or sub_dir_name in EXCLUDE_DIRS:
@@ -213,7 +268,7 @@ def ingest_all_resources():
         for root, _, files in os.walk(sub_path):
             for file_name in files:
                 ext = Path(file_name).suffix.lower()
-                if ext not in [".pdf", ".pptx"]:
+                if ext not in [".pdf", ".pptx", ".docx"]:
                     continue
 
                 full_file_path = Path(root) / file_name
@@ -224,6 +279,8 @@ def ingest_all_resources():
                     text = extract_text_from_pdf(full_file_path)
                 elif ext == ".pptx":
                     text = extract_text_from_pptx(full_file_path)
+                elif ext == ".docx":
+                    text = extract_text_from_docx(full_file_path)
                 else:
                     text = ""
 
@@ -254,7 +311,7 @@ def ingest_all_resources():
         print(f"  └─ 共解析 {file_count} 份講義檔案，成功蒸餾出 {subject_samples} 組高品質 SFT 訓練樣本！")
 
     # 寫入專屬的課輔講義 SFT 檔案
-    TRAINING_DIR.mkdir(parents=True, exist_ok=True)
+    _safe_mkdir(TRAINING_DIR)
     with open(OUT_SFT_FILE, "w", encoding="utf-8") as f:
         for item in all_samples:
             f.write(json.dumps(item, ensure_ascii=False) + "\n")
@@ -265,7 +322,7 @@ def ingest_all_resources():
     print("=" * 75)
 
     # 儲存在線課輔知識庫索引
-    RAW_EXAMS_DIR.mkdir(parents=True, exist_ok=True)
+    _safe_mkdir(RAW_EXAMS_DIR)
     with open(COURSEWORK_INDEX_FILE, "w", encoding="utf-8") as f:
         json.dump(coursework_catalog, f, ensure_ascii=False, indent=2)
     print(f"  [索引完成] 講義檢索庫索引已建立：{COURSEWORK_INDEX_FILE} (共收錄 {len(coursework_catalog)} 份講義)")
@@ -294,6 +351,7 @@ def merge_into_verified_dataset(new_samples: List[Dict[str, Any]]):
                     except Exception:
                         pass
 
+    _safe_mkdir(OUT_VERIFIED_FILE.parent)
     added_count = 0
     with open(OUT_VERIFIED_FILE, "a", encoding="utf-8") as f:
         for s in new_samples:

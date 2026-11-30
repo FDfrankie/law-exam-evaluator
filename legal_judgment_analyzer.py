@@ -1,3 +1,4 @@
+# -*- coding: utf-8 -*-
 """
 legal_judgment_analyzer.py
 裁判法律爭點檢驗、程序駁回實質排除與歷審裁判脈絡鏈提取核心引擎
@@ -5,19 +6,17 @@ legal_judgment_analyzer.py
 核心任務：
 1. 【爭點實質性檢驗 (Legal Issue Substance Filtering)】：
    - 自動檢驗輸入之裁判書全文是否包含真實之「實體法律爭點 (Substantive Legal Issues)」。
-   - 自動辨識並排除 (Discard) 純程序駁回裁定（如上訴未繳裁判費、上訴逾期、未委任律師、程式不合駁回、管轄移轉等）
-     與無法律爭點之通常例行裁定（如單純定應執行刑、易科罰金、延長羈押等）。
-   - 防止 AI 在無實體爭點之程序裁定上虛構或幻覺 IRAC 法學要旨。
-
+   - 排除純程序駁回裁定（未繳裁判費、上訴逾期、未委任律師、程式不合駁回等）與通常例行裁定。
+   - 修正高價值實體判決誤殺問題：不再因「未含『大法庭』三字」或附帶提及「公示送達」而誤殺實體判決。
+   - 擴充通用法規條文萃取正則，涵蓋民刑公商及各式特別法。
 2. 【歷審裁判脈絡鏈溯源 (Judicial Instance History & Chain Extraction)】：
-   - 自動自裁判書內文中正則萃取所有關聯之「歷審裁判案號」（第一審地院事實審、第二審高院上訴審、更審及最高院）。
-   - 剖析本裁判對歷審之處分動作（廢棄發回、駁回上訴、自為改判、廢棄原裁定）。
-   - 若本裁定為最高法院程序駁回，自動定位並導引使用者查閱承載「真實法律爭點」之【原審實體判決】！
+   - 自動自裁判書內文正則萃取歷審裁判案號。
+   - 遇未具名法院之括號案號時，如實標示「原審法院（未具名）」／「第一審法院（未具名）」，絕不捏造法院名稱。
 """
 import re
-from typing import Dict, Any, List, Optional, Tuple
+from typing import Dict, Any, List, Optional
 
-# 純程序駁回裁定特徵特徵庫 (欠缺實體法律爭點之指標)
+# 純程序駁回裁定特徵庫（僅列嚴格程序不合法態樣；已移除易在實體判決中出現的「公示送達／公示催告」）
 PROCEDURAL_DISMISSAL_PATTERNS = [
     r"未繳納(?:第一審|第二審|第三審)?裁判費",
     r"未繳納訴訟費用",
@@ -38,8 +37,6 @@ PROCEDURAL_DISMISSAL_PATTERNS = [
     r"再抗告(?:為)?不合法",
     r"聲請(?:為)?不合法",
     r"無管轄權.*移送",
-    r"公示送達",
-    r"公示催告"
 ]
 
 # 通常例行性無實體法理爭執裁定特徵庫
@@ -50,13 +47,13 @@ ROUTINE_FACTUAL_PATTERNS = [
     r"(?:准予|予以|聲請)?延長羈押",
     r"(?:准予|予以|聲請)?停止羈押",
     r"沒入保證金",
-    r"公示送達",
-    r"公示催告",
+    r"准予公示送達",
+    r"准予公示催告",
     r"本票(?:准予)?強制執行",
-    r"支付命令"
+    r"支付命令",
 ]
 
-# 純事實爭點特徵庫 (僅涉事實調查、採證認事、證人憑信性、事故真偽或純量刑裁量，缺乏實質法律爭議)
+# 純事實爭點特徵庫
 PURE_FACTUAL_ISSUE_PATTERNS = [
     r"單純就(?:原審)?取捨證據",
     r"單純就(?:原審)?認定事實",
@@ -86,10 +83,10 @@ PURE_FACTUAL_ISSUE_PATTERNS = [
     r"供述前後不一之憑信性",
     r"純屬個案認定事實",
     r"漫事指摘原審取捨證據",
-    r"原審依自由心證取捨證據"
+    r"原審依自由心證取捨證據",
 ]
 
-# 實質法律爭點之陽性特徵庫 (具備法規解釋、構成要件涵攝疑義、實務見解歧異或體系法理)
+# 實質法律爭點陽性特徵庫
 SUBSTANTIVE_ISSUE_KEYWORDS = [
     "法律爭點", "法律問題", "見解歧異", "見解分歧", "學說爭鳴", "提案大法庭", "大法庭", "憲判字", "司法院解釋",
     "最高法院民事庭會議", "最高法院刑事庭會議", "最高行政法院庭長法官聯席會議", "法律座談會", "最高法院判例", "判例變更",
@@ -97,23 +94,35 @@ SUBSTANTIVE_ISSUE_KEYWORDS = [
     "有權處分", "無權處分", "善意受讓", "不當得利", "侵權行為", "債務不履行", "契約解釋",
     "構成要件", "違法性", "罪責", "阻卻違法", "正當防衛", "緊急避難", "自首", "共同正犯",
     "想像競合", "法規競合", "實質競合", "法律保留", "比例原則", "正當法律程序", "不確定法律概念", "行政裁量", "信賴保護", "不當聯結禁止",
-    "既判力", "爭點效", "遮斷效", "舉證責任", "傳聞法則", "證據能力", "合法聽審", "權利失效", "適用法規顯有錯誤", "判決不備理由", "判決理由矛盾", "違背法令"
+    "既判力", "爭點效", "遮斷效", "舉證責任", "傳聞法則", "證據能力", "合法聽審", "權利失效",
+    "適用法規顯有錯誤", "判決不備理由", "判決理由矛盾", "違背法令", "類推適用", "目的性限縮",
 ]
 
-# 台灣法院正規名稱庫
-COURT_NAME_PATTERN = r"(臺灣[^\s0-9]+?法院|福建[^\s0-9]+?法院|最高法院|最高行政法院|臺北高等行政法院|台北高等行政法院|臺中高等行政法院|台中高等行政法院|高雄高等行政法院|智慧財產及商業法院|智慧財產法院)"
+# 台灣法院正規名稱庫（先匹配分院再匹配本院）
+COURT_NAME_PATTERN = (
+    r"(臺灣高等法院[^\s0-9]{2,6}分院|福建高等法院[^\s0-9]{2,6}分院|"
+    r"臺灣[^\s0-9]+?法院|福建[^\s0-9]+?法院|"
+    r"最高法院|最高行政法院|"
+    r"臺北高等行政法院|台北高等行政法院|臺中高等行政法院|台中高等行政法院|高雄高等行政法院|"
+    r"智慧財產及商業法院|智慧財產法院)"
+)
+
+# 通用中華民國法規條文萃取正則（涵蓋六法與全部特別法、條例、規則、細則）
+UNIVERSAL_STATUTE_REGEX = re.compile(
+    r"([一-龥]{2,18}(?:憲法增修條文|憲法|施行法|訴訟法|法|條例|通則|規則|細則|辦法|準則))\s*第\s*([0-9\-]+(?:之[0-9]+)?)\s*條"
+)
 
 
 def evaluate_judgment_substance(
     text: str,
     title: str = "",
-    doc_type: str = ""
+    doc_type: str = "",
 ) -> Dict[str, Any]:
     """
     【爭點實質性評鑑核心】：
     判定輸入之裁判文書是否具備「實質法律爭點」。
-    若屬純程序性駁回、無實體爭鳴之通常裁定，或僅具「純事實爭點（採證認事/證人憑信性）」而欠缺法理爭議者，
-    一律予以排除標記 (has_legal_issue = False)，並提取其歷審裁判案號以供溯源！
+    - 嚴格排除純程序性駁回、例行性事實裁定與純事實爭點。
+    - 保護長篇實體上訴駁回判決（具備法學實質詞彙與法條引用者），絕不因不含「大法庭」而誤殺。
     """
     clean_text = str(text or "").strip()
     if not clean_text:
@@ -128,45 +137,60 @@ def evaluate_judgment_substance(
             "issue_density": "無",
             "extracted_history_instances": [],
             "substantive_prior_instance": None,
-            "legal_citations_detected": []
+            "legal_citations_detected": [],
         }
 
-    # 1. 萃取涉案法條
-    citations = re.findall(
-        r'(?:憲法|民法|刑法|民事訴訟法|刑事訴訟法|行政程序法|行政訴訟法|公司法|證券交易法|保險法|行政罰法|國家賠償法)第\s*[0-9\-]+(?:之[0-9]+)?\s*條',
-        clean_text
-    )
-    citations = list(dict.fromkeys(citations))
+    # 1. 通用法條萃取（涵蓋特別法、條例、規則、細則）
+    citations: List[str] = []
+    seen_cits = set()
+    for law_n, art_no in UNIVERSAL_STATUTE_REGEX.findall(clean_text):
+        c_str = f"{law_n}第{art_no}條"
+        if c_str not in seen_cits:
+            seen_cits.add(c_str)
+            citations.append(c_str)
 
-    # 2. 檢測歷審裁判案號 (Prior & Successive Instances)
+    # 2. 檢測歷審裁判案號
     history_instances = extract_instance_history(clean_text, current_case_id=title)
 
-    # 3. 檢測純程序性駁回 (Procedural Dismissal)
-    matched_proc_patterns = []
-    for pat in PROCEDURAL_DISMISSAL_PATTERNS:
-        if re.search(pat, clean_text):
-            matched_proc_patterns.append(pat)
+    # 3. 檢測純程序性駁回（聚焦前 1800 字之主文與理由前段，避免長篇實體判決附帶提及程序背景而誤殺）
+    head_text = clean_text[:1800]
+    matched_proc_patterns = [pat for pat in PROCEDURAL_DISMISSAL_PATTERNS if re.search(pat, head_text)]
 
-    is_dismissal_phrase = bool(re.search(r"(上訴|抗告|聲請|再抗告)(為不合法|不合法)?(，|\s*)(應予|即應|爰予|逕予)?駁回", clean_text))
+    is_dismissal_phrase = bool(
+        re.search(r"(上訴|抗告|聲請|再抗告)(為不合法|不合法)?(，|\s*)(應予|即應|爰予|逕予)?駁回", head_text)
+    )
+    is_inadmissible_ruling = bool(
+        re.search(r"(上訴|抗告|再抗告|聲請)(?:為)?不合法", head_text)
+    )
     has_substantive_terms = any(kw in clean_text for kw in SUBSTANTIVE_ISSUE_KEYWORDS)
 
-    # 4. 檢測通常例行裁定 (Routine Factual Order)
-    matched_routine_patterns = [pat for pat in ROUTINE_FACTUAL_PATTERNS if re.search(pat, clean_text)]
-    is_routine_order = bool(matched_routine_patterns) and not has_substantive_terms
+    # 4. 檢測通常例行裁定
+    matched_routine_patterns = [pat for pat in ROUTINE_FACTUAL_PATTERNS if re.search(pat, head_text)]
+    is_routine_order = bool(matched_routine_patterns) and not has_substantive_terms and len(clean_text) < 2000
 
-    # 5. 檢測純事實爭點 (Pure Factual Dispute - 嚴格排除僅具事實爭點而欠缺法律爭點之裁判)
+    # 5. 檢測純事實爭點
     matched_factual_patterns = [pat for pat in PURE_FACTUAL_ISSUE_PATTERNS if re.search(pat, clean_text)]
     is_pure_factual = False
 
-    # 若命中事實爭點排除特徵，且未討論大法庭、法學爭點或實質見解歧異
-    if matched_factual_patterns and not any(kw in clean_text for kw in ["大法庭", "見解歧異", "提案", "判例變更", "學說爭鳴", "肯否"]):
+    if matched_factual_patterns and not any(
+        kw in clean_text for kw in ["大法庭", "見解歧異", "提案", "判例變更", "學說爭鳴", "肯否"]
+    ):
         if not has_substantive_terms or len(citations) <= 1:
             is_pure_factual = True
 
-    # 檢測全文是否純屬個案證據調查（證人憑信、監視器畫面、估價單、煞車痕等），完全無實體法律條文與構成要件論理
     if not is_pure_factual and not matched_proc_patterns and len(clean_text) > 150:
-        is_evidentiary_dispute = bool(re.search(r"(證人.*之證言|監視器畫面|估價單|煞車痕|酒精濃度測定|過失比例|借款是否交付|簽名是否真實)", clean_text))
-        has_legal_doctrine = bool(re.search(r"(構成要件|法律效果|法律上原因|違法性|故意過失之界定|契約之定性|無權處分|侵權行為責任|法律保留|比例原則|法律解釋|適用法規)", clean_text))
+        is_evidentiary_dispute = bool(
+            re.search(
+                r"(證人.*之證言|監視器畫面|估價單|煞車痕|酒精濃度測定|過失比例|借款是否交付|簽名是否真實)",
+                clean_text,
+            )
+        )
+        has_legal_doctrine = bool(
+            re.search(
+                r"(構成要件|法律效果|法律上原因|違法性|故意過失之界定|契約之定性|無權處分|侵權行為責任|法律保留|比例原則|法律解釋|適用法規)",
+                clean_text,
+            )
+        )
         if is_evidentiary_dispute and not has_legal_doctrine and not has_substantive_terms and len(citations) <= 1:
             is_pure_factual = True
 
@@ -175,35 +199,45 @@ def evaluate_judgment_substance(
     discard_reason = ""
     issue_type = "實質法律爭點"
 
-    # 情境 A: 純程序駁回
-    if matched_proc_patterns and (is_dismissal_phrase or "應予駁回" in clean_text or "上訴駁回" in clean_text):
-        if len(clean_text) < 1500 or not has_substantive_terms or "大法庭" not in clean_text:
+    # 情境 A: 純程序駁回（修復：須為短篇且缺乏實質論辯，或明文宣告程式不合法且為裁定／短文）
+    if matched_proc_patterns and (is_dismissal_phrase or "應予駁回" in head_text or "上訴駁回" in head_text):
+        is_short_without_substance = (len(clean_text) < 1500 and not has_substantive_terms)
+        is_clear_inadmissible_order = (
+            is_inadmissible_ruling
+            and ("裁定" in (doc_type or "") or "裁定" in head_text[:80])
+            and len(clean_text) < 2200
+            and len(citations) <= 2
+        )
+        if is_short_without_substance or is_clear_inadmissible_order:
             is_procedural = True
             issue_type = "純程序駁回"
-            if "未繳納" in clean_text and "裁判費" in clean_text:
+            if "未繳納" in head_text and ("裁判費" in head_text or "訴訟費用" in head_text):
                 discard_reason = "【純程序駁回】未依法繳納訴訟或裁判費，經裁定命補正逾期未補正，屬程式欠缺之純程序裁定，無實體法律爭點。"
-            elif "未委任律師" in clean_text:
+            elif "未委任律師" in head_text:
                 discard_reason = "【純程序駁回】民事或刑事訴訟提起第三審未依法委任律師為代理人，程式不合法逕予駁回，欠缺實體法律爭點。"
-            elif "未具體指摘" in clean_text:
+            elif "未具體指摘" in head_text or "未具體指明" in head_text:
                 discard_reason = "【程序駁回】上訴理由僅就原審取捨證據為指摘，未具體表明原判決違背法令要件，上訴不合法駁回。真實實體法律爭點位於【原審實體判決】中。"
-            elif "逾期" in clean_text and ("上訴" in clean_text or "抗告" in clean_text):
+            elif "逾期" in head_text and ("上訴" in head_text or "抗告" in head_text):
                 discard_reason = "【純程序駁回】上訴或抗告已逾法定不變期間，程式不合法駁回，無法律爭點。"
             else:
                 discard_reason = "【純程序駁回】本件裁判屬法定程式不合之形式駁回裁定，欠缺實體法律爭點論辯。"
 
-    # 情境 B: 純事實爭點排除 (依指示排除僅有事實爭點之裁判)
+    # 情境 B: 純事實爭點排除
     elif is_pure_factual:
         is_procedural = True
         issue_type = "純事實爭點"
-        discard_reason = "【純事實爭點・排除納入】本裁判之實質爭執僅限於原審採證認事、證人證詞憑信性、事故現場經過、單據真偽或事實審自由心證職權行使，未涉及實體或程序法之法規解釋、構成要件涵攝或司法見解歧異（欠缺實質法律爭點），依規定予以排除。"
+        discard_reason = (
+            "【純事實爭點・排除納入】本裁判之實質爭執僅限於原審採證認事、證人證詞憑信性、"
+            "事故現場經過、單據真偽或事實審自由心證職權行使，欠缺實質法律爭點，依規定予以排除。"
+        )
 
     # 情境 C: 單純例行量刑或處分裁定
     elif is_routine_order:
         is_procedural = True
         issue_type = "例行事實裁定"
-        discard_reason = "【例行性事實裁定】屬於通常定應執行刑、易科罰金或無法律爭議之通常裁量，通篇欠缺實體法條要件涵攝與法理爭鳴價值。"
+        discard_reason = "【例行性事實裁定】屬於通常定應執行刑、易科罰金或無法律爭議之通常裁量，欠缺實體法條要件涵攝與法理爭鳴價值。"
 
-    # 情境 D: 字數極短 (< 350 字) 且通篇為駁回或無實體條文
+    # 情境 D: 字數極短 (< 350 字) 且通篇為駁回且無實體條文
     elif len(clean_text) < 350 and ("駁回" in clean_text or "不合法" in clean_text) and not citations:
         is_procedural = True
         issue_type = "短文無爭點"
@@ -224,7 +258,7 @@ def evaluate_judgment_substance(
 
     has_legal_issue = not is_procedural and not is_pure_factual
 
-    # 尋找承載真實爭點之歷審判決 (Substantive Prior Instance)
+    # 尋找承載真實爭點之歷審判決
     substantive_prior = None
     if history_instances:
         for inst in history_instances:
@@ -234,7 +268,11 @@ def evaluate_judgment_substance(
         if not substantive_prior:
             substantive_prior = history_instances[0]
 
-    issue_density = "無 (純程序性或純事實爭點裁判)" if not has_legal_issue else ("高 (具備多項核心實體法律爭點)" if substantive_score >= 85 else "中 (具備基礎法律爭點)")
+    issue_density = (
+        "無 (純程序性或純事實爭點裁判)"
+        if not has_legal_issue
+        else ("高 (具備多項核心實體法律爭點)" if substantive_score >= 85 else "中 (具備基礎法律爭點)")
+    )
 
     return {
         "has_legal_issue": has_legal_issue,
@@ -247,31 +285,35 @@ def evaluate_judgment_substance(
         "issue_density": issue_density,
         "extracted_history_instances": history_instances,
         "substantive_prior_instance": substantive_prior,
-        "legal_citations_detected": citations
+        "legal_citations_detected": citations,
     }
 
 
 def extract_instance_history(text: str, current_case_id: str = "") -> List[Dict[str, Any]]:
     """
-    從裁判書內文或案號中，全自動萃取「歷審裁判案號」(Instance History Chain)：
-    包括第一審 (地院)、第二審 (高院)、更審與第三審 (最高院)，以及大法庭/憲判字。
+    從裁判書內文或案號中，全自動萃取「歷審裁判案號」(Instance History Chain)。
+    模式 B 無法確認具體法院名稱時，嚴禁捏造「臺灣臺北地方法院」或「臺灣高等法院」，一律標示未具名審級。
     """
     if not text or len(text.strip()) < 15:
         return []
 
-    results = []
+    results: List[Dict[str, Any]] = []
     seen_keys = set()
-    clean_cur = re.sub(r'[\s\-_，,。號字第（）()]+', '', str(current_case_id)).lower()
+    clean_cur = re.sub(r"[\s\-_，,。號字第（）()]+", "", str(current_case_id)).lower()
 
     cur_year, cur_track, cur_no = "", "", ""
     if current_case_id:
         m_cur = re.search(r"([0-9]{1,3})\s*年度?\s*([^0-9\s，,。]{1,8}?)\s*字?\s*第?\s*([0-9]+)\s*號", str(current_case_id))
         if m_cur:
-            cur_year, cur_track, cur_no = m_cur.group(1), m_cur.group(2).replace("字", "").replace("第", ""), m_cur.group(3)
+            cur_year, cur_track, cur_no = (
+                m_cur.group(1),
+                m_cur.group(2).replace("字", "").replace("第", ""),
+                m_cur.group(3),
+            )
 
     # 模式 A: 法院全名 + 年度 + 字軌 + 號數 + 判決/裁定
     pattern_standard = re.compile(
-        rf'{COURT_NAME_PATTERN}[^\n\r]{{0,35}}?([0-9]{{1,3}})\s*年度?\s*([^0-9\s，,。]{{1,8}}?)\s*字?\s*第?\s*([0-9]+)\s*號\s*(判決|裁定)?'
+        rf"{COURT_NAME_PATTERN}[^\n\r]{{0,35}}?([0-9]{{1,3}})\s*年度?\s*([^0-9\s，,。]{{1,8}}?)\s*字?\s*第?\s*([0-9]+)\s*號\s*(判決|裁定)?"
     )
     for m in pattern_standard.finditer(text):
         court_raw = m.group(1).strip()
@@ -289,8 +331,6 @@ def extract_instance_history(text: str, current_case_id: str = "") -> List[Dict[
             continue
 
         seen_keys.add(clean_match)
-
-        # 判定歷審審級角色
         role = _determine_instance_role(court_raw, track, doc_type, m.start(), text)
         action = _determine_instance_action(m.start(), text)
 
@@ -304,12 +344,12 @@ def extract_instance_history(text: str, current_case_id: str = "") -> List[Dict[
             "doc_type": doc_type,
             "role": role,
             "action": action,
-            "snippet": text[max(0, m.start() - 40):min(len(text), m.end() + 60)].replace("\n", " ").strip()
+            "snippet": text[max(0, m.start() - 40):min(len(text), m.end() + 60)].replace("\n", " ").strip(),
         })
 
-    # 模式 B: 括號中之案號，例如「原審判決（108年度上字第567號）」
+    # 模式 B: 括號中之案號（如「原審判決（108年度上字第567號）」）——僅在附近找得到真實法院才填入，否則標示未具名
     pattern_paren = re.compile(
-        r'(原審|第一審|前審|二審|本院前次發回)[^\n\r]{0,25}?[（(]\s*([0-9]{1,3})\s*年度?\s*([^0-9\s，,。]{1,8}?)\s*字?\s*第?\s*([0-9]+)\s*號\s*[)）]'
+        r"(原審|第一審|前審|二審|本院前次發回)[^\n\r]{0,25}?[（(]\s*([0-9]{1,3})\s*年度?\s*([^0-9\s，,。]{1,8}?)\s*字?\s*第?\s*([0-9]+)\s*號\s*[)）]"
     )
     for m in pattern_paren.finditer(text):
         ctx_word = m.group(1)
@@ -317,36 +357,51 @@ def extract_instance_history(text: str, current_case_id: str = "") -> List[Dict[
         track = m.group(3).strip().replace("字", "").replace("第", "")
         no = m.group(4).strip()
 
-        # 依字軌推導法院與書類
-        court_inferred = "臺灣高等法院" if any(k in track for k in ["上", "重上", "抗"]) else "臺灣臺北地方法院"
+        # 先檢查同案號是否已由模式 A 精確捕獲
+        if any(r["year"] == year and r["track"] == track and r["no"] == no for r in results):
+            continue
+
+        # 嘗試從前文 80 字內抓取真實法院名，查無則絕不捏造地院/高院
+        nearby_before = text[max(0, m.start() - 80):m.start()]
+        c_matches = re.findall(COURT_NAME_PATTERN, nearby_before)
+        if c_matches:
+            court_resolved = c_matches[-1].strip()
+        elif "第一審" in ctx_word:
+            court_resolved = "第一審法院（未具名）"
+        else:
+            court_resolved = "原審法院（未具名）"
+
         doc_type = "裁定" if "裁" in track or "抗" in track else "判決"
-        clean_match = f"{court_inferred}{year}{track}{no}".lower()
+        clean_match = f"{court_resolved}{year}{track}{no}".lower()
         if clean_cur and clean_match == clean_cur:
             continue
         if clean_match in seen_keys:
             continue
 
         seen_keys.add(clean_match)
-        role = "原審裁判 (第二審上訴審)" if "原審" in ctx_word else ("第一審裁判 (事實審)" if "第一審" in ctx_word else "歷審相關裁判")
+        role = (
+            "原審裁判 (第二審上訴審)"
+            if "原審" in ctx_word
+            else ("第一審裁判 (事實審)" if "第一審" in ctx_word else "歷審相關裁判")
+        )
         action = _determine_instance_action(m.start(), text)
 
         results.append({
-            "case_id": f"{court_inferred} {year} 年度{track}字第 {no} 號{doc_type}",
-            "court": court_inferred,
+            "case_id": f"{court_resolved} {year} 年度{track}字第 {no} 號{doc_type}",
+            "court": court_resolved,
             "year": year,
             "track": track,
             "no": no,
             "doc_type": doc_type,
             "role": role,
             "action": action,
-            "snippet": text[max(0, m.start() - 30):min(len(text), m.end() + 50)].replace("\n", " ").strip()
+            "snippet": text[max(0, m.start() - 30):min(len(text), m.end() + 50)].replace("\n", " ").strip(),
         })
 
     return results
 
 
 def _determine_instance_role(court: str, track: str, doc_type: str, pos: int, text: str) -> str:
-    """判定該案號於歷審脈絡鏈中之審級定位"""
     nearby_context = text[max(0, pos - 50):min(len(text), pos + 50)]
     if "更審" in nearby_context or "更一" in track or "更二" in track or "更" in track:
         return "更審裁判 (高等法院更審)"
@@ -367,7 +422,6 @@ def _determine_instance_role(court: str, track: str, doc_type: str, pos: int, te
 
 
 def _determine_instance_action(pos: int, text: str) -> str:
-    """判定本案對該歷審裁判之審理處分結論"""
     nearby_context = text[max(0, pos - 100):min(len(text), pos + 200)]
     if re.search(r"原判決廢棄[，,\s]*發回", nearby_context) or "發回更審" in nearby_context:
         return "廢棄發回更審"
@@ -383,13 +437,11 @@ def _determine_instance_action(pos: int, text: str) -> str:
 
 
 def format_instance_evolution_markdown(instances: List[Dict[str, Any]], current_case_id: str = "") -> str:
-    """生成歷審裁判審級脈絡鏈 (Judgement History Pipeline) 之標準 Markdown 表格與流程圖"""
     if not instances:
         return "本裁判內文中未直接引述其他審級案號（可能為初審裁判或獨立終局審裁判）。"
 
     rows = []
     pipeline_parts = []
-
     for i, inst in enumerate(instances, 1):
         cid = inst.get("case_id", "")
         role = inst.get("role", "關聯審級")
@@ -402,9 +454,11 @@ def format_instance_evolution_markdown(instances: List[Dict[str, Any]], current_
         pipeline_parts.append(f"🌟 **【當前研析：{current_case_id[:18]}】**")
 
     pipeline_str = " ➔ ".join(pipeline_parts)
-
-    table_header = """
-| 審級序 | 審級角色 | 歷審裁判案號 | 承審法院 | 裁判結果 / 審理關係 |
-| :---: | :--- | :--- | :--- | :--- |
-"""
-    return f"#### 🌿 裁判審級更迭脈絡鏈 (Judgement History Pipeline)\n\n`{pipeline_str}`\n\n{table_header}\n" + "\n".join(rows) + "\n"
+    table_header = (
+        "\n| 審級序 | 審級角色 | 歷審裁判案號 | 承審法院 | 裁判結果 / 審理關係 |\n"
+        "| :---: | :--- | :--- | :--- | :--- |\n"
+    )
+    return (
+        f"#### 🌿 裁判審級更迭脈絡鏈 (Judgement History Pipeline)\n\n"
+        f"`{pipeline_str}`\n\n{table_header}\n" + "\n".join(rows) + "\n"
+    )

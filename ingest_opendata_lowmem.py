@@ -20,6 +20,7 @@ ingest_opendata_lowmem.py
 import os
 import sys
 import re
+import stat
 import json
 import zlib
 import zipfile
@@ -30,7 +31,7 @@ import gc
 import time
 import sqlite3
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Dict, Any, List, Optional, Generator, Set
 
 from config import DATA_DIR, RAW_DATA_DIR, OPENDATA_INBOX_DIR, JUDGEMENTS_DIR
@@ -48,6 +49,8 @@ if sys.stdout and hasattr(sys.stdout, "reconfigure"):
 
 COURT_CODE_MAP = {
     "TPS": "最高法院", "TPA": "最高行政法院", "TPH": "臺灣高等法院",
+    "TCH": "臺灣高等法院臺中分院", "TNH": "臺灣高等法院臺南分院", "KSH": "臺灣高等法院高雄分院",
+    "HLH": "臺灣高等法院花蓮分院", "KMH": "福建高等法院金門分院", "KSY": "臺灣高雄少年及家事法院",
     "TPB": "臺北高等行政法院", "TCB": "臺中高等行政法院", "KSB": "高雄高等行政法院",
     "IPC": "智慧財產及商業法院", "TPD": "臺灣臺北地方法院", "PCD": "臺灣新北地方法院",
     "SLD": "臺灣士林地方法院", "TYD": "臺灣桃園地方法院", "SCD": "臺灣新竹地方法院",
@@ -114,7 +117,7 @@ def is_non_substantive_fast_peek(raw_item: Dict[str, Any]) -> bool:
             return True
 
     # 純事實地院小額/簡易案件極速剔除 (排除最高審與高等法院，並實施法學白名單保護)
-    if court_code and court_code not in ("TPS", "TPA", "TPH", "TPB", "TCB", "KSB", "IPC"):
+    if court_code and court_code not in ("TPS", "TPA", "TPH", "TCH", "TNH", "KSH", "HLH", "KMH", "TPB", "TCB", "KSB", "IPC"):
         jtitle = str(raw_item.get("JTITLE") or raw_item.get("title") or "").strip()
         if jtitle and not FAST_PROTECT_REGEX.search(jtitle):
             if any(k in track for k in ("小", "重小", "壢小", "湖小", "港小", "斗小", "員小")) and jtitle in FAST_CIVIL_SMALL_CAUSES:
@@ -156,17 +159,49 @@ def fast_peek_case_ids(raw_item: Dict[str, Any]) -> List[str]:
     return cands
 
 
+MAX_ZIP_STREAM_TOTAL_BYTES = int(os.getenv("MAX_ARCHIVE_EXTRACT_BYTES", str(4 * 1024 * 1024 * 1024)))
+MAX_ZIP_STREAM_ENTRY_BYTES = int(os.getenv("MAX_ARCHIVE_ENTRY_BYTES", str(256 * 1024 * 1024)))
+
+
 def stream_json_from_zip(zip_path: Path) -> Generator[Dict[str, Any], None, None]:
-    """從 ZIP 壓縮檔中逐一串流讀取裁判 JSON，無需解壓至硬碟或佔用巨額記憶體。"""
+    """從 ZIP 壓縮檔中逐一串流讀取裁判 JSON，無需解壓至硬碟或佔用巨額記憶體（含 Zip Slip/Bomb/Symlink 防護）。"""
+    virtual_base = (Path(zip_path).resolve().parent / "__zip_stream_root__").resolve()
+    total_decompressed = 0
     with zipfile.ZipFile(zip_path, "r") as zf:
-        for name in zf.namelist():
+        for info in zf.infolist():
+            name = info.filename
             low = name.lower()
-            if not low.endswith((".json", ".jsonl")) or name.startswith("__MACOSX"):
+            if info.is_dir() or not low.endswith((".json", ".jsonl")) or name.startswith("__MACOSX"):
+                continue
+            mode = (info.external_attr >> 16) & 0o170000
+            if stat.S_ISLNK(mode):
+                continue
+            clean_name = name.replace("\\", "/").strip()
+            if not clean_name or clean_name.startswith("/") or re.match(r"^[A-Za-z]:", clean_name):
+                continue
+            if ".." in PurePosixPath(clean_name).parts:
                 continue
             try:
-                with zf.open(name) as f_in:
-                    content_bytes = f_in.read()
-                    text = content_bytes.decode("utf-8", errors="ignore")
+                if not (virtual_base / clean_name).resolve().is_relative_to(virtual_base):
+                    continue
+            except OSError:
+                continue
+            if info.file_size > MAX_ZIP_STREAM_ENTRY_BYTES or (total_decompressed + info.file_size) > MAX_ZIP_STREAM_TOTAL_BYTES:
+                raise ValueError(f"ZIP 串流容量超過安全上限 (Zip Bomb 防護): {name}")
+            try:
+                with zf.open(info, "r") as f_in:
+                    chunks = []
+                    entry_bytes = 0
+                    while True:
+                        chunk = f_in.read(65536)
+                        if not chunk:
+                            break
+                        entry_bytes += len(chunk)
+                        total_decompressed += len(chunk)
+                        if entry_bytes > MAX_ZIP_STREAM_ENTRY_BYTES or total_decompressed > MAX_ZIP_STREAM_TOTAL_BYTES:
+                            raise ValueError(f"ZIP 串流實際解壓容量超過上限: {name}")
+                        chunks.append(chunk)
+                    text = b"".join(chunks).decode("utf-8", errors="ignore")
                     if low.endswith(".jsonl"):
                         for line in text.splitlines():
                             line_s = line.strip()
@@ -192,6 +227,8 @@ def stream_json_from_zip(zip_path: Path) -> Generator[Dict[str, Any], None, None
                                     break
                             if not unwrapped:
                                 yield parsed
+            except ValueError:
+                raise
             except Exception:
                 continue
 
@@ -277,7 +314,7 @@ def process_record_to_db_payload(
 
     try:
         from import_judicial_opendata import parse_official_opendata_record
-        parsed = parse_official_opendata_record(raw_item)
+        parsed = parse_official_opendata_record(raw_item, run_substance_eval=False)
     except Exception:
         parsed = raw_item if raw_item.get("case_id") else None
 
@@ -353,17 +390,29 @@ def process_record_to_db_payload(
 
 
 def _safe_delete_source(p: Path) -> tuple:
-    """刪除原始壓縮檔並回傳釋放之位元組數與檔名"""
+    """刪除原始壓縮檔並回傳釋放之位元組數與檔名（嚴禁追蹤或刪除符號連結）"""
     try:
-        real_p = p.resolve() if p.is_symlink() else p
-        sz = real_p.stat().st_size if real_p.exists() else (p.stat().st_size if p.exists() else 0)
+        p = Path(p)
+        if p.is_symlink():
+            print(f"\n⚠️ 安全防護：拒絕刪除符號連結檔案 {p}")
+            return 0, p.name
+        if not p.exists() or not p.is_file():
+            return 0, p.name
+        sz = p.stat().st_size
         p.unlink(missing_ok=True)
-        if real_p != p:
-            real_p.unlink(missing_ok=True)
         return sz, p.name
     except Exception as e_del:
         print(f"\n⚠️ 刪除原始檔案失敗 {p}: {e_del}")
         return 0, p.name
+
+
+def _invoke_progress(cb, added, name, skipped=0):
+    if not cb:
+        return
+    try:
+        cb(added, name, skipped)
+    except TypeError:
+        cb(added, name)
 
 
 def low_memory_ingest(
@@ -384,11 +433,7 @@ def low_memory_ingest(
     - 支援 delete_source_after_ingest=True：檔案分析完成後自動刪除原始壓縮包以節省雲端硬碟空間。
     """
     if target_path is None:
-
-        target_path = JUDGEMENTS_DIR if JUDGEMENTS_DIR.exists() else Path(r"G:\我的雲端硬碟\LawExamData\data\judgements")
-
-    if target_path is None:
-        target_path = JUDGEMENTS_DIR if JUDGEMENTS_DIR.exists() else Path(r"G:\我的雲端硬碟\LawExamData\data\judgements")
+        target_path = JUDGEMENTS_DIR if JUDGEMENTS_DIR.exists() else Path(DATA_DIR) / "judgements"
     target = Path(target_path)
     if not target.exists():
         return {
@@ -480,6 +525,7 @@ def low_memory_ingest(
 
     # 1. 單一 ZIP 檔串流處理
     if target.is_file() and target.suffix.lower() == ".zip":
+        hit_max_records = False
         for raw_doc in stream_json_from_zip(target):
             if is_non_substantive_fast_peek(raw_doc):
                 total_skipped += 1
@@ -494,19 +540,20 @@ def low_memory_ingest(
                 batch_buffer.append(rec)
                 if len(batch_buffer) >= batch_size:
                     _flush_buffer()
-                    if progress_callback:
-                        progress_callback(total_added, target.name, total_skipped)
+                    _invoke_progress(progress_callback, total_added, target.name, total_skipped)
             else:
                 total_skipped += 1
-            if total_added >= max_records:
+            if total_added >= max_records or (total_added + len(batch_buffer)) >= max_records:
+                hit_max_records = True
                 break
         _flush_buffer()
         db_count = (base_total_count + total_added) if base_total_count is not None else engine.get_total_count()
         _log_ingest_metrics(str(target), total_added, db_count)
-        if delete_source_after_ingest:
+        if delete_source_after_ingest and not hit_max_records:
             sz, fn = _safe_delete_source(target)
-            deleted_files.append(fn)
-            total_freed_bytes += sz
+            if sz > 0 or not target.exists():
+                deleted_files.append(fn)
+                total_freed_bytes += sz
         return {
             "success": True,
             "added": total_added,
@@ -518,6 +565,7 @@ def low_memory_ingest(
 
     # 2. 單一 JSON / JSONL 處理
     if target.is_file() and target.suffix.lower() in (".json", ".jsonl"):
+        hit_max_records = False
         for raw_doc in stream_json_from_file(target):
             if is_non_substantive_fast_peek(raw_doc):
                 total_skipped += 1
@@ -532,19 +580,20 @@ def low_memory_ingest(
                 batch_buffer.append(rec)
                 if len(batch_buffer) >= batch_size:
                     _flush_buffer()
-                    if progress_callback:
-                        progress_callback(total_added, target.name, total_skipped)
+                    _invoke_progress(progress_callback, total_added, target.name, total_skipped)
             else:
                 total_skipped += 1
-            if total_added >= max_records:
+            if total_added >= max_records or (total_added + len(batch_buffer)) >= max_records:
+                hit_max_records = True
                 break
         _flush_buffer()
         db_count = (base_total_count + total_added) if base_total_count is not None else engine.get_total_count()
         _log_ingest_metrics(str(target), total_added, db_count)
-        if delete_source_after_ingest:
+        if delete_source_after_ingest and not hit_max_records:
             sz, fn = _safe_delete_source(target)
-            deleted_files.append(fn)
-            total_freed_bytes += sz
+            if sz > 0 or not target.exists():
+                deleted_files.append(fn)
+                total_freed_bytes += sz
         return {
             "success": True,
             "added": total_added,
@@ -557,6 +606,7 @@ def low_memory_ingest(
     # 3. RAR 或 7Z 檔案（使用本機高速 SSD 中繼快取，解壓完畢整包清除非單檔 unlink）
     if target.is_file() and target.suffix.lower() in (".rar", ".7z"):
         from import_judicial_opendata import extract_archive_to_temp
+        hit_max_records = False
         with tempfile.TemporaryDirectory() as td:
             extract_dir = Path(td) / "extracted"
             extract_dir.mkdir(parents=True, exist_ok=True)
@@ -571,7 +621,8 @@ def low_memory_ingest(
             if is_virtual_or_remote:
                 print(f"\n⏳ [準備階段 1/2] 正在自雲端載入 {target.name} 至本機高速暫存 (約 {sz_mb:.1f} MB)...", flush=True)
                 t_copy_0 = time.time()
-                local_staged_rar = Path(td) / f"_staged_{target.name}"
+                safe_name = Path(target.name).name
+                local_staged_rar = Path(td) / f"_staged_{safe_name}"
                 try:
                     shutil.copyfile(target, local_staged_rar)
                     archive_to_extract = local_staged_rar
@@ -599,14 +650,17 @@ def low_memory_ingest(
                 }
 
             # 遍歷臨時解壓目錄中所有 JSON 或 ZIP
+            extract_dir_resolved = extract_dir.resolve()
             total_extracted_files = sum(len(f_list) for _, _, f_list in os.walk(extract_dir))
             print(f"  🎉 解壓成功 (耗時 {t_ext_sec:.1f} 秒，共 {total_extracted_files:,} 篇檔案)，開始快速串流比對與入庫...", flush=True)
             scanned_in_archive = 0
             last_report_t = time.time()
 
-            for root, _, files in os.walk(extract_dir):
+            for root, _, files in os.walk(extract_dir, followlinks=False):
                 for fn in sorted(files):
                     sf = Path(root) / fn
+                    if sf.is_symlink() or not sf.resolve().is_relative_to(extract_dir_resolved):
+                        continue
                     low_fn = fn.lower()
                     scanned_in_archive += 1
                     cur_t = time.time()
@@ -617,6 +671,9 @@ def low_memory_ingest(
 
                     if low_fn.endswith(".zip"):
                         for raw_doc in stream_json_from_zip(sf):
+                            if is_non_substantive_fast_peek(raw_doc):
+                                total_skipped += 1
+                                continue
                             if existing_case_ids:
                                 cands = fast_peek_case_ids(raw_doc)
                                 if any(c in existing_case_ids for c in cands):
@@ -628,14 +685,17 @@ def low_memory_ingest(
                                 if len(batch_buffer) >= batch_size:
                                     _flush_buffer()
                                     print(f"  ⚡ [批次落盤] 成功寫入 {batch_size} 筆 ➔ 累計已入庫: {total_added:,} 筆 (目前檔案: {sf.name})", flush=True)
-                                    if progress_callback:
-                                        progress_callback(total_added, sf.name, total_skipped)
+                                    _invoke_progress(progress_callback, total_added, sf.name, total_skipped)
                             else:
                                 total_skipped += 1
-                            if total_added >= max_records:
+                            if total_added >= max_records or (total_added + len(batch_buffer)) >= max_records:
+                                hit_max_records = True
                                 break
                     elif low_fn.endswith(".json"):
                         for raw_doc in stream_json_from_file(sf):
+                            if is_non_substantive_fast_peek(raw_doc):
+                                total_skipped += 1
+                                continue
                             if existing_case_ids:
                                 cands = fast_peek_case_ids(raw_doc)
                                 if any(c in existing_case_ids for c in cands):
@@ -647,25 +707,28 @@ def low_memory_ingest(
                                 if len(batch_buffer) >= batch_size:
                                     _flush_buffer()
                                     print(f"  ⚡ [批次落盤] 成功寫入 {batch_size} 筆 ➔ 累計已入庫: {total_added:,} 筆 (目前檔案: {sf.name})", flush=True)
-                                    if progress_callback:
-                                        progress_callback(total_added, sf.name, total_skipped)
+                                    _invoke_progress(progress_callback, total_added, sf.name, total_skipped)
                             else:
                                 total_skipped += 1
-                            if total_added >= max_records:
+                            if total_added >= max_records or (total_added + len(batch_buffer)) >= max_records:
+                                hit_max_records = True
                                 break
 
-                    if total_added >= max_records:
+                    if hit_max_records or total_added >= max_records:
+                        hit_max_records = True
                         break
-                if total_added >= max_records:
+                if hit_max_records or total_added >= max_records:
+                    hit_max_records = True
                     break
 
         _flush_buffer()
         db_count = (base_total_count + total_added) if base_total_count is not None else engine.get_total_count()
         _log_ingest_metrics(str(target), total_added, db_count)
-        if delete_source_after_ingest:
+        if delete_source_after_ingest and not hit_max_records:
             sz, fn = _safe_delete_source(target)
-            deleted_files.append(fn)
-            total_freed_bytes += sz
+            if sz > 0 or not target.exists():
+                deleted_files.append(fn)
+                total_freed_bytes += sz
         return {
             "success": True,
             "added": total_added,

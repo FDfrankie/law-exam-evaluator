@@ -29,11 +29,47 @@ import os
 import sys
 import json
 import hashlib
+import shutil
+import time
 from pathlib import Path
 
 from config import DATA_DIR
 
 TRAINING_DIR = Path(DATA_DIR) / "training_data"
+
+
+def _safe_mkdir(path: Path) -> None:
+    """Safely create directory, guarding against DriveFS FileExistsError/OSError."""
+    try:
+        if not path.exists():
+            path.mkdir(parents=True, exist_ok=True)
+    except (FileExistsError, OSError):
+        pass
+
+
+def _safe_replace(src: Path, dst: Path) -> None:
+    """Atomic replace with streaming copy fallback when Google DriveFS raises PermissionError."""
+    for attempt in range(3):
+        try:
+            os.replace(str(src), str(dst))
+            return
+        except PermissionError:
+            if attempt < 2:
+                time.sleep(0.2)
+                continue
+            shutil.copyfile(str(src), str(dst))
+            try:
+                src.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return
+        except OSError:
+            shutil.copyfile(str(src), str(dst))
+            try:
+                src.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return
 
 VERIFIED_DATASET_FILES = [
     ("Live Substantive Court Decisions SFT", TRAINING_DIR / "law_exam_live_cases_sft.jsonl", "verified_authentic_judgment"),
@@ -59,6 +95,7 @@ def merge_datasets(include_synthetic: bool = True):
     print("  Stage 1: Building 100% Verified Authentic SFT Dataset")
     print("=" * 70)
 
+    _safe_mkdir(TRAINING_DIR)
     out_verified_jsonl = TRAINING_DIR / "law_exam_verified_sft.jsonl"
     temp_verified_jsonl = TRAINING_DIR / "law_exam_verified_sft.tmp"
     seen_hashes = set()
@@ -109,8 +146,8 @@ def merge_datasets(include_synthetic: bool = True):
                 stats[name] = count
                 print(f"  [LOADED & DEDUPED] {name}: {count:,} samples from {path.name}")
 
-        # 原子性覆蓋正式核實庫檔案 (防止中斷或殘缺覆蓋)
-        os.replace(str(temp_verified_jsonl), str(out_verified_jsonl))
+        # 原子性覆蓋正式核實庫檔案 (含 Google DriveFS PermissionError 備援)
+        _safe_replace(temp_verified_jsonl, out_verified_jsonl)
     except Exception as e:
         if temp_verified_jsonl.exists():
             try:
@@ -161,8 +198,8 @@ def merge_datasets(include_synthetic: bool = True):
                 unified_count += syn_count
                 print(f"  [APPENDED] {name}: {syn_count:,} samples from {path.name}")
 
-        # 3. 原子性覆蓋正式檔案 (os.replace 在 Windows/POSIX 均保證原子覆蓋，避免 unlink 造成空檔漏洞)
-        os.replace(str(temp_unified_jsonl), str(out_unified_jsonl))
+        # 3. 原子性覆蓋正式檔案 (含 Google DriveFS PermissionError 備援)
+        _safe_replace(temp_unified_jsonl, out_unified_jsonl)
     except Exception as e:
         if temp_unified_jsonl.exists():
             try:

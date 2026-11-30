@@ -1,7 +1,6 @@
 import sys
 import os
 import hmac
-import hashlib
 from pathlib import Path
 from typing import List, Optional, Tuple
 
@@ -97,14 +96,8 @@ def get_gemini_models_to_try(primary_model: Optional[str] = None) -> List[str]:
     return models
 
 
-# SHA-256 hex digest of the legacy owner credential (plaintext never stored in source)
-_LEGACY_DEVELOPER_PASSWORD_SHA256 = (
-    "0182d0d4463d3d5781f5e9addacbebe24a7875ad14f118559bcdc183e11f8f49"
-)
-
-
 def verify_developer_password(pwd: str) -> bool:
-    """Verify developer password against secrets/env DEVELOPER_PASSWORD or legacy SHA-256 digest."""
+    """Verify developer password strictly against secrets/env DEVELOPER_PASSWORD."""
     if not pwd or not isinstance(pwd, str):
         return False
     candidate = pwd.strip()
@@ -112,11 +105,9 @@ def verify_developer_password(pwd: str) -> bool:
         return False
 
     configured = _get_streamlit_secret("DEVELOPER_PASSWORD") or os.getenv("DEVELOPER_PASSWORD", "").strip()
-    if configured:
-        return hmac.compare_digest(candidate.encode("utf-8"), configured.encode("utf-8"))
-
-    candidate_digest = hashlib.sha256(candidate.lower().encode("utf-8")).hexdigest()
-    return hmac.compare_digest(candidate_digest, _LEGACY_DEVELOPER_PASSWORD_SHA256)
+    if not configured:
+        return False
+    return hmac.compare_digest(candidate.encode("utf-8"), configured.encode("utf-8"))
 
 def get_base_data_dir() -> Path:
     custom_dir = os.getenv("GOOGLE_DRIVE_DATA_DIR")
@@ -177,6 +168,27 @@ MODEL_WEIGHTS_DIR = resolve_data_subdir("model_weights")
 JUDICIAL_1M_DIR = resolve_data_subdir("judicial_1m_db")
 OPENDATA_INBOX_DIR = resolve_data_subdir("opendata_inbox")
 DEFAULT_WINDOWS_JUDGEMENTS_DIR = DATA_DIR / "judgements"
+
+
+def get_db_path() -> Path:
+    """取得權威見解與判例資料庫之最優先路徑（優先 judicial_authority.db，次選 judicial_exam_core.db）。"""
+    import tempfile
+    code_dir = Path(__file__).resolve().parent
+    candidates = [
+        DATA_DIR / "judicial_authority.db",
+        code_dir / "data" / "judicial_authority.db",
+        PROJECT_ROOT / "data" / "judicial_authority.db",
+        DATA_DIR / "judicial_exam_core.db",
+        code_dir / "data" / "judicial_exam_core.db",
+        Path(tempfile.gettempdir()) / "judicial_exam_core.db",
+    ]
+    for cand in candidates:
+        try:
+            if cand.exists() and cand.is_file() and cand.stat().st_size > 4096:
+                return cand
+        except OSError:
+            continue
+    return DATA_DIR / "judicial_authority.db"
 
 
 def get_judgements_dir() -> Path:
@@ -283,7 +295,6 @@ MODE_QA = "💬 法律問答"
 MODE_SUMMARIZER = "📑 裁判精鍊"
 MODE_SIX_CODES = "⚖️ 智慧六法"
 MODE_SFT = "📥 法學筆記"
-MODE_LEGAL_NOTICE = "📮 存證信函"
 MODE_INGEST = "📦 裁判入庫"
 MODE_DEV_MANAGER = "🛠️ 檔案總管"
 

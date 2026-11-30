@@ -1,2 +1,3 @@
 p7zip-full
 unar
+fonts-noto-cjk

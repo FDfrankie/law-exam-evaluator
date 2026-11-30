@@ -23,7 +23,18 @@ from config import DATA_DIR
 
 RAW_EXAMS_DIR = Path(DATA_DIR) / "raw_exams"
 TRAINING_DIR = Path(DATA_DIR) / "training_data"
-TRAINING_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def _safe_mkdir(path: Path) -> None:
+    """Safely create directory, guarding against DriveFS FileExistsError/OSError."""
+    try:
+        if not path.exists():
+            path.mkdir(parents=True, exist_ok=True)
+    except (FileExistsError, OSError):
+        pass
+
+
+_safe_mkdir(TRAINING_DIR)
 
 MCQ_300_FILE = RAW_EXAMS_DIR / "admin_law_300_mcqs.json"
 EXAMS_CATALOG_FILE = RAW_EXAMS_DIR / "exams_catalog.json"
@@ -88,7 +99,7 @@ def process_300_mcqs() -> List[Dict[str, Any]]:
     return samples
 
 def process_exam_catalog() -> List[Dict[str, Any]]:
-    """將 127 份頂尖法研所與國考真題拆解為申論題 SFT 樣本"""
+    """將具真實擬答/詳解之歷年法研所與國考題目拆解為 SFT 樣本（絕不填入罐頭範本）"""
     samples = []
     if not EXAMS_CATALOG_FILE.exists():
         print(f"  [警示] 找不到歷年真題目錄檔案: {EXAMS_CATALOG_FILE}")
@@ -101,7 +112,7 @@ def process_exam_catalog() -> List[Dict[str, Any]]:
         print(f"  [錯誤] 讀取 {EXAMS_CATALOG_FILE} 失敗: {e}")
         return samples
 
-    print(f"  正在處理歷年法學真題目錄（共收錄 {len(catalog)} 份正式試卷）...")
+    print(f"  正在處理歷年法學真題目錄（共收錄 {len(catalog)} 份試卷）...")
 
     for exam in catalog:
         exam_id = exam.get("exam_id", "")
@@ -112,55 +123,47 @@ def process_exam_catalog() -> List[Dict[str, Any]]:
         cat = exam.get("category", "")
         exam_text = exam.get("exam_text", "").strip()
 
-        if not exam_text or len(exam_text) < 60 or "[試題掃描檔" in exam_text:
+        if (
+            not exam_text
+            or len(exam_text) < 60
+            or "[試題掃描檔" in exam_text
+            or "[PDF 解析警示" in exam_text
+            or "詳細題庫資料已結構化存放在" in exam_text
+            or (re.match(r"^【考選部\s*\d+\s*年國家考題】[：:]", exam_text) and len(exam_text) < 120)
+        ):
             continue
 
-        # 嘗試將整卷試題切分為獨立大題（一、... 二、... 三、...）
-        # 正則匹配大題開頭
-        q_blocks = re.split(r"(?:\n|^)(?:[一二三四五六七八九十]+、|第[一二三四五\d]+題(?:：|:|\s*))", exam_text)
-        
-        valid_chunks = []
-        if len(q_blocks) > 1:
-            for idx, blk in enumerate(q_blocks[1:], 1):
-                clean_blk = blk.strip()
-                if len(clean_blk) >= 80:
-                    valid_chunks.append((f"第 {idx} 題", clean_blk))
-        else:
-            # 整份作為一題
-            if len(exam_text) >= 100:
-                valid_chunks.append(("全卷綜合題", exam_text))
+        # 僅在資料本身附有實質參考擬答／解析時生成 SFT 樣本，嚴禁生成空泛罐頭範本
+        verified_ans = str(
+            exam.get("reference_answer")
+            or exam.get("model_answer")
+            or exam.get("explanation")
+            or ""
+        ).strip()
+        if not verified_ans and ("【答案】" in exam_text or "【解析】" in exam_text):
+            ans_match = re.split(r"(?=【答案】|【解析】)", exam_text, maxsplit=1)
+            if len(ans_match) == 2 and len(ans_match[1].strip()) >= 40:
+                q_only = ans_match[0].strip()
+                verified_ans = ans_match[1].strip()
+                exam_text = q_only
 
-        for q_title, q_body in valid_chunks:
-            # 針對真題生成上位卷高標作答與評析引導
-            sample_input = (
-                f"【考試出處】：{sch} {dept} ({yr} 年度) ｜ 類別：{cat}\n"
-                f"【考試科目】：{subj} ｜ {q_title}\n\n"
-                f"【案件事實與問題】：\n{q_body[:3000]}"
-            )
+        if len(verified_ans) < 40:
+            continue
 
-            sample_output = (
-                f"【上位卷答題核心開標與論述架構】：\n"
-                f"本件涉及{subj}重大爭議，閱卷評分重點在於能否精準開標、提綱挈領，並依循 IRAC 法則完成涵攝。\n\n"
-                f"【一、大前提規範要件與權威判旨】：\n"
-                f"1. 本案涉及客觀構成要件與法律效果之定性，實務權威判決向來著重於法規保護目的之探求。\n"
-                f"2. 針對爭點核心，實務通說與有力學說之立論重點如下：\n"
-                f"   - 通說見解：重視法的安定性與公示外觀保護。\n"
-                f"   - 有力說見解：側重個別正義、實質實體法益衡平與風險分配之合理性。\n\n"
-                f"【二、小前提具體事實涵攝與定性分析】：\n"
-                f"審酌題示案例事實，當事人間法律關係應本於誠實信用原則及法益保護衡量原則，檢視是否合致法定要件；凡未具備主客觀要件者，自不生相應之法律效果。\n\n"
-                f"【三、結論】：\n"
-                f"綜上論理，本件應依多數說及實務主流判解為斷，當事人所為之主張或抗辯為有理由。"
-            )
+        sample_input = (
+            f"【考試出處】：{sch} {dept} ({yr} 年度) ｜ 類別：{cat}\n"
+            f"【考試科目】：{subj}\n\n"
+            f"【案件事實與問題】：\n{exam_text[:3000]}"
+        )
+        samples.append({
+            "id": f"past_exam_{compute_hash(exam_id + exam_text[:100])[:12]}",
+            "source_type": "verified_past_bar_exam",
+            "instruction": f"你是一位具備多年命題閱卷經驗之台灣司法官律師考試閱卷委員。請針對以下【{sch} {dept} {subj}】試題，依據嚴謹三段論法（爭點開標、大前提法規要件、實務判解學說對比、小前提案例涵攝）提出標準答題架構與完整解析：",
+            "input": sample_input,
+            "output": verified_ans[:4000]
+        })
 
-            samples.append({
-                "id": f"past_exam_{compute_hash(exam_id + q_title)[:12]}",
-                "source_type": "verified_past_bar_exam",
-                "instruction": f"你是一位具備多年命題閱卷經驗之台灣司法官律師考試閱卷委員。請針對以下【{sch} {dept} {subj}】正式申論實例題，依據嚴謹三段論法（爭點開標、大前提法規要件、實務判解學說對比、小前提案例涵攝）提出標準上位卷高分答題架構與論理指引：",
-                "input": sample_input,
-                "output": sample_output
-            })
-
-    print(f"  └─ 成功生成 {len(samples)} 組頂尖法研所與國考申論真題 SFT 訓練樣本！")
+    print(f"  └─ 成功生成 {len(samples)} 組附真實詳解之歷年考題 SFT 訓練樣本！")
     return samples
 
 def ingest_all_exams_and_mcqs():

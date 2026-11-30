@@ -20,7 +20,9 @@ import json
 import sqlite3
 import re
 import logging
+import shutil
 import tempfile
+import threading
 from pathlib import Path
 from typing import List, Dict, Any, Optional, Callable, Set
 from datetime import datetime
@@ -77,7 +79,6 @@ def _load_syllabus_data() -> Dict[str, Any]:
         DATA_DIR / "curriculum_syllabus.json",
         CODE_DIR / "data" / "curriculum_syllabus.json",
         PROJECT_ROOT / "curriculum_syllabus.json",
-        Path(r"G:\我的雲端硬碟\LawExamData\code\data\curriculum_syllabus.json")
     ]
 
     for p in candidates:
@@ -166,8 +167,43 @@ def _find_textbook_db_path(for_write: bool = False) -> Path:
 
 def _open_ro_sqlite(db_path: Path, timeout: float = 3.0) -> sqlite3.Connection:
     """以唯讀模式開啟既有 SQLite 資料庫，防止在讀取路徑誤建表或鎖庫"""
-    uri = f"file:{db_path.resolve().as_posix()}?mode=ro"
+    uri = f"{db_path.resolve().as_uri()}?mode=ro"
     return sqlite3.connect(uri, uri=True, timeout=timeout)
+
+
+_TEXTBOOK_JSON_LOCK = threading.RLock()
+
+
+def _safe_mkdir(path: Path) -> None:
+    """Safely create directory, guarding against DriveFS FileExistsError/OSError."""
+    try:
+        if not path.exists():
+            path.mkdir(parents=True, exist_ok=True)
+    except (FileExistsError, OSError):
+        pass
+
+
+def _atomic_write_json(path: Path, data: Any) -> None:
+    """Thread-safe atomic JSON write: RLock + same-dir .tmp + fsync + os.replace()."""
+    payload = json.dumps(data, ensure_ascii=False, indent=2)
+    with _TEXTBOOK_JSON_LOCK:
+        _safe_mkdir(path.parent)
+        tmp_path = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        try:
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                f.write(payload)
+                f.flush()
+                os.fsync(f.fileno())
+            try:
+                os.replace(str(tmp_path), str(path))
+            except (PermissionError, OSError):
+                shutil.copyfile(str(tmp_path), str(path))
+        finally:
+            try:
+                if tmp_path.exists():
+                    tmp_path.unlink()
+            except OSError:
+                pass
 
 
 def _get_json_cache_path(for_write: bool = False) -> Path:
@@ -184,7 +220,11 @@ def _get_json_cache_path(for_write: bool = False) -> Path:
         return candidates[0]
     for target in candidates:
         try:
-            target.parent.mkdir(parents=True, exist_ok=True)
+            _safe_mkdir(target.parent)
+            if target.exists() and not os.access(target, os.W_OK):
+                continue
+            if not target.exists() and not os.access(target.parent, os.W_OK):
+                continue
             return target
         except OSError:
             continue
@@ -300,39 +340,40 @@ def save_chapter_cache(
             except Exception:
                 pass
 
-    # 2. 同步寫入 JSON 快取
+    # 2. 同步寫入 JSON 快取（RLock + 同目錄 .tmp + fsync + os.replace 原子寫入）
     json_paths = [
         _get_json_cache_path(for_write=True),
         CODE_DIR / "data" / "textbook_cache.json",
         Path(DATA_DIR) / "textbook_cache.json",
     ]
     seen = set()
-    for jp in json_paths:
-        if str(jp) in seen:
-            continue
-        seen.add(str(jp))
-        try:
-            data = {}
-            if jp.exists():
-                try:
-                    with open(jp, "r", encoding="utf-8") as f:
-                        data = json.load(f)
-                except Exception:
-                    data = {}
-            data[chapter_id] = {
-                "chapter_id": chapter_id,
-                "subject": subject,
-                "unit_title": unit_title,
-                "topic_title": topic_title,
-                "content_md": content_md,
-                "generated_at": now_str,
-                "token_cost": token_cost
-            }
-            jp.parent.mkdir(parents=True, exist_ok=True)
-            with open(jp, "w", encoding="utf-8") as f:
-                json.dump(data, f, ensure_ascii=False, indent=2)
-        except Exception as e_json:
-            logger.warning("[TextbookCache] JSON 寫入失敗 %s: %s", jp, e_json)
+    with _TEXTBOOK_JSON_LOCK:
+        for jp in json_paths:
+            if str(jp) in seen:
+                continue
+            seen.add(str(jp))
+            try:
+                data = {}
+                if jp.exists():
+                    try:
+                        with open(jp, "r", encoding="utf-8") as f:
+                            loaded = json.load(f)
+                            if isinstance(loaded, dict):
+                                data = loaded
+                    except Exception:
+                        data = {}
+                data[chapter_id] = {
+                    "chapter_id": chapter_id,
+                    "subject": subject,
+                    "unit_title": unit_title,
+                    "topic_title": topic_title,
+                    "content_md": content_md,
+                    "generated_at": now_str,
+                    "token_cost": token_cost
+                }
+                _atomic_write_json(jp, data)
+            except Exception as e_json:
+                logger.warning("[TextbookCache] JSON 寫入失敗 %s: %s", jp, e_json)
 
 
 def is_chapter_cached(chapter_id: str) -> bool:
@@ -389,7 +430,6 @@ def _find_authority_db_path() -> Optional[Path]:
         DATA_DIR / "judicial_authority.db",
         PROJECT_ROOT / "judicial_authority.db",
         CODE_DIR / "judicial_authority.db",
-        Path(r"G:\我的雲端硬碟\LawExamData\judicial_authority.db")
     ]
     for p in candidates:
         if p.exists():
@@ -453,7 +493,12 @@ def fetch_topic_context(topic: dict, max_articles: int = 6, max_precedents: int 
 
         leg_text = ""
         if leg_details:
-            leg_text = leg_details.get("reason", "") or leg_details.get("history_text", "")
+            leg_text = (
+                leg_details.get("legislative_intent")
+                or leg_details.get("summary_reasons")
+                or leg_details.get("reason", "")
+                or leg_details.get("history_text", "")
+            )
 
         articles_data.append({
             "query": clean_art,
@@ -464,54 +509,27 @@ def fetch_topic_context(topic: dict, max_articles: int = 6, max_precedents: int 
             "legislative_reason": leg_text[:500] if leg_text else ""
         })
 
-    # 2. 高速檢索 judicial_authority.db 命中判例（唯讀開啟並確保連線關閉）
-    auth_db_path = _find_authority_db_path()
-    if auth_db_path and auth_db_path.exists():
-        conn = None
-        try:
-            conn = _open_ro_sqlite(auth_db_path, timeout=3.0)
-            cursor = conn.cursor()
-
-            for art_item in articles_data:
-                law_n = art_item.get("law_name", "")
-                ano = art_item.get("article_no", "")
-                if not ano:
-                    continue
-
-                # 組合檢索關鍵字：如 '%民法%184%' 或 '%184%'
-                kw_pat = f"%{law_n}%{ano}%" if law_n else f"%{ano}%"
-
-                # 查詢最高法院經典判例（速度極快，毫秒級回傳）
-                try:
-                    q_prec = """
-                        SELECT precedent_id, holding, sys_type
-                        FROM precedents
-                        WHERE laws_cited LIKE ?
-                        LIMIT 3
-                    """
-                    cursor.execute(q_prec, (kw_pat,))
-                    for row in cursor.fetchall():
-                        prec_id, holding, sys_type = row
-                        if holding:
-                            precedents_data.append({
-                                "source": f"最高法院判例 ({sys_type or '判例'})",
-                                "case_no": prec_id,
-                                "title": prec_id,
-                                "holding": holding[:350].strip()
-                            })
-                except Exception as exc:
-                    logger.warning("[TextbookEngine] 判例查詢失敗 (%s): %s", kw_pat, exc)
-
-                if len(precedents_data) >= max_precedents:
-                    break
-        except Exception as e_db:
-            logger.warning("[TextbookEngine] 資料庫查詢錯誤: %s", e_db)
-        finally:
-            if conn is not None:
-                try:
-                    conn.close()
-                except Exception:
-                    pass
+    # 2. 高速檢索 authority_engine（消除 %民法%18% 跨條號污染，並自動支援雲端 judicial_exam_core.db）
+    try:
+        from authority_engine import get_engine as _get_auth_engine
+        _auth_eng = _get_auth_engine()
+        for art_item in articles_data:
+            law_n = art_item.get("law_name", "")
+            ano = art_item.get("article_no", "")
+            if not ano:
+                continue
+            hits = _auth_eng.get_precedents_by_law(law_n, ano, limit=3) or []
+            for h in hits:
+                holding = h.get("holding") or h.get("summary") or ""
+                if holding:
+                    precedents_data.append({
+                        "source": f"最高法院裁判 ({h.get('sys_type') or '實務見解'})",
+                        "case_no": h.get("precedent_id") or h.get("case_number") or "",
+                        "title": h.get("precedent_id") or h.get("case_number") or "",
+                        "holding": holding[:350].strip(),
+                    })
+    except Exception:
+        pass
 
     return {
         "topic": topic,
@@ -592,7 +610,7 @@ def build_textbook_prompt(subject: str, chapter: str, topic: dict, context_data:
 ## 🏛️【第三節：實務與學說爭議深研（核心交鋒陣地）】
 針對本講最關鍵的核心爭議點（至少列出 2~3 個司律必考經典爭點），務必嚴格對決：
 1. **問題緣起與爭鳴核心**：以實例問題引出法條文字之模糊或漏洞。
-2. **實務見解（甲說）**：詳細列舉最高法院判例、重要決議、大法庭裁定字號（例如：XX年台上字第XX號、108年度台上大字第XX號），詳述其判斷理由與心證。
+2. **實務見解（甲說）**：僅可引用上方【精選實務見解】或真實查證之最高法院判例、決議、大法庭裁定字號，嚴禁臆造任何未經查證之案號，詳述其判斷理由與心證。
 3. **學說通說/有力說（乙說）**：引述國內權威學者（如王澤鑑、林山田、黃榮堅、謝在全、王敏銓等）之學理批判，點出實務見解之盲點。
 4. **評析與自說（管見）**：提供司律二試閱卷委員最欣賞的折衷說或體系一貫性論證，教導考生如何在試卷上漂亮收尾。
 
@@ -622,7 +640,8 @@ class TextbookGenerator:
         chapter: str,
         topic: dict,
         force_regenerate: bool = False,
-        progress_callback: Optional[Callable[[str], None]] = None
+        progress_callback: Optional[Callable[[str], None]] = None,
+        include_user_notes: bool = False,
     ) -> Dict[str, Any]:
         """
         全域固化快取與零 Token 讀取中樞：
@@ -631,7 +650,7 @@ class TextbookGenerator:
         3. 查無快取或強制覆寫時，調用 Gemini API 生成，並自動固化寫入資料庫
         """
         topic_id = topic.get("id", "")
-        if not force_regenerate and topic_id:
+        if not force_regenerate and not include_user_notes and topic_id:
             cached = get_cached_chapter(topic_id)
             if cached and cached.get("content_md"):
                 if progress_callback:
@@ -648,8 +667,8 @@ class TextbookGenerator:
                 }
 
         # 查無快取或強制重新生成：調用 AI 生成
-        res = self.generate_chapter(subject, chapter, topic, progress_callback=progress_callback)
-        if res.get("success") and res.get("markdown") and topic_id:
+        res = self.generate_chapter(subject, chapter, topic, progress_callback=progress_callback, include_user_notes=include_user_notes)
+        if res.get("success") and res.get("markdown") and topic_id and not include_user_notes:
             save_chapter_cache(
                 chapter_id=topic_id,
                 subject=subject,
@@ -666,7 +685,8 @@ class TextbookGenerator:
         subject: str,
         chapter: str,
         topic: dict,
-        progress_callback: Optional[Callable[[str], None]] = None
+        progress_callback: Optional[Callable[[str], None]] = None,
+        include_user_notes: bool = False,
     ) -> Dict[str, Any]:
         """
         執行專題教材生成全流程：
@@ -678,11 +698,30 @@ class TextbookGenerator:
             progress_callback("正在聯動六法全書與司法權威大庫，撈取條文意旨與判例要旨...")
 
         context_data = fetch_topic_context(topic)
+        if include_user_notes:
+            try:
+                from distill_samsung_notes import search_user_notes
+                context_data["user_notes"] = search_user_notes(f"{subject} {topic.get('title', '')}", subject=subject, limit=3) or []
+            except Exception:
+                context_data["user_notes"] = []
+        try:
+            from legal_rag_helper import get_dynamic_legal_grounding
+            context_data["dynamic_grounding"] = get_dynamic_legal_grounding(f"{subject} {topic.get('title', '')}") or ""
+        except Exception:
+            context_data["dynamic_grounding"] = ""
 
         if progress_callback:
             progress_callback("正在以頂尖法學講座風格構建深度專題教科書框架...")
 
         prompt = build_textbook_prompt(subject, chapter, topic, context_data)
+        if context_data.get("dynamic_grounding"):
+            prompt += f"\n\n【動態法學實務檢索補強】\n{str(context_data['dynamic_grounding'])[:1800]}\n"
+        if include_user_notes and context_data.get("user_notes"):
+            notes_txt = "\n".join(
+                f"- {n.get('title', '')}: {str(n.get('content', '') or n.get('summary', ''))[:400]}"
+                for n in context_data["user_notes"]
+            )
+            prompt += f"\n\n【使用者個人筆記（請融入重點解析）】\n{notes_txt}\n"
 
         if progress_callback:
             progress_callback(f"法學大模型 ({self.model_name}) 正在撰寫權威專題教科書長篇章節（約 3,000 字）...")

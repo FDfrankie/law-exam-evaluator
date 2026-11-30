@@ -536,7 +536,7 @@ class LawExamGenerator:
         # 格式化答案表 (每 5 題一行)
         key_items = []
         for i in range(1, total + 1):
-            key_items.append(f"**第 {i} 題**：`({answer_key.get(str(i), 'A')})`")
+            key_items.append(f"**第 {i} 題**：`({answer_key.get(str(i)) or '待確認'})`")
             if i % 5 == 0 or i == total:
                 md += " ｜ ".join(key_items) + "\n\n"
                 key_items = []
@@ -544,7 +544,7 @@ class LawExamGenerator:
         md += "---\n\n## 💡 第三部分：逐題詳細解析與實務裁判出處\n\n"
         for q in questions:
             no = q.get("question_no")
-            ans = q.get("answer")
+            ans = q.get("answer") or answer_key.get(str(no)) or "待確認"
             issue = q.get("core_issue", "")
             expl = q.get("explanation", "")
             refs = q.get("legal_references", "")
@@ -561,6 +561,11 @@ class LawExamGenerator:
 
 _CACHED_STAGE1_MCQS = None
 _CACHED_STAGE1_MCQS_TIME = 0
+
+
+def format_stage1_exam_markdown(exam_data: Dict[str, Any]) -> str:
+    """模組層級便捷函式：將一試選擇題試卷字典格式化為標準 Markdown（供測試與外部模組直接匯入）。"""
+    return LawExamGenerator.format_stage1_exam_markdown(exam_data)
 
 def load_all_existing_stage1_mcqs(force_refresh: bool = False) -> list:
     global _CACHED_STAGE1_MCQS, _CACHED_STAGE1_MCQS_TIME
@@ -679,7 +684,7 @@ def load_all_existing_stage1_mcqs(force_refresh: bool = False) -> list:
             "subject": "民法",
             "major_domain": "民法與民事訴訟法",
             "category": "物權與借名登記處分",
-            "question": "甲將其所有之A房地借名登記於乙名下，約定乙未得甲同意不得處分。後乙未經同意將A房地出賣並移轉登記於知情之惡意第三人丙。依最高法院108年度台上大字第1719號民事大法庭裁定見解，下列敘述何者最正確？",
+            "question": "甲將其所有之A房地借名登記於乙名下，約定乙未得甲同意不得處分。後乙未經同意將A房地出賣並移轉登記於知情之惡意第三人丙。依最高法院106年度第3次民事庭會議決議見解，下列敘述何者最正確？",
             "options": {
                 "A": "乙之移轉行為屬無權處分，因丙為惡意，故效力未定",
                 "B": "乙本於物權登記名義人之處分權能而為移轉，無論丙善意或惡意均屬有權處分，丙有效取得所有權",
@@ -687,14 +692,14 @@ def load_all_existing_stage1_mcqs(force_refresh: bool = False) -> list:
                 "D": "乙之處分行為效力未定，俟甲承認後始生效力"
             },
             "answer": "B",
-            "explanation": "【解析】：依最高法院108年度台上大字第1719號裁定，出名人擅自處分借名登記不動產，無論第三人善意或惡意均為有權處分，第三人有效取得所有權。故選 (B)。"
+            "explanation": "【解析】：依最高法院106年度第3次民事庭會議決議，出名人擅自處分借名登記不動產，無論第三人善意或惡意均為有權處分，第三人有效取得所有權。故選 (B)。"
         },
         {
             "question_no": len(all_questions) + 2,
             "subject": "刑法",
             "major_domain": "刑法與刑事訴訟法",
             "category": "毒品販賣既遂與未遂",
-            "question": "甲意圖營利，與便衣員警乙談妥以2萬元購買海洛因5公克，約定於捷運站交付。甲攜毒品赴約，自口袋取出尚未交給乙且未收受價金即遭逮捕。依最高法院108年度台上大字第3594號刑事大法庭裁定，甲應如何論處？",
+            "question": "甲意圖營利，與便衣員警乙談妥以2萬元購買海洛因5公克，約定於捷運站交付。甲攜毒品赴約，自口袋取出尚未交給乙且未收受價金即遭逮捕。依最高法院109年度台上大字第4861號刑事大法庭裁定（併參釋字第792號），甲應如何論處？",
             "options": {
                 "A": "甲成立販賣第一級毒品既遂罪，因買賣意思合致即既遂",
                 "B": "甲成立販賣第一級毒品未遂罪，因尚未交付毒品且未取得價金",
@@ -702,7 +707,7 @@ def load_all_existing_stage1_mcqs(force_refresh: bool = False) -> list:
                 "D": "甲僅成立意圖販賣而持有第一級毒品罪"
             },
             "answer": "B",
-            "explanation": "【解析】：最高法院108年度台上大字第3594號刑事大法庭裁定定錨：販賣毒品必須已交付毒品或收受價金移轉占有始成立既遂；僅達成買賣合意尚未交付者僅成立未遂。故選 (B)。"
+            "explanation": "【解析】：最高法院109年度台上大字第4861號刑事大法庭裁定定錨（併參司法院釋字第792號解釋）：販賣毒品必須已交付毒品始成立既遂；僅達成買賣合意尚未交付者僅成立未遂。故選 (B)。"
         },
         {
             "question_no": len(all_questions) + 3,
@@ -754,15 +759,15 @@ def load_all_existing_stage1_mcqs(force_refresh: bool = False) -> list:
             "subject": "商事法",
             "major_domain": "商事法與綜合領域",
             "category": "保險法告知義務與除斥期間",
-            "question": "甲投保人壽保險隱匿罹癌事實，承保逾2年後因癌身故，受益人請求理賠。保險人主張依民法第92條撤銷投保意思表示拒賠。依最高法院108年度台上大字第897號裁定，下列敘述何者最正確？",
+            "question": "甲投保人壽保險隱匿罹癌事實，承保逾2年後因癌身故，受益人請求理賠。保險人主張依民法第92條撤銷投保意思表示拒賠。依現行保險法與實務通說見解，下列敘述何者最正確？",
             "options": {
                 "A": "保險人仍得於民法1年除斥期間內撤銷契約",
-                "B": "保險法第64條第3項之2年除斥期間具排他性，逾2年後保險人不得再依民法第92條撤銷意思表示",
+                "B": "保險法第64條第3項之2年除斥期間具特別法排他性，逾2年後保險人不得再依民法第92條撤銷意思表示",
                 "C": "因甲出於詐欺惡意，民法第92條撤銷權無除斥期間之適用",
                 "D": "保險契約自始因詐欺而當然無效"
             },
             "answer": "B",
-            "explanation": "【解析】：108台上大897裁定終局定錨：保險人解除權應專依保險法第64條第3項，逾2年除斥期間後不得再依民法第92條撤銷。故選 (B)。"
+            "explanation": "【解析】：依現行保險法第64條第3項及實務通說見解，保險人解除權受2年除斥期間限制，逾2年後不得再依民法第92條撤銷。故選 (B)。"
         }
     ]
 

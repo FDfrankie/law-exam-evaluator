@@ -9,11 +9,12 @@ import os
 import sys
 import json
 import re
+import stat
 import zipfile
 import glob
 import shutil
 import subprocess
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import List, Dict, Any, Optional
 
 if hasattr(sys.stdout, "reconfigure"):
@@ -32,7 +33,10 @@ OUTPUT_CATALOG_PATH = Path(RAW_DATA_DIR) / "precedents_catalog.json"
 REPO_CATALOG_PATH = Path(__file__).resolve().parent / "data" / "raw_exams" / "precedents_catalog.json"
 SCORING_STANDARDS_DIR = Path(STANDARDS_DIR)
 OPENDATA_DUMP_DIR = Path(DATA_DIR) / "judicial_opendata"
-OPENDATA_DUMP_DIR.mkdir(parents=True, exist_ok=True)
+try:
+    OPENDATA_DUMP_DIR.mkdir(parents=True, exist_ok=True)
+except (FileExistsError, OSError):
+    pass
 
 
 class JudicialOpenDataClient:
@@ -252,8 +256,7 @@ def import_scoring_standards_judgments() -> List[Dict[str, Any]]:
         Path(STANDARDS_DIR),
         Path(DATA_DIR) / "scoring_standards",
         Path(__file__).resolve().parent / "data" / "scoring_standards",
-        Path(__file__).resolve().parent.parent / "scoring_standards",
-        Path("/Users/liuguanfu/Library/CloudStorage/GoogleDrive-kennyliu950614@gmail.com/.shortcut-targets-by-id/1pzgFOqjs01oM9ohyn58hYeCDl73D-ihQ/LawExamData/scoring_standards")
+        Path(__file__).resolve().parent.parent / "scoring_standards"
     ]
     standards_files = []
     for sd in search_dirs:
@@ -270,9 +273,7 @@ def import_scoring_standards_judgments() -> List[Dict[str, Any]]:
 
     for idx, fpath in enumerate(standards_files):
         try:
-            st_f = os.stat(fpath)
-            if hasattr(st_f, "st_flags") and (st_f.st_flags & 0x40000000):
-                continue
+            pass
             with open(fpath, "r", encoding="utf-8") as f:
                 data = json.load(f)
 
@@ -324,7 +325,7 @@ def import_scoring_standards_judgments() -> List[Dict[str, Any]]:
     return imported_list
 
 
-def parse_official_opendata_record(data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+def parse_official_opendata_record(data: Dict[str, Any], run_substance_eval: bool = True) -> Optional[Dict[str, Any]]:
     """
     解析司法院開放資料標準裁判格式（支援大小寫無關 Key、JID 逗號拆解與法院代碼對齊）：
     欄位結構：
@@ -405,6 +406,18 @@ def parse_official_opendata_record(data: Dict[str, Any]) -> Optional[Dict[str, A
                 court_from_jid = "最高行政法院"
             elif p3 == "TPH":
                 court_from_jid = "臺灣高等法院"
+            elif p3 == "TCH":
+                court_from_jid = "臺灣高等法院臺中分院"
+            elif p3 == "TNH":
+                court_from_jid = "臺灣高等法院臺南分院"
+            elif p3 == "KSH":
+                court_from_jid = "臺灣高等法院高雄分院"
+            elif p3 == "HLH":
+                court_from_jid = "臺灣高等法院花蓮分院"
+            elif p3 == "KMH":
+                court_from_jid = "福建高等法院金門分院"
+            elif p3 == "KSY":
+                court_from_jid = "臺灣高雄少年及家事法院"
             elif p3 == "TPB":
                 court_from_jid = "臺北高等行政法院"
             elif p3 == "TCB":
@@ -462,26 +475,38 @@ def parse_official_opendata_record(data: Dict[str, Any]) -> Optional[Dict[str, A
     if not jfull and not (year and track and no):
         return None
 
-    # 從 JFULL 全文或 JID 判定審理法院
-    court = court_from_jid or "最高法院"
-    if "最高行政" in jfull[:60] or jid.startswith("TPA"):
+    # 從 JFULL 全文或 JID 判定審理法院（先比對完整高院分院，未識別改標「未識別法院」）
+    head60 = jfull[:60]
+    court = court_from_jid or ""
+    if "最高行政" in head60 or jid.startswith("TPA"):
         court = "最高行政法院"
-    elif "臺北高等行政" in jfull[:60] or "台北高等行政" in jfull[:60] or jid.startswith("TPB"):
+    elif "臺北高等行政" in head60 or "台北高等行政" in head60 or jid.startswith("TPB"):
         court = "臺北高等行政法院"
-    elif "臺中高等行政" in jfull[:60] or "台中高等行政" in jfull[:60] or jid.startswith("TCB"):
+    elif "臺中高等行政" in head60 or "台中高等行政" in head60 or jid.startswith("TCB"):
         court = "臺中高等行政法院"
-    elif "高雄高等行政" in jfull[:60] or jid.startswith("KSB"):
+    elif "高雄高等行政" in head60 or jid.startswith("KSB"):
         court = "高雄高等行政法院"
-    elif "智慧財產" in jfull[:60] or jid.startswith("IPC"):
+    elif "智慧財產" in head60 or jid.startswith("IPC"):
         court = "智慧財產及商業法院"
-    elif "最高法院" in jfull[:60] or jid.startswith("TPS"):
+    elif "最高法院" in head60 or jid.startswith("TPS"):
         court = "最高法院"
-    elif "高等法院" in jfull[:60] or jid.startswith("TPH"):
-        court = "臺灣高等法院"
-    elif not court_from_jid:
+    elif "臺中分院" in head60 or "台中分院" in head60 or jid.startswith("TCH"):
+        court = "臺灣高等法院臺中分院"
+    elif "臺南分院" in head60 or "台南分院" in head60 or jid.startswith("TNH"):
+        court = "臺灣高等法院臺南分院"
+    elif "高雄分院" in head60 or jid.startswith("KSH"):
+        court = "臺灣高等法院高雄分院"
+    elif "花蓮分院" in head60 or jid.startswith("HLH"):
+        court = "臺灣高等法院花蓮分院"
+    elif "金門分院" in head60 or jid.startswith("KMH"):
+        court = "福建高等法院金門分院"
+    elif "少年及家事法院" in head60 or jid.startswith("KSY"):
+        court = "臺灣高雄少年及家事法院"
+    elif "高等法院" in head60 or jid.startswith("TPH"):
+        court = court_from_jid or "臺灣高等法院"
+    elif not court:
         m_c = re.search(r'^(臺灣[^\s0-9]+?法院|福建[^\s0-9]+?法院|最高[^\s0-9]+?法院|智慧財產[^\s0-9]+?法院)', jfull)
-        if m_c:
-            court = m_c.group(1)
+        court = m_c.group(1) if m_c else "未識別法院"
 
     # 審級層級判定
     level = "地方法院裁判"
@@ -531,12 +556,9 @@ def parse_official_opendata_record(data: Dict[str, Any]) -> Optional[Dict[str, A
     # 法學學科判定
     subject = "公法學與行政訴訟法" if "行政" in court else ("刑事法學" if ("刑" in track or "刑事" in jfull[:100]) else ("民商事法學" if ("民" in track or "民事" in jfull[:100]) else "法學專業實務"))
 
-    # 實質爭點檢定與歷審案號萃取
-    from legal_judgment_analyzer import evaluate_judgment_substance
-    substance = evaluate_judgment_substance(jfull, title=case_id, doc_type=doc_type)
-
-    return {
+    rec: Dict[str, Any] = {
         "case_id": case_id,
+        "jid": jid,
         "court": court,
         "level": level,
         "subject": subject,
@@ -544,20 +566,24 @@ def parse_official_opendata_record(data: Dict[str, Any]) -> Optional[Dict[str, A
         "date": date_val,
         "title": f"{case_id}（{title}）",
         "laws_cited": list(set(laws)),
-        "issue": f"【案件爭執主題】：{title}。涉及主管機關法定構成要件、權利義務歸屬與法條涵攝折衝。",
+        "issue": f"【案由】{title}：{holding_content[:120]}",
         "holding": holding_content[:800],
         "scholarly_views": f"裁判重點論理：{jfull[300:900].strip()[:350]}..." if len(jfull) > 300 else "",
-        "exam_application_hint": f"二試或實務若遇【{title}】爭端，應引述本案判旨見解，精準涵攝構成要件與法律效果。",
+        "exam_application_hint": f"實務或考題涉及【{title}】時，可參照本案裁判要旨進行要件涵攝。",
         "full_text": jfull[:15000],
         "source": "judicial_open_data",
-        "has_legal_issue": substance.get("has_legal_issue", True),
-        "issue_type": substance.get("issue_type", "法律爭點"),
-        "is_pure_factual_dispute": substance.get("is_pure_factual_dispute", False),
-        "is_procedural_dismissal": substance.get("is_procedural_dismissal", False),
-        "discard_reason": substance.get("discard_reason", ""),
-        "extracted_history_instances": substance.get("extracted_history_instances", []),
-        "substantive_prior_instance": substance.get("substantive_prior_instance")
     }
+    if run_substance_eval:
+        from legal_judgment_analyzer import evaluate_judgment_substance
+        substance = evaluate_judgment_substance(jfull, title=case_id, doc_type=doc_type)
+        rec["has_legal_issue"] = substance.get("has_legal_issue", True)
+        rec["issue_type"] = substance.get("issue_type", "法律爭點")
+        rec["is_pure_factual_dispute"] = substance.get("is_pure_factual_dispute", False)
+        rec["is_procedural_dismissal"] = substance.get("is_procedural_dismissal", False)
+        rec["discard_reason"] = substance.get("discard_reason", "")
+        rec["extracted_history_instances"] = substance.get("extracted_history_instances", [])
+        rec["substantive_prior_instance"] = substance.get("substantive_prior_instance")
+    return rec
 
 
 def unwrap_opendata_payload(content: Any) -> List[Dict[str, Any]]:
@@ -578,29 +604,181 @@ def unwrap_opendata_payload(content: Any) -> List[Dict[str, Any]]:
     return []
 
 
+MAX_ARCHIVE_EXTRACT_BYTES = int(os.getenv("MAX_ARCHIVE_EXTRACT_BYTES", str(4 * 1024 * 1024 * 1024)))  # 4 GiB
+MAX_ARCHIVE_ENTRY_BYTES = int(os.getenv("MAX_ARCHIVE_ENTRY_BYTES", str(256 * 1024 * 1024)))  # 256 MiB
+
+
+def _is_safe_archive_member_path(extract_dir: Path, member_name: str) -> Optional[Path]:
+    """驗證壓縮檔內成員路徑是否安全落於 extract_dir 內，防範 Zip/7z/RAR Slip。"""
+    clean = str(member_name or "").replace("\\", "/").strip()
+    if not clean or clean.startswith("/") or re.match(r"^[A-Za-z]:", clean):
+        return None
+    posix_parts = PurePosixPath(clean).parts
+    if any(p in ("..", "") for p in posix_parts):
+        return None
+    base_resolved = extract_dir.resolve()
+    try:
+        target = (base_resolved / clean).resolve()
+    except OSError:
+        return None
+    if not target.is_relative_to(base_resolved) or target == base_resolved:
+        return None
+    return target
+
+
+def _safe_extract_zip(zip_path: Path, extract_dir: Path, max_total_bytes: int = MAX_ARCHIVE_EXTRACT_BYTES) -> bool:
+    """安全串流解壓 ZIP：阻絕路徑穿越、符號連結與 Zip Bomb。"""
+    base_resolved = extract_dir.resolve()
+    total_bytes = 0
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        for info in zf.infolist():
+            mode = (info.external_attr >> 16) & 0o170000
+            if stat.S_ISLNK(mode):
+                raise ValueError(f"拒絕解壓符號連結成員: {info.filename}")
+            if mode != 0 and not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)):
+                raise ValueError(f"拒絕解壓非一般檔案成員: {info.filename}")
+            if info.is_dir():
+                clean_dir = str(info.filename or "").replace("\\", "/").rstrip("/")
+                if clean_dir and clean_dir != ".":
+                    target_dir = _is_safe_archive_member_path(base_resolved, clean_dir)
+                    if target_dir is None:
+                        raise ValueError(f"拒絕非法目錄路徑 (Zip Slip): {info.filename}")
+                    target_dir.mkdir(parents=True, exist_ok=True)
+                continue
+            target = _is_safe_archive_member_path(base_resolved, info.filename)
+            if target is None:
+                raise ValueError(f"拒絕非法檔案路徑 (Zip Slip): {info.filename}")
+            if info.file_size > MAX_ARCHIVE_ENTRY_BYTES or (total_bytes + info.file_size) > max_total_bytes:
+                raise ValueError(f"解壓總容量超過安全上限 ({max_total_bytes} bytes): {info.filename}")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            entry_read = 0
+            with zf.open(info, "r") as src, open(target, "wb") as dst:
+                while True:
+                    chunk = src.read(65536)
+                    if not chunk:
+                        break
+                    entry_read += len(chunk)
+                    total_bytes += len(chunk)
+                    if entry_read > MAX_ARCHIVE_ENTRY_BYTES or total_bytes > max_total_bytes:
+                        raise ValueError(f"串流解壓實際容量超過上限 (Zip Bomb 防護): {info.filename}")
+                    dst.write(chunk)
+    return True
+
+
+def _validate_extracted_tree(extract_dir: Path, max_total_bytes: int = MAX_ARCHIVE_EXTRACT_BYTES) -> None:
+    """解壓後驗證目標目錄樹：全面禁止目錄逃逸、符號連結、硬連結與超限膨脹。"""
+    base_resolved = extract_dir.resolve()
+    total_bytes = 0
+    for root, dirs, files in os.walk(base_resolved, followlinks=False):
+        root_p = Path(root)
+        if root_p.is_symlink() or not root_p.resolve().is_relative_to(base_resolved):
+            raise ValueError(f"偵測到不安全目錄或符號連結: {root_p}")
+        for d in dirs:
+            dp = root_p / d
+            if dp.is_symlink() or not dp.resolve().is_relative_to(base_resolved):
+                raise ValueError(f"偵測到不安全子目錄或符號連結: {dp}")
+        for fn in files:
+            fp = root_p / fn
+            if fp.is_symlink():
+                raise ValueError(f"偵測到符號連結檔案並拒絕: {fp}")
+            st = os.lstat(fp)
+            if stat.S_ISLNK(st.st_mode):
+                raise ValueError(f"偵測到符號連結檔案並拒絕: {fp}")
+            if st.st_nlink > 1:
+                raise ValueError(f"偵測到硬連結檔案並拒絕: {fp}")
+            if not fp.resolve().is_relative_to(base_resolved):
+                raise ValueError(f"偵測到目錄穿越檔案: {fp}")
+            total_bytes += st.st_size
+            if total_bytes > max_total_bytes:
+                raise ValueError(f"解壓後總容量超過安全上限 ({max_total_bytes} bytes)")
+
+
+def _precheck_7z_cli(cli_bin: str, archive_path: Path, extract_dir: Path, max_total_bytes: int) -> bool:
+    """使用 7z l -slt 在解壓前預檢路徑穿越、符號連結與總容量上限。"""
+    try:
+        res = subprocess.run(
+            [cli_bin, "l", "-slt", str(archive_path)],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=120,
+        )
+        if res.returncode != 0:
+            return False
+        text = res.stdout.decode("utf-8", errors="replace")
+        cur: Dict[str, str] = {}
+        total_size = 0
+        for line in text.splitlines() + [""]:
+            s = line.strip()
+            if not s:
+                if "Path" in cur:
+                    p_val = cur.get("Path", "")
+                    attr = cur.get("Attributes", "")
+                    mode = cur.get("Mode", "")
+                    sym = cur.get("Symbolic Link", "")
+                    link = cur.get("Hard Link", "")
+                    is_dir = "D" in attr or mode.startswith("d")
+                    if sym or link or "L" in attr or mode.startswith("l"):
+                        return False
+                    if not is_dir and p_val:
+                        if _is_safe_archive_member_path(extract_dir, p_val) is None:
+                            return False
+                        try:
+                            sz = int(cur.get("Size") or 0)
+                        except ValueError:
+                            sz = 0
+                        if sz > MAX_ARCHIVE_ENTRY_BYTES:
+                            return False
+                        total_size += sz
+                        if total_size > max_total_bytes:
+                            return False
+                cur = {}
+                continue
+            if " = " in s:
+                k, v = s.split(" = ", 1)
+                cur[k.strip()] = v.strip()
+        return True
+    except Exception:
+        return False
+
+
+def _cleanup_extract_dir(extract_dir: Path) -> None:
+    for item in list(extract_dir.iterdir()):
+        try:
+            if item.is_symlink() or item.is_file():
+                item.unlink(missing_ok=True)
+            elif item.is_dir():
+                shutil.rmtree(item, ignore_errors=True)
+        except Exception:
+            pass
+
+
 def unpack_all_nested_archives(target_dir: Path, max_depth: int = 3):
     """遞迴搜尋並解壓目錄下所有巢狀壓縮檔 (例如司法院月度 RAR 內部包含之各法院 ZIP 包)"""
+    base_resolved = Path(target_dir).resolve()
     for _ in range(max_depth):
         nested = [
             f for f in target_dir.rglob("*")
-            if f.is_file() and f.suffix.lower() in (".zip", ".rar", ".7z")
+            if f.is_file() and not f.is_symlink()
+            and f.resolve().is_relative_to(base_resolved)
+            and f.suffix.lower() in (".zip", ".rar", ".7z")
         ]
         if not nested:
             break
         for arc in nested:
-            sub_d = arc.parent / f"_extracted_{arc.stem}"
+            sub_d = (arc.parent / f"_extracted_{arc.stem}").resolve()
+            if not sub_d.is_relative_to(base_resolved):
+                continue
             sub_d.mkdir(parents=True, exist_ok=True)
             if extract_archive_to_temp(arc, sub_d):
-                arc.unlink(missing_ok=True)
+                if not arc.is_symlink():
+                    arc.unlink(missing_ok=True)
 
 
-def extract_archive_to_temp(archive_path: Path, extract_dir: Path) -> bool:
+def extract_archive_to_temp(archive_path: Path, extract_dir: Path, max_total_bytes: int = MAX_ARCHIVE_EXTRACT_BYTES) -> bool:
     """
-    多引擎強健解壓 ZIP, RAR (含 RAR5), 7Z 等格式壓縮檔至指定臨時目錄。
-    支援依據 Magic Bytes 自癒偵測真實副檔名（防止 .bin 或副檔名不符問題）。
-    優先順序：
-    1. 系統命令列工具 (7z x -y -o{out_dir} {archive}、unar -o {out_dir} -f {archive}、unrar、WinRAR)
-    2. Python 套件 (py7zr、rarfile、zipfile)
+    多引擎安全解壓 ZIP, RAR (含 RAR5), 7Z 等格式壓縮檔至指定臨時目錄。
+    強制執行 Zip/7z/RAR Slip 路徑穿越防護、符號連結/硬連結拒絕與 Zip Bomb 總量上限檢查。
     """
     archive_path = Path(archive_path)
     extract_dir = Path(extract_dir)
@@ -632,7 +810,86 @@ def extract_archive_to_temp(archive_path: Path, extract_dir: Path) -> bool:
         except Exception:
             pass
 
-    # 1. 優先呼叫系統命令列工具（支援 RAR5、大檔、巢狀目錄）
+    # 0. ZIP 優先採用 Python 內建安全串流解壓（完全掌控路徑、連結與位元組上限）
+    if ext == ".zip":
+        try:
+            _safe_extract_zip(target_archive, extract_dir, max_total_bytes=max_total_bytes)
+            _validate_extracted_tree(extract_dir, max_total_bytes=max_total_bytes)
+            return True
+        except ValueError as ve:
+            print(f"[Security] 拒絕不安全 ZIP 壓縮檔 {archive_path.name}: {ve}")
+            _cleanup_extract_dir(extract_dir)
+            return False
+        except Exception:
+            _cleanup_extract_dir(extract_dir)
+
+    # 1. 優先透過 Python 套件預檢 RAR / 7Z 元資料
+    if ext == ".7z":
+        try:
+            import py7zr
+            with py7zr.SevenZipFile(target_archive, mode="r") as z:
+                total_sz = 0
+                for info in z.list():
+                    if getattr(info, "is_symlink", False) or getattr(info, "is_junction", False):
+                        raise ValueError(f"拒絕 7Z 符號連結: {info.filename}")
+                    if not getattr(info, "is_directory", False):
+                        if _is_safe_archive_member_path(extract_dir, info.filename) is None:
+                            raise ValueError(f"拒絕 7Z 路徑穿越: {info.filename}")
+                        sz = int(getattr(info, "uncompressed", 0) or 0)
+                        if sz > MAX_ARCHIVE_ENTRY_BYTES:
+                            raise ValueError(f"單一檔案過大: {info.filename}")
+                        total_sz += sz
+                        if total_sz > max_total_bytes:
+                            raise ValueError("7Z 解壓容量超過安全上限")
+                z.extractall(extract_dir)
+            _validate_extracted_tree(extract_dir, max_total_bytes=max_total_bytes)
+            return True
+        except ValueError as ve:
+            print(f"[Security] 拒絕不安全 7Z 壓縮檔 {archive_path.name}: {ve}")
+            _cleanup_extract_dir(extract_dir)
+            return False
+        except Exception:
+            _cleanup_extract_dir(extract_dir)
+
+    if ext == ".rar":
+        try:
+            import rarfile
+            for possible_tool in ("unar", "7z", r"C:\Program Files\7-Zip\7z.exe", "unrar"):
+                if shutil.which(possible_tool) or Path(possible_tool).exists():
+                    rarfile.UNRAR_TOOL = possible_tool
+                    break
+            with rarfile.RarFile(target_archive) as rf:
+                total_sz = 0
+                for info in rf.infolist():
+                    if hasattr(info, "is_symlink") and info.is_symlink():
+                        raise ValueError(f"拒絕 RAR 符號連結: {info.filename}")
+                    if not info.is_dir():
+                        if _is_safe_archive_member_path(extract_dir, info.filename) is None:
+                            raise ValueError(f"拒絕 RAR 路徑穿越: {info.filename}")
+                        sz = int(getattr(info, "file_size", 0) or 0)
+                        if sz > MAX_ARCHIVE_ENTRY_BYTES:
+                            raise ValueError(f"單一檔案過大: {info.filename}")
+                        total_sz += sz
+                        if total_sz > max_total_bytes:
+                            raise ValueError("RAR 解壓容量超過安全上限")
+                rf.extractall(extract_dir)
+            _validate_extracted_tree(extract_dir, max_total_bytes=max_total_bytes)
+            return True
+        except ValueError as ve:
+            print(f"[Security] 拒絕不安全 RAR 壓縮檔 {archive_path.name}: {ve}")
+            _cleanup_extract_dir(extract_dir)
+            return False
+        except Exception:
+            _cleanup_extract_dir(extract_dir)
+
+    # 2. 系統命令列工具（預檢 + 解壓後嚴格驗證）
+    sevenz_bins = ["7z", r"C:\Program Files\7-Zip\7z.exe", r"C:\Program Files (x86)\7-Zip\7z.exe"]
+    active_7z = next((b for b in sevenz_bins if shutil.which(b) or Path(b).exists()), None)
+    if active_7z:
+        if not _precheck_7z_cli(active_7z, target_archive, extract_dir, max_total_bytes):
+            print(f"[Security] 7z 預檢未通過（疑似路徑穿越、連結或容量超限）: {archive_path.name}")
+            return False
+
     cli_candidates = [
         ["7z", "x", "-y", f"-o{str(extract_dir)}", str(target_archive)],
         [r"C:\Program Files\7-Zip\7z.exe", "x", "-y", f"-o{str(extract_dir)}", str(target_archive)],
@@ -650,42 +907,14 @@ def extract_archive_to_temp(archive_path: Path, extract_dir: Path) -> bool:
             try:
                 res = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=600)
                 if res.returncode == 0:
+                    _validate_extracted_tree(extract_dir, max_total_bytes=max_total_bytes)
                     return True
+            except ValueError as ve:
+                print(f"[Security] 解壓後驗證失敗 {archive_path.name}: {ve}")
+                _cleanup_extract_dir(extract_dir)
+                return False
             except Exception:
-                pass
-
-    # 2. Python 原生 ZIP 解壓
-    if ext == ".zip":
-        try:
-            with zipfile.ZipFile(target_archive, "r") as z:
-                z.extractall(extract_dir)
-            return True
-        except Exception:
-            pass
-
-    # 3. Python 套件 py7zr (針對 7Z)
-    if ext == ".7z":
-        try:
-            import py7zr
-            with py7zr.SevenZipFile(target_archive, mode="r") as z:
-                z.extractall(extract_dir)
-            return True
-        except Exception:
-            pass
-
-    # 4. Python 套件 rarfile (針對 RAR5 自動調配 unar / 7z)
-    if ext == ".rar":
-        try:
-            import rarfile
-            for possible_tool in ("unar", "7z", r"C:\Program Files\7-Zip\7z.exe", "unrar"):
-                if shutil.which(possible_tool) or Path(possible_tool).exists():
-                    rarfile.UNRAR_TOOL = possible_tool
-                    break
-            with rarfile.RarFile(target_archive) as rf:
-                rf.extractall(extract_dir)
-            return True
-        except Exception:
-            pass
+                _cleanup_extract_dir(extract_dir)
 
     return False
 
