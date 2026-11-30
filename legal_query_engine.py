@@ -692,9 +692,7 @@ def search_precedents_advanced(
     審級脈絡時間軸滑桿過濾 (time_filter)、
     爭點實質性過濾 (filter_no_legal_issue: 自動排除無實體爭鳴之純程序駁回/例行裁定，並附掛歷審案號)
     """
-    catalog = get_precedents_catalog()
-    if not catalog:
-        return []
+    catalog = get_precedents_catalog() or []
 
     results = []
     clean_year = jud_year.strip().replace("年", "").replace("度", "")
@@ -965,9 +963,7 @@ def search_local_precedents(
     支援案號縮寫智慧匹配（如 108台上908民、108台抗大897裁、院字2949、重上更一15）
     支援時間軸過濾滑桿 (time_filter)
     """
-    catalog = get_precedents_catalog()
-    if not catalog:
-        return []
+    catalog = get_precedents_catalog() or []
 
     # 1. 組合綜合查詢字串
     query_parts = [query.strip()]
@@ -1116,12 +1112,6 @@ def search_local_precedents(
                 if len(s_tok) >= 2 and any(s_tok in law for law in laws_cited):
                     score += 45
 
-        # 大法庭與憲法裁判權重加成
-        if "大法庭" in level:
-            score += 15
-        elif "憲法" in level or "大法官" in level:
-            score += 10
-
         # 科目匹配加成
         item_sub = item.get("subject", "")
         if subject and "全部" not in subject:
@@ -1156,6 +1146,11 @@ def search_local_precedents(
             score += 30
 
         if score > 0:
+            # 僅於實際命中查詢條件後，才加上大法庭／憲法裁判權重加成（避免零命中資料灌入結果）
+            if "大法庭" in level:
+                score += 15
+            elif "憲法" in level or "大法官" in level:
+                score += 10
             scored_items.append((score, item))
 
     scored_items.sort(key=lambda x: -x[0])

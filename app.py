@@ -3823,12 +3823,17 @@ def render_judgements_ingest_view():
                 quick_up = st.file_uploader("選取欲放入監控目錄之裁判壓縮檔 (.rar, .7z, .zip, .json, .jsonl)：", type=["rar", "7z", "zip", "json", "jsonl"], key="quick_uploader_to_judgements")
 
                 if quick_up is not None:
-
-                    save_dest = active_monitored_dir / quick_up.name
-
-                    with open(save_dest, "wb") as f_save:
-
-                        f_save.write(quick_up.getbuffer())
+                    safe_up_name = Path(str(quick_up.name or "")).name
+                    if not safe_up_name or safe_up_name.startswith(".") or ".." in safe_up_name:
+                        st.error("❌ 無效的檔案名稱（禁止隱藏檔或路徑穿越字元）。")
+                    else:
+                        base_mon_dir = Path(active_monitored_dir).resolve()
+                        save_dest = (base_mon_dir / safe_up_name).resolve()
+                        if not save_dest.is_relative_to(base_mon_dir):
+                            st.error("❌ 偵測到路徑穿越，已拒絕寫入。")
+                        else:
+                            with open(save_dest, "wb") as f_save:
+                                f_save.write(quick_up.getbuffer())
 
                     st.success(f"✅ 檔案 `{quick_up.name}` 已成功放入 `{active_monitored_dir}`！點擊下方按鈕即可重新掃描入庫。")
 
@@ -5369,7 +5374,7 @@ elif app_mode == MODE_EVAL or any(k in app_mode for k in ["試卷", "評分", "�
 
                         with st.spinner("🔍 正在解析試題檔案與執行 OCR 辨識..."):
 
-                            txt_q, imgs_q = parse_document(q_up.read(), q_up.name, auto_ocr_handwriting=True)
+                            txt_q, imgs_q = parse_document(q_up.getvalue(), q_up.name, auto_ocr_handwriting=True)
 
                             if txt_q and len(txt_q.strip()) > 20:
 
@@ -5517,7 +5522,7 @@ elif app_mode == MODE_EVAL or any(k in app_mode for k in ["試卷", "評分", "�
 
             for f in uploaded_files:
 
-                txt, imgs = parse_document(f.read(), f.name)
+                txt, imgs = parse_document(f.getvalue(), f.name)
 
                 if txt:
 
@@ -6651,7 +6656,7 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
 
                     with st.spinner("🔍 正在解析文件；若為手寫或掃描檔，自動啟動 Gemini OCR 文字辨識進行辨識..."):
 
-                        parsed_text, _ = parse_document(uploaded_note_file.read(), uploaded_note_file.name, auto_ocr_handwriting=True)
+                        parsed_text, _ = parse_document(uploaded_note_file.getvalue(), uploaded_note_file.name, auto_ocr_handwriting=True)
 
                         notes_from_file = parsed_text
 
@@ -7130,7 +7135,7 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
 
                             try:
 
-                                fbytes = uploaded_pdf.read()
+                                fbytes = uploaded_pdf.getvalue()
 
                                 parsed_text, _ = parse_document(fbytes, fname)
 
@@ -12519,6 +12524,7 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
                         "question": user_question.strip(),
                         "answer": qa_res.get("content", ""),
                     })
+                    st.session_state["qa_conversation_history"] = st.session_state["qa_conversation_history"][-20:]
                     _qa_status.update(label=f"法學檢索與爭點分析完成（命中 {_hit_cnt} 筆來源）", state="complete", expanded=False)
                 except Exception as qe:
                     _qa_status.update(label="法學檢索失敗", state="error", expanded=False)
@@ -13140,6 +13146,7 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
                         "answer": fu_res.get("content", "")
 
                     })
+                    st.session_state["qa_conversation_history"] = st.session_state["qa_conversation_history"][-20:]
 
                     st.rerun()
 
@@ -16594,22 +16601,17 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
                                 st.warning("🔒 基於著作權保護，未獲授權僅能調閱法規與公開判決，筆記與教材請輸入開發者金鑰解鎖。")
 
                             elif m_info["output_path"].exists():
-
-                                with open(m_info["output_path"], "rb") as f_pdf:
-
-                                    st.download_button(
-
-                                        label=f"⬇️ 立即下載【{sel_subject}】全科整合手寫體系總筆記 PDF",
-
-                                        data=f_pdf.read(),
-
-                                        file_name=m_info["output_path"].name,
-
-                                        mime="application/pdf",
-
-                                        key="btn_dl_merged_pdf"
-
-                                    )
+                                try:
+                                    with open(m_info["output_path"], "rb") as f_pdf:
+                                        st.download_button(
+                                            label=f"⬇️ 立即下載【{sel_subject}】全科整合手寫體系總筆記 PDF",
+                                            data=f_pdf.read(),
+                                            file_name=m_info["output_path"].name,
+                                            mime="application/pdf",
+                                            key="btn_dl_merged_pdf"
+                                        )
+                                except OSError as e_pdf_io:
+                                    st.warning(f"讀取合併 PDF 失敗：{e_pdf_io}")
 
     
 

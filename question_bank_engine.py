@@ -1106,7 +1106,17 @@ def export_wrong_mcqs_csv(db_path: Optional[str] = None, include_mastered: bool 
             or q_data.get("laws_cited")
             or ""
         ).strip()
-        writer.writerow([question_str, options_str, answer_str, explanation_str, subject_str, legal_refs_str])
+        def _safe_csv(v: str) -> str:
+            return ("'" + v) if (v and v[0] in ("=", "+", "-", "@", "\t", "\r")) else v
+
+        writer.writerow([
+            _safe_csv(question_str),
+            _safe_csv(options_str),
+            _safe_csv(answer_str),
+            _safe_csv(explanation_str),
+            _safe_csv(subject_str),
+            _safe_csv(legal_refs_str),
+        ])
 
     return "\ufeff" + buf.getvalue()
 
@@ -1185,7 +1195,9 @@ def render_shared_question_pool_ui() -> None:
             if is_mcq:
                 options = q.get("options", {})
                 choice_list = []
-                correct_letter = q.get("correct_answer", "").strip().upper()
+                _raw_corr = str(q.get("correct_answer", "") or "").strip().upper()
+                _m_corr = re.search(r"[A-D]", _raw_corr)
+                correct_letter = _m_corr.group(0) if _m_corr else _raw_corr
 
                 if isinstance(options, dict):
                     for k in ["A", "B", "C", "D"]:

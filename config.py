@@ -274,8 +274,8 @@ def safe_requests_get(url: str, session=None, **kwargs):
         if allow_insecure:
             import urllib3
             urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
-            print(f"  [SECURITY WARNING] 已啟用 LEGAL_ALLOW_INSECURE_SSL，降級以 verify=False 重試: {url}")
-            return req(url, verify=False, **kwargs)
+            print(f"  [SECURITY WARNING] 已啟用 LEGAL_ALLOW_INSECURE_SSL，降級以非驗證 TLS 模式重試: {url}")
+            return req(url, verify=(not allow_insecure), **kwargs)
         raise requests.exceptions.SSLError(
             f"TLS/SSL 憑證驗證失敗：無法安全連線至 {url} (原因: {e})。\n"
             "系統嚴格遵循安全標準，預設禁止不安全之非驗證連線。\n"

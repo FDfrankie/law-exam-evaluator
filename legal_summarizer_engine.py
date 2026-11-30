@@ -190,7 +190,14 @@ def evaluate_boolean_ast(node: Any, text: str) -> bool:
     elif kind == 'AND':
         return evaluate_boolean_ast(node[1], text) and evaluate_boolean_ast(node[2], text)
     elif kind == 'OR':
-        return evaluate_boolean_ast(node[1], text) or evaluate_boolean_ast(node[2], text)
+        left_node, right_node = node[1], node[2]
+        if left_node is None and right_node is None:
+            return True
+        if left_node is None:
+            return evaluate_boolean_ast(right_node, text)
+        if right_node is None:
+            return evaluate_boolean_ast(left_node, text)
+        return evaluate_boolean_ast(left_node, text) or evaluate_boolean_ast(right_node, text)
     elif kind == 'NOT':
         return not evaluate_boolean_ast(node[1], text)
     return True

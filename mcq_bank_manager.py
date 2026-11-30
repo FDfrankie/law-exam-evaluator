@@ -246,10 +246,10 @@ class MCQBankManager:
 
     @staticmethod
     def _generate_question_hash(q_text: str, opt_a: str = "") -> str:
-        """依題目題幹與選項計算唯一指紋雜湊"""
-        clean_q = re.sub(r'\s+', '', str(q_text))[:60]
-        clean_a = re.sub(r'\s+', '', str(opt_a))[:20]
-        return hashlib.md5(f"{clean_q}_{clean_a}".encode("utf-8")).hexdigest()[:12]
+        """依完整題目題幹與選項計算唯一指紋雜湊（避免題組題前 60 字相同發生碰撞）"""
+        clean_q = re.sub(r'\s+', '', str(q_text or ""))
+        clean_a = re.sub(r'\s+', '', str(opt_a or ""))
+        return hashlib.sha256(f"{clean_q}_{clean_a}".encode("utf-8")).hexdigest()[:16]
 
     def load_all_base_questions(self) -> List[Dict[str, Any]]:
         """全量彙整所有底層靜態題庫與動態社群題庫（結合檔案 mtime 快取避免每次重讀磁碟）"""
@@ -1108,9 +1108,12 @@ def sample_wrong_mcqs(subject: Optional[str] = None, limit: int = 15, wrong_item
         if not x.get("mastered", False)
         and (not subject or subject == "全部考科" or subject in str(x.get("subject", "")))
     ]
-    if len(active) > limit:
-        return random.sample(active, limit)
-    return active[:limit]
+    safe_limit = max(0, int(limit or 0))
+    if safe_limit == 0:
+        return []
+    if len(active) > safe_limit:
+        return random.sample(active, safe_limit)
+    return active[:safe_limit]
 
 
 def record_wrong_mcq_retest_result(q_item: Dict[str, Any], is_correct: bool) -> bool:
@@ -1123,4 +1126,5 @@ def record_wrong_mcq_retest_result(q_item: Dict[str, Any], is_correct: bool) -> 
             return True
     else:
         q_item["correct_streak"] = 0
+        q_item["mastered"] = False
     return False

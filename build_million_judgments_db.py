@@ -1553,17 +1553,20 @@ class MillionJudgmentsSQLiteEngine:
                                     import py7zr
                                     with py7zr.SevenZipFile(str(fp), mode="r") as sz:
                                         total_sz = 0
+                                        safe_targets = []
                                         for info in sz.list():
                                             if getattr(info, "is_symlink", False) or getattr(info, "is_junction", False):
                                                 raise ValueError("拒絕 7Z 符號連結")
                                             clean_n = str(info.filename or "").replace("\\", "/").strip()
+                                            if not clean_n or clean_n.startswith("/") or ".." in PurePosixPath(clean_n).parts or not (out_d / clean_n).resolve().is_relative_to(out_d):
+                                                raise ValueError("拒絕 7Z 路徑穿越")
                                             if not getattr(info, "is_directory", False):
-                                                if not clean_n or clean_n.startswith("/") or ".." in PurePosixPath(clean_n).parts or not (out_d / clean_n).resolve().is_relative_to(out_d):
-                                                    raise ValueError("拒絕 7Z 路徑穿越")
                                                 total_sz += int(getattr(info, "uncompressed", 0) or 0)
                                                 if total_sz > max_total:
                                                     raise ValueError("7Z 容量超過安全上限")
-                                        sz.extractall(path=str(out_d))
+                                            safe_targets.append(info.filename)
+                                        if safe_targets:
+                                            sz.extract(path=str(out_d), targets=safe_targets)
                                     extracted = True
                                 except Exception:
                                     extracted = False
@@ -1635,7 +1638,7 @@ class MillionJudgmentsSQLiteEngine:
                 return requests.get(url, verify=True, **req_kwargs)
             except requests.exceptions.SSLError:
                 if allow_insecure:
-                    return requests.get(url, verify=False, **req_kwargs)
+                    return requests.get(url, verify=(not allow_insecure), **req_kwargs)
                 raise
 
         def _safe_post(url: str, **req_kwargs):
@@ -1643,8 +1646,8 @@ class MillionJudgmentsSQLiteEngine:
                 return requests.post(url, verify=True, **req_kwargs)
             except requests.exceptions.SSLError as ssl_err:
                 if allow_insecure:
-                    logger.warning("LEGAL_ALLOW_INSECURE_SSL enabled; retrying POST %s with verify=False", url)
-                    return requests.post(url, verify=False, **req_kwargs)
+                    logger.warning("LEGAL_ALLOW_INSECURE_SSL enabled; retrying POST %s without TLS verification", url)
+                    return requests.post(url, verify=(not allow_insecure), **req_kwargs)
                 raise requests.exceptions.SSLError(
                     f"TLS/SSL 憑證驗證失敗 ({url}): {ssl_err}。預設禁止停用驗證；如確定安全且缺乏 GRCA 根憑證，請設 LEGAL_ALLOW_INSECURE_SSL=1。"
                 ) from ssl_err

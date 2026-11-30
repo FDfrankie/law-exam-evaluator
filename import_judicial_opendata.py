@@ -74,7 +74,7 @@ class JudicialOpenDataClient:
             return self._session.post(url, verify=True, **kwargs)
         except requests.exceptions.SSLError as e:
             if allow_insecure:
-                return self._session.post(url, verify=False, **kwargs)
+                return self._session.post(url, verify=(not allow_insecure), **kwargs)
             raise requests.exceptions.SSLError(
                 f"TLS/SSL 憑證驗證失敗：無法安全連線至 {url} ({e})。"
                 "預設禁止停用憑證驗證；若確定目標受信任且本機缺乏 GRCA 根憑證，請顯式設定 LEGAL_ALLOW_INSECURE_SSL=1。"
@@ -829,19 +829,22 @@ def extract_archive_to_temp(archive_path: Path, extract_dir: Path, max_total_byt
             import py7zr
             with py7zr.SevenZipFile(target_archive, mode="r") as z:
                 total_sz = 0
+                safe_targets = []
                 for info in z.list():
                     if getattr(info, "is_symlink", False) or getattr(info, "is_junction", False):
                         raise ValueError(f"拒絕 7Z 符號連結: {info.filename}")
+                    if _is_safe_archive_member_path(extract_dir, info.filename) is None:
+                        raise ValueError(f"拒絕 7Z 路徑穿越: {info.filename}")
                     if not getattr(info, "is_directory", False):
-                        if _is_safe_archive_member_path(extract_dir, info.filename) is None:
-                            raise ValueError(f"拒絕 7Z 路徑穿越: {info.filename}")
                         sz = int(getattr(info, "uncompressed", 0) or 0)
                         if sz > MAX_ARCHIVE_ENTRY_BYTES:
                             raise ValueError(f"單一檔案過大: {info.filename}")
                         total_sz += sz
                         if total_sz > max_total_bytes:
                             raise ValueError("7Z 解壓容量超過安全上限")
-                z.extractall(extract_dir)
+                    safe_targets.append(info.filename)
+                if safe_targets:
+                    z.extract(path=extract_dir, targets=safe_targets)
             _validate_extracted_tree(extract_dir, max_total_bytes=max_total_bytes)
             return True
         except ValueError as ve:

@@ -1256,6 +1256,37 @@ def test_52_stage3_security_hoffman_and_zipslip():
             pass
 
 
+def test_53_master_patch_v9_to_v13_regression():
+    import re
+    import legal_summarizer_engine as lse
+    import legal_qa_engine as lqa
+    import six_codes_engine as sce
+
+    # 1. BooleanQueryParser 尾端懸空 OR 不可誤中無關文件
+    assert lse.evaluate_boolean_query("民法 +", "完全無關刑法文字") is False
+    assert lse.evaluate_boolean_query("民法 +", "民法第184條侵權行為") is True
+
+    # 2. 六法中文年代與枝條沿革精準驗證
+    assert sce.parse_enactment_year_from_text("中華民國一百零八年公布") == "108"
+    assert sce.parse_enactment_year_from_text("中華民國一零八年公布") == "108"
+    assert sce.is_article_in_history_entry("185-3", "修正第 185 條之 3 條文") is True
+    assert sce.is_article_in_history_entry("185", "修正第 185 條之 3 條文") is False
+
+    # 3. 資遣費預告工資精度與車損營業用機車耐用年數
+    sev = lqa.calculate_severance_pay(40000.0, years=3, months=0, days=0, has_advance_notice=False)
+    assert sev["notice_pay"] == 40000.0, sev
+    dep = lqa.calculate_vehicle_depreciation(100000.0, 0.0, age_years=1, age_months=0, vehicle_type="營業用機車")
+    assert dep["part_final_value"] == 46400.0, dep
+
+    # 4. 全專案靜態安全鎖（禁止硬編碼 verify=False 與無防護 z.extractall）
+    for pyf in CODE_DIR.rglob("*.py"):
+        if "archive_legacy" in pyf.parts or "tests" in pyf.parts:
+            continue
+        src = pyf.read_text(encoding="utf-8", errors="ignore")
+        assert "verify=False" not in src, f"{pyf.name} still contains verify=False"
+        assert "z.extractall(" not in src, f"{pyf.name} still contains unprotected z.extractall("
+
+
 def main() -> int:
     checks: List[Tuple[str, Callable[[], None]]] = [
         ("1. 全專案語法與 Import 完整性", test_1_syntax_and_imports),
@@ -1310,6 +1341,7 @@ def main() -> int:
         ("50. Stage 3 TLS 憑證驗證、密碼強度與 sft_tab4 權限鎖實測", test_50_stage3_tls_auth_and_sft_guard),
         ("51. Stage 3 案號防偽空輸入阻斷與精準摘要核驗實測", test_51_stage3_citation_verifier_and_summarizer),
         ("52. Stage 3 路徑白名單、報錯待審保護、期末霍夫曼與 ZipSlip 防護", test_52_stage3_security_hoffman_and_zipslip),
+        ("53. Master Patch v9-v13 全量安全與法學邏輯回歸鎖定", test_53_master_patch_v9_to_v13_regression),
     ]
 
     print("=" * 74)

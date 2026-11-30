@@ -69,13 +69,19 @@ def calculate_vehicle_depreciation(
     依行政院固定資產耐用年數表與最高法院 77 年度第九次民事庭會議決議精算車損折舊。
     零件折舊，工資不予折舊。殘值保底 10%。
     """
-    # 決定耐用年數與定率遞減率
-    if "營業" in vehicle_type or "計程車" in vehicle_type:
-        useful_years = 4
-        rate = 0.438
-    elif "機車" in vehicle_type:
+    # 防護負數與極端車齡 DoS
+    part_cost = max(0.0, float(part_cost))
+    labor_cost = max(0.0, float(labor_cost))
+    age_years = max(0, min(int(age_years), 50))
+    age_months = max(0, min(int(age_months), 11))
+
+    # 決定耐用年數與定率遞減率（機車優先於泛稱營業，避免營業用機車誤套 4 年）
+    if "機車" in vehicle_type:
         useful_years = 3
         rate = 0.536
+    elif "營業" in vehicle_type or "計程車" in vehicle_type:
+        useful_years = 4
+        rate = 0.438
     elif "貨車" in vehicle_type:
         useful_years = 4
         rate = 0.438
