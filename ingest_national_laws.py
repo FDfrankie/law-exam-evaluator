@@ -8,6 +8,7 @@ import os
 import sys
 import json
 import re
+import shutil
 import zipfile
 import urllib3
 import requests
@@ -50,10 +51,30 @@ def download_and_extract(url: str, name: str) -> Path:
     
     print(f"  [SAVED] {name}.zip ({total_bytes / (1024*1024):.2f} MB)")
     
-    # Extract
+    # Safe Extract (prevent Zip Slip, symlinks, and Zip Bomb)
+    base_dir = OUTPUT_DIR.resolve()
+    max_total_bytes = 512 * 1024 * 1024  # 512 MB cap
+    extracted_files = []
+    total_extracted = 0
     with zipfile.ZipFile(zip_path, 'r') as z:
-        z.extractall(OUTPUT_DIR)
-        extracted_files = z.namelist()
+        for info in z.infolist():
+            member_name = info.filename
+            # Reject symlinks (Unix mode 0o120000)
+            if ((info.external_attr >> 16) & 0o170000) == 0o120000:
+                raise ValueError(f"Unsafe symlink in zip archive: {member_name}")
+            target_path = (base_dir / member_name).resolve()
+            if not target_path.is_relative_to(base_dir):
+                raise ValueError(f"Zip Slip path traversal detected: {member_name}")
+            total_extracted += info.file_size
+            if total_extracted > max_total_bytes:
+                raise ValueError(f"Archive exceeds safe extraction limit ({max_total_bytes} bytes)")
+            if info.is_dir():
+                target_path.mkdir(parents=True, exist_ok=True)
+            else:
+                target_path.parent.mkdir(parents=True, exist_ok=True)
+                with z.open(info, 'r') as src_f, open(target_path, 'wb') as dst_f:
+                    shutil.copyfileobj(src_f, dst_f)
+            extracted_files.append(member_name)
         print(f"  [EXTRACTED] {extracted_files}")
     
     # Clean up zip

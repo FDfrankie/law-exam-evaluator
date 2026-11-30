@@ -2201,7 +2201,8 @@ def render_developer_pdf_action_bar(file_item_or_path: Any, unique_key: str = "p
         if st.button("📂 開啟 Google Drive 本地資料夾", key=f"open_folder_{unique_key}"):
             try:
                 import subprocess
-                subprocess.Popen(f'explorer /select,"{resolved_path}"')
+                if sys.platform == "win32":
+                    subprocess.Popen(["explorer", f"/select,{str(resolved_path)}"])
             except Exception:
                 pass
 

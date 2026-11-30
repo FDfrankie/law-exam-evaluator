@@ -106,10 +106,12 @@ class PrecedentCrawlerPipeline:
         for attempt in range(1, max_retries + 1):
             try:
                 headers = self._get_headers(referer)
+                allow_insecure = os.getenv("LEGAL_ALLOW_INSECURE_SSL", "").strip() == "1"
                 if self.session:
-                    import urllib3
-                    urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
-                    resp = self.session.get(url, headers=headers, timeout=20, verify=False)
+                    if allow_insecure:
+                        import urllib3
+                        urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+                    resp = self.session.get(url, headers=headers, timeout=20, verify=(not allow_insecure))
                     if resp.status_code == 200:
                         return resp.text
                     elif resp.status_code in (500, 502, 503, 504, 429):
@@ -121,8 +123,9 @@ class PrecedentCrawlerPipeline:
                 else:
                     import urllib.request
                     ctx = ssl.create_default_context()
-                    ctx.check_hostname = False
-                    ctx.verify_mode = ssl.CERT_NONE
+                    if allow_insecure:
+                        ctx.check_hostname = False
+                        ctx.verify_mode = ssl.CERT_NONE
                     req = urllib.request.Request(url, headers=headers)
                     with urllib.request.urlopen(req, timeout=20, context=ctx) as resp:
                         return resp.read().decode("utf-8", errors="ignore")
@@ -229,17 +232,20 @@ class PrecedentCrawlerPipeline:
                 ]
 
                 headers = self._get_headers(referer=ad_url)
+                allow_insecure = os.getenv("LEGAL_ALLOW_INSECURE_SSL", "").strip() == "1"
                 if self.session:
-                    import urllib3
-                    urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
-                    resp = self.session.post(ad_url, data=payload, headers=headers, verify=False, timeout=20)
+                    if allow_insecure:
+                        import urllib3
+                        urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+                    resp = self.session.post(ad_url, data=payload, headers=headers, verify=(not allow_insecure), timeout=20)
                     resp_text = resp.text
                 else:
                     data_bytes = urllib.parse.urlencode(payload).encode("utf-8")
                     req = urllib.request.Request(ad_url, data=data_bytes, headers=headers)
                     ctx = ssl.create_default_context()
-                    ctx.check_hostname = False
-                    ctx.verify_mode = ssl.CERT_NONE
+                    if allow_insecure:
+                        ctx.check_hostname = False
+                        ctx.verify_mode = ssl.CERT_NONE
                     with urllib.request.urlopen(req, timeout=20, context=ctx) as r:
                         resp_text = r.read().decode("utf-8", errors="ignore")
 

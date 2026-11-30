@@ -661,12 +661,13 @@ def get_dynamic_legal_grounding(topic_or_facts: str, subject: str = "", limit: i
     citations: List[Dict[str, Any]] = []
     seen_ids = set()
 
-    # 1. 萃取法條關鍵字（支援第X條之Y與第X-Y條）
+    # 1. 萃取法條關鍵字（支援民法/刑法/憲法、第X條之Y與第X-Y條，並排除前置動詞/介詞）
     law_matches = re.findall(
-        r"([一-龥]{2,15}(?:憲法|法|條例))\s*第?\s*(\d+(?:之\d+|-\d+)?)\s*條(?:\s*之\s*(\d+))?",
+        r"(?:中華民國)?(憲法增修條文|憲法訴訟法|民事訴訟法|刑事訴訟法|行政訴訟法|行政程序法|行政罰法|行政執行法|國家賠償法|勞動基準法|證券交易法|強制執行法|消費者保護法|土地法|公司法|票據法|保險法|海商法|智慧財產案件審理法|著作權法|商標法|專利法|營業秘密法|家事事件法|民法|刑法|憲法|[一-龥]{2,14}(?:法|條例))\s*第?\s*(\d+(?:之\d+|-\d+)?)\s*條(?:\s*之\s*(\d+))?",
         topic_or_facts,
     )
-    for law_name, art_no, post_sub in law_matches[:3]:
+    for raw_law_name, art_no, post_sub in law_matches[:3]:
+        law_name = re.sub(r"^(?:依|依據|按|違反|適用|參照|準用|就|於|及|與|或)", "", raw_law_name).strip() or raw_law_name
         full_no = f"{art_no}-{post_sub}" if post_sub and ("-" not in art_no and "之" not in art_no) else art_no.replace("之", "-")
         try:
             laws_p = eng.get_precedents_by_law(law_name, full_no, limit=2)

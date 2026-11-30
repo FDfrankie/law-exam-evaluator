@@ -37,16 +37,27 @@ _PATH_KEYS_TO_REDACT = frozenset({
     "base_dir",
     "inbox_dir",
 })
-_LOCAL_PATH_RE = re.compile(r"^(?:[A-Za-z]:[/\\]|\\\\|/)")
+import threading
+from fastapi import Request
+
+_LOCAL_PATH_RE = re.compile(r"(?:[A-Za-z]:[/\\][^\s]+|\\\\[^\s]+|file://[^\s]+|~/[^\s]+)")
+_DB_QUERY_SEMAPHORE = threading.BoundedSemaphore(value=max(1, int(os.getenv("DB_BRIDGE_MAX_CONCURRENCY", "4"))))
+_DEBUG_DOCS = os.getenv("DB_BRIDGE_DEBUG", "").strip() == "1"
+
+# Prevent bridge server from recursively calling itself via LOCAL_DB_API_URL
+os.environ["DB_BRIDGE_DISABLE_REMOTE_FALLBACK"] = "1"
 
 app = FastAPI(
     title="LawExamData Judicial DB Bridge API",
     version="1.0.0",
     description="高速唯讀穿透查詢本機 797 萬筆裁判索引與權威判例庫",
+    docs_url="/docs" if _DEBUG_DOCS else None,
+    redoc_url="/redoc" if _DEBUG_DOCS else None,
+    openapi_url="/openapi.json" if _DEBUG_DOCS else None,
 )
 
-_cors_origins_raw = os.getenv("DB_BRIDGE_CORS_ORIGINS", "*").strip()
-_cors_origins = [o.strip() for o in _cors_origins_raw.split(",") if o.strip()] or ["*"]
+_cors_origins_raw = os.getenv("DB_BRIDGE_CORS_ORIGINS", "").strip()
+_cors_origins = [o.strip() for o in _cors_origins_raw.split(",") if o.strip()]
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_origins,
@@ -132,10 +143,12 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
 @app.get("/health")
 def health():
     eng = get_million_db_engine()
+    avail = bool(eng.is_available())
+    if not avail:
+        raise HTTPException(status_code=503, detail="Database engine unavailable")
     return {
         "ok": True,
-        "mode": getattr(eng, "db_mode", "unknown"),
-        "available": bool(eng.is_available()),
+        "available": True,
     }
 
 
@@ -159,60 +172,66 @@ def stats():
 @app.get("/search", dependencies=[Depends(verify_bearer_token)])
 def search(
     query: str = Query(default="", max_length=500),
-    jud_year: str = "",
-    jud_word: str = "",
-    jud_no: str = "",
-    case_cause: str = "",
-    main_holding: str = "",
-    argument_issue: str = "",
-    cited_laws: str = "",
-    case_type: str = "全部",
-    court_system: str = "全部法院 (全體司法體系)",
+    jud_year: str = Query(default="", max_length=32),
+    jud_word: str = Query(default="", max_length=64),
+    jud_no: str = Query(default="", max_length=32),
+    case_cause: str = Query(default="", max_length=128),
+    main_holding: str = Query(default="", max_length=500),
+    argument_issue: str = Query(default="", max_length=500),
+    cited_laws: str = Query(default="", max_length=256),
+    case_type: str = Query(default="全部", max_length=64),
+    court_system: str = Query(default="全部法院 (全體司法體系)", max_length=128),
     filter_no_legal_issue: bool = True,
     top_k: int = Query(default=20, ge=1, le=100),
 ):
-    eng = get_million_db_engine()
-    return eng.search_fts_and_meta(
-        query=query,
-        jud_year=jud_year,
-        jud_word=jud_word,
-        jud_no=jud_no,
-        case_cause=case_cause,
-        main_holding=main_holding,
-        argument_issue=argument_issue,
-        cited_laws=cited_laws,
-        case_type=case_type,
-        court_system=court_system,
-        filter_no_legal_issue=filter_no_legal_issue,
-        top_k=top_k,
-    )
+    with _DB_QUERY_SEMAPHORE:
+        eng = get_million_db_engine()
+        res = eng.search_fts_and_meta(
+            query=query,
+            jud_year=jud_year,
+            jud_word=jud_word,
+            jud_no=jud_no,
+            case_cause=case_cause,
+            main_holding=main_holding,
+            argument_issue=argument_issue,
+            cited_laws=cited_laws,
+            case_type=case_type,
+            court_system=court_system,
+            filter_no_legal_issue=filter_no_legal_issue,
+            top_k=top_k,
+        )
+        return _redact_local_paths(res) if isinstance(res, dict) else [_redact_local_paths(r) if isinstance(r, dict) else r for r in (res or [])]
 
 
 @app.get("/lookup", dependencies=[Depends(verify_bearer_token)])
 def lookup(citation: str = Query(..., max_length=500)):
-    eng = get_million_db_engine()
-    res = eng.find_by_citation(citation)
-    return res if res else {"found": False, "citation": citation}
+    with _DB_QUERY_SEMAPHORE:
+        eng = get_million_db_engine()
+        res = eng.find_by_citation(citation)
+        return _redact_local_paths(res) if isinstance(res, dict) else {"found": False, "citation": citation}
 
 
 @app.get("/redirect", dependencies=[Depends(verify_bearer_token)])
-def redirect_target(case_id: str):
-    eng = get_million_db_engine()
-    res = eng.get_redirect_target(case_id)
-    return res if res else {"is_redirect": False, "case_id": case_id}
+def redirect_target(case_id: str = Query(..., max_length=200)):
+    with _DB_QUERY_SEMAPHORE:
+        eng = get_million_db_engine()
+        res = eng.get_redirect_target(case_id)
+        return _redact_local_paths(res) if isinstance(res, dict) else {"is_redirect": False, "case_id": case_id}
 
 
 @app.get("/appeal_chain", dependencies=[Depends(verify_bearer_token)])
 def appeal_chain(
-    case_id: str = "",
-    court: str = "",
-    year: str = "",
-    word: str = "",
-    no: str = "",
+    case_id: str = Query(default="", max_length=200),
+    court: str = Query(default="", max_length=128),
+    year: str = Query(default="", max_length=32),
+    word: str = Query(default="", max_length=64),
+    no: str = Query(default="", max_length=32),
 ):
-    return get_appeal_chain_engine().get_appeal_chain(
-        case_id=case_id, court=court, year=year, word=word, no=no
-    )
+    with _DB_QUERY_SEMAPHORE:
+        res = get_appeal_chain_engine().get_appeal_chain(
+            case_id=case_id, court=court, year=year, word=word, no=no
+        )
+        return _redact_local_paths(res) if isinstance(res, dict) else res
 
 
 if __name__ == "__main__":

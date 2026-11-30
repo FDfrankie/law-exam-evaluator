@@ -666,7 +666,7 @@ def match_case_abbreviation(parsed_info: dict, case_record: dict) -> bool:
             if cand_yr != req_yr:
                 return False
         else:
-            strict_yr_pat = rf'(?<!\d){re.escape(req_yr)}(?!\d)\s*(?:年|年度)'
+            strict_yr_pat = rf'(?<!\d){re.escape(req_yr)}(?!\d)\s*(?:年度|年)'
             if not re.search(strict_yr_pat, cid) and not re.search(strict_yr_pat, title):
                 return False
 

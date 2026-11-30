@@ -800,9 +800,15 @@ def _upsert_note_to_sqlite(filename: str, text: str) -> None:
         """)
         conn.execute(
             """
-            INSERT OR REPLACE INTO user_notes
+            INSERT INTO user_notes
             (note_id, filename, subject, author, page_count, size_mb, extracted_text, summary, has_ocr, updated_at)
             VALUES (?, ?, ?, '', 1, 0.0, ?, ?, 0, CURRENT_TIMESTAMP)
+            ON CONFLICT(note_id) DO UPDATE SET
+                filename = excluded.filename,
+                subject = excluded.subject,
+                extracted_text = excluded.extracted_text,
+                summary = excluded.summary,
+                updated_at = CURRENT_TIMESTAMP
             """,
             (filename, filename, subject, text, text[:300]),
         )
