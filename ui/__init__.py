@@ -19,6 +19,7 @@ from ui.components import (
     render_study_timer_widget,
     render_exam_pacing_timer,
     render_wrong_mcq_notebook_panel,
+    render_stage2_mock_arena_panel,
 )
 
 __all__ = [
@@ -39,4 +40,5 @@ __all__ = [
     "render_study_timer_widget",
     "render_exam_pacing_timer",
     "render_wrong_mcq_notebook_panel",
+    "render_stage2_mock_arena_panel",
 ]

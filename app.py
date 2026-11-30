@@ -117,6 +117,7 @@ from ui import (
     render_study_timer_widget,
     render_exam_pacing_timer,
     render_wrong_mcq_notebook_panel,
+    render_stage2_mock_arena_panel,
 )
 
 inject_global_styles()
@@ -4886,6 +4887,7 @@ if app_mode == MODE_HOME:
                 clear_bookmarks,
                 export_bookmarks_markdown,
                 export_bookmarks_docx,
+                export_bookmarks_anki,
             )
             _dev_bm = is_developer()
             _bms = get_bookmarks(is_dev=_dev_bm)
@@ -4903,7 +4905,19 @@ if app_mode == MODE_HOME:
                         if st.button("🗑️ 移除", key=f"btn_rm_bm_{_bm_idx}_{_bm_id}", use_container_width=True, disabled=not bool(_bm_id)):
                             remove_bookmark(_bm_id, is_dev=_dev_bm)
                             st.rerun()
-                _bm_c1, _bm_c2, _bm_c3 = st.columns([1.2, 1.2, 0.8])
+                _bm_c1, _bm_c2, _bm_c_anki, _bm_c3 = st.columns([1.1, 1.1, 1.1, 0.7])
+                with _bm_c_anki:
+                    try:
+                        st.download_button(
+                            "🃏 匯出 Anki (.apkg)",
+                            data=export_bookmarks_anki(_bms),
+                            file_name="law_exam_bookmarks.apkg",
+                            mime="application/octet-stream",
+                            key="dl_bookmarks_anki",
+                            use_container_width=True,
+                        )
+                    except Exception:
+                        pass
                 with _bm_c1:
                     st.download_button(
                         "⬇️ 匯出 Markdown 總複習講義",
@@ -4929,6 +4943,13 @@ if app_mode == MODE_HOME:
                     if st.button("🧹 清空全部", key="btn_clear_bookmarks_home", use_container_width=True):
                         clear_bookmarks(is_dev=_dev_bm)
                         st.rerun()
+
+    # 內嵌歷次評分成長曲線與弱點診斷（Feature #4，免新增頂層功能）
+    try:
+        from views.analytics_helper import render_evaluation_analytics_panel
+        render_evaluation_analytics_panel(expanded=False)
+    except Exception:
+        pass
 
     # 平台資源即時統計儀表板（動態快取統計資料庫實體筆數）
     total_mcq_cnt = len(get_cached_stage1_mcqs())
@@ -5186,13 +5207,13 @@ elif app_mode == MODE_EVAL or any(k in app_mode for k in ["試卷", "評分", "�
 
     st.write("上傳考生的手寫試卷照片、PDF 檔或 Word 電子稿，系統將自動進行 OCR 辨識、爭點比對與四大維度評分。")
 
-    with st.expander("⏱️ 二試實戰計時與配分建議時間", expanded=False):
-        _t_c1, _t_c2 = st.columns(2)
-        with _t_c1:
-            _exam_timer_mins = st.selectbox("計時器設定 (分鐘)：", [60, 90, 120], index=1, key="m1_timer_mins")
-        with _t_c2:
-            _q_pts = st.number_input("本題配分 (分)：", min_value=10, max_value=100, value=50, step=5, key="m1_q_pts")
-        st.caption(f"建議作答時間：約 **{int(_q_pts * 1.2)} 分鐘**（以總分 100 分 / {_exam_timer_mins} 分鐘估算）。")
+    with st.expander("⏱️ 二試全真限時模擬考場與配速診斷", expanded=False):
+        render_stage2_mock_arena_panel(key_prefix="m1_s2")
+    try:
+        from views.analytics_helper import render_evaluation_analytics_panel
+        render_evaluation_analytics_panel(expanded=False)
+    except Exception:
+        pass
 
 
 
@@ -5725,6 +5746,16 @@ elif app_mode == MODE_EVAL or any(k in app_mode for k in ["試卷", "評分", "�
 
         st.subheader("🔍 手寫謄錄作答內容")
         st.text_area("考生試卷文字排版還原：", value=result.get("transcription", ""), height=150, key="txt_eval_transcription_view")
+        try:
+            from views.eval_post_tools import render_eval_post_tools_panel
+            render_eval_post_tools_panel(
+                result,
+                question_text=st.session_state.get("question_text_content", ""),
+                is_dev=is_developer(),
+                allocated_mins=int(st.session_state.get("m1_s2_allocated_mins", 90) or 90),
+            )
+        except Exception:
+            pass
 
         st.subheader("✍️ 閱卷委員優化重構建議")
         rev_text = result.get("suggested_revision_annotated") or result.get("suggested_revision", "")
@@ -12524,7 +12555,8 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
                         "question": user_question.strip(),
                         "answer": qa_res.get("content", ""),
                     })
-                    st.session_state["qa_conversation_history"] = st.session_state["qa_conversation_history"][-20:]
+                    if len(st.session_state["qa_conversation_history"]) > 20:
+                        st.session_state["qa_conversation_history"] = st.session_state["qa_conversation_history"][-20:]
                     _qa_status.update(label=f"法學檢索與爭點分析完成（命中 {_hit_cnt} 筆來源）", state="complete", expanded=False)
                 except Exception as qe:
                     _qa_status.update(label="法學檢索失敗", state="error", expanded=False)
@@ -13146,7 +13178,8 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
                         "answer": fu_res.get("content", "")
 
                     })
-                    st.session_state["qa_conversation_history"] = st.session_state["qa_conversation_history"][-20:]
+                    if len(st.session_state["qa_conversation_history"]) > 20:
+                        st.session_state["qa_conversation_history"] = st.session_state["qa_conversation_history"][-20:]
 
                     st.rerun()
 
@@ -14327,8 +14360,17 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
 
             clean_ano_num = normalize_article_no(ano) or str(ano).strip()
             ano_disp = f"第 {clean_ano_num} 條" if clean_ano_num else str(ano)
+            _freq_info = {}
+            badge_freq = ""
+            try:
+                from views.six_codes_study_tools import get_article_exam_frequency
+                _freq_info = get_article_exam_frequency(lname, clean_ano_num)
+                if _freq_info.get("tier"):
+                    badge_freq = f" ｜ {_freq_info['tier']}({_freq_info['count']}次)"
+            except Exception:
+                _freq_info = {}
 
-            exp_label = f"📖 【{lname} {ano_disp}】{badge_amend}{badge_prec}{badge_orders_rulings}{badge_legis}{badge_materials}"
+            exp_label = f"📖 【{lname} {ano_disp}】{badge_freq}{badge_amend}{badge_prec}{badge_orders_rulings}{badge_legis}{badge_materials}"
 
             with st.expander(exp_label, expanded=bool(idx < 2 or art.get("is_latest_amendment"))):
 
@@ -14350,7 +14392,19 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
 
                 # 📜 條文核心本文：以高階法學排版呈現（段落項款縮排、但書與準用高亮，徹底防禦第第與條條重複）
 
-                st.markdown(render_formatted_article_html(content, f"📜 【{lname} {ano_disp}】現行有效條文全文"), unsafe_allow_html=True)
+                _cloze_on = st.toggle("🧠 考前挖空默背模式", value=False, key=f"tgl_cloze_{lname}_{clean_ano_num}_{idx}")
+                if _cloze_on:
+                    try:
+                        from views.six_codes_study_tools import render_cloze_article_html
+                        st.markdown(render_cloze_article_html(content, f"【{lname} {ano_disp}】"), unsafe_allow_html=True)
+                    except Exception:
+                        st.markdown(render_formatted_article_html(content, f"📜 【{lname} {ano_disp}】現行有效條文全文"), unsafe_allow_html=True)
+                else:
+                    st.markdown(render_formatted_article_html(content, f"📜 【{lname} {ano_disp}】現行有效條文全文"), unsafe_allow_html=True)
+                if _freq_info.get("exams"):
+                    with st.expander(f"🎯 歷年考過【{lname} {ano_disp}】之真題反查（共 {_freq_info['count']} 題）", expanded=False):
+                        for _ex in _freq_info["exams"][:5]:
+                            st.markdown(f"- **[{_ex['year']}年] {_ex['school']}｜{_ex['subject']}**：{_ex['snippet']}…")
 
                 render_clickable_legal_entities(content, key_prefix=f"six_art_{idx}_sticky")
 
@@ -14606,6 +14660,14 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
 
 
                     if filtered_precs:
+                        try:
+                            from views.six_codes_study_tools import annotate_precedent_evolution
+                            _evo_map = {
+                                (ep.get("case_id") or ep.get("title") or ""): ep.get("evolution_badge", "")
+                                for ep in annotate_precedent_evolution(filtered_precs)
+                            }
+                        except Exception:
+                            _evo_map = {}
 
                         for p_idx, p in enumerate(filtered_precs[:25]):
 
@@ -14652,7 +14714,9 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
                                     pass
 
                             p_disp = p_cid if p_cid.startswith(p_court) else f"{p_court} {p_cid}"
-                            card_title = f"📌 【{p_level}】`{p_disp}` ｜ 📅 {p_date}"
+                            _evo_b = _evo_map.get(p_cid, "")
+                            _evo_sfx = f" ｜ {_evo_b}" if _evo_b and _evo_b != "📄 實務裁判參考" else ""
+                            card_title = f"📌 【{p_level}】`{p_disp}` ｜ 📅 {p_date}{_evo_sfx}"
 
                             with st.expander(card_title, expanded=(p_idx == 0)):
                                 st.info(f"**核心裁判要旨 / 主文：**\n{p_holding}")

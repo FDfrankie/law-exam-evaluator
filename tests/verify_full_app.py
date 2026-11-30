@@ -1287,6 +1287,97 @@ def test_53_master_patch_v9_to_v13_regression():
         assert "z.extractall(" not in src, f"{pyf.name} still contains unprotected z.extractall("
 
 
+
+
+def test_54_v15_v3_features_and_zero_regression():
+    """Patch v15: 驗證 v3 五大進階備考功能 (A-E) + Anki/Analytics/Stage2 零崩潰，且 v8-v14 安全修復零回退。"""
+    import io
+    import json
+    import tempfile
+    import zipfile
+    from views.anki_exporter import build_anki_apkg
+    from views.analytics_helper import load_evaluation_history, summarize_evaluation_analytics
+    from views.eval_post_tools import analyze_handwriting_pacing, build_missed_issues_anki_cards
+    from views.six_codes_study_tools import (
+        _extract_roc_year_from_precedent,
+        annotate_precedent_evolution,
+        get_article_exam_frequency,
+        render_cloze_article_html,
+    )
+    from ui.components import compute_stage2_pacing_plan
+
+    # 1. Feature A: 命題熱度與真題反查
+    with tempfile.TemporaryDirectory() as td:
+        cat = Path(td) / "exams_catalog.json"
+        cat.write_text(
+            json.dumps(
+                [
+                    {"year": "113", "school": "司律", "subject": "民法", "exam_text": "甲依民法第184條請求賠償"},
+                    {"year": "112", "school": "司律", "subject": "民法", "exam_text": "依民法第一百八十四條第一項"},
+                ],
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        freq = get_article_exam_frequency("民法", "184", catalog_path=cat, current_roc_year=115)
+        assert freq["count"] == 2 and freq["tier"] == "⭐ B級高頻", f"Unexpected freq: {freq}"
+
+    # 2. Feature B & C: 手寫配速體檢 + 漏寫爭點 Anki 匯出
+    pacing = analyze_handwriting_pacing("一、" + "甲" * 300 + "\n二、" + "乙" * 80, allocated_mins=90)
+    assert pacing["effective_chars"] >= 380 and len(pacing["sections"]) == 2
+    assert pacing["imbalance_warning"], "Expected imbalance warning for 3.75x ratio"
+    cards = build_missed_issues_anki_cards(
+        {"missed_issues": ["表見代理之歸責性"], "suggested_revision": "應併論民法第169條"},
+        question_text="甲無權代理乙出賣A地",
+    )
+    apkg = build_anki_apkg(cards, deck_name="v15_test")
+    with zipfile.ZipFile(io.BytesIO(apkg), "r") as zf:
+        assert "collection.anki2" in zf.namelist() and "media" in zf.namelist()
+
+    # 3. Feature D: 挖空默背 XSS + HTML 實體安全
+    cloze = render_cloze_article_html('<script>alert(1)</script>因故意或過失，非經"書面"同意，逾30日無效', "民法184")
+    assert "<script>" not in cloze and "&quot;" in cloze and "<details" in cloze
+
+    # 4. Feature E: 西元年 2024 不誤判為民國 24 年 & 演變分級
+    assert _extract_roc_year_from_precedent({"date": "2024年5月1日"}) == 113
+    ev = annotate_precedent_evolution([
+        {"case_id": "最高法院 98 年台上字第 100 號判例", "holding": "舊見解"},
+        {"case_id": "最高法院 109 年度台上大字第 4861 號大法庭裁定", "holding": "新見解"},
+    ])
+    assert ev[0]["evolution_level"] == "grand_chamber" and ev[1]["evolution_level"] == "legacy_caution"
+
+    # 5. Feature #4 & #6: Analytics (含 0 分不丟失) & Stage 2 配速
+    with tempfile.TemporaryDirectory() as td:
+        rp = Path(td) / "report_01.json"
+        rp.write_text(
+            json.dumps(
+                {
+                    "total_score": 0,
+                    "issue_spotting_score": 0,
+                    "legal_reasoning_score": 0,
+                    "precedent_scholarship_score": 0,
+                    "subsumption_score": 0,
+                    "missed_issues": ["消滅時效"],
+                }
+            ),
+            encoding="utf-8",
+        )
+        recs = load_evaluation_history(reports_dir=Path(td))
+        assert len(recs) == 1 and summarize_evaluation_analytics(recs)["count"] == 1
+    plan = compute_stage2_pacing_plan(180, 200, 100)
+    assert plan["allocated_mins"] == 90
+
+    # 6. Zero-Regression Guards (v8-v14)
+    comp_txt = (CODE_DIR / "ui" / "components.py").read_text(encoding="utf-8")
+    assert "safe_date_js = _json.dumps" in comp_txt, "v11 components.py XSS fix regressed!"
+    assert "html.escape(preset_name)" not in comp_txt, "v15 NameError html.escape must use _html.escape!"
+    bm_txt = (CODE_DIR / "views" / "bookmarks_helper.py").read_text(encoding="utf-8")
+    assert "user_bookmarks.db" in bm_txt, "v8/v9 user_bookmarks.db isolation regressed!"
+    app_txt = (CODE_DIR / "app.py").read_text(encoding="utf-8")
+    assert 'subprocess.Popen(["explorer", f"/select,{str(resolved_path)}"])' in app_txt, "v9 explorer fix regressed!"
+    assert "[-20:]" in app_txt, "v14 qa_conversation_history cap regressed!"
+
+
 def main() -> int:
     checks: List[Tuple[str, Callable[[], None]]] = [
         ("1. 全專案語法與 Import 完整性", test_1_syntax_and_imports),
@@ -1342,6 +1433,7 @@ def main() -> int:
         ("51. Stage 3 案號防偽空輸入阻斷與精準摘要核驗實測", test_51_stage3_citation_verifier_and_summarizer),
         ("52. Stage 3 路徑白名單、報錯待審保護、期末霍夫曼與 ZipSlip 防護", test_52_stage3_security_hoffman_and_zipslip),
         ("53. Master Patch v9-v13 全量安全與法學邏輯回歸鎖定", test_53_master_patch_v9_to_v13_regression),
+        ("54. Master Patch v15 (v3 五大備考功能 + 零回退鎖定)", test_54_v15_v3_features_and_zero_regression),
     ]
 
     print("=" * 74)

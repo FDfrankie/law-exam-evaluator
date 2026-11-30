@@ -1,0 +1,88 @@
+name: LawExamData CI (Python 3.11 Gate)
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install minimal offline test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install python-docx requests beautifulsoup4 pydantic pillow
+
+      - name: Gate 1 - Full Python 3.11 Syntax Compile Check
+        run: |
+          python - << 'EOF'
+          import glob, py_compile
+          files = sorted(glob.glob("**/*.py", recursive=True))
+          for fp in files:
+              py_compile.compile(fp, doraise=True)
+          print(f"PASS: {len(files)}/{len(files)} Python files compiled cleanly.")
+          EOF
+
+      - name: Gate 2 - Security Hygiene Check (SSL / Zip Slip / Bare Except)
+        run: |
+          python - << 'EOF'
+          import glob, re
+          from pathlib import Path
+          for fp in sorted(glob.glob("**/*.py", recursive=True)):
+              if "tests/" in fp or "archive_legacy/" in fp:
+                  continue
+              ls = Path(fp).read_text(encoding="utf-8", errors="replace").splitlines()
+              for i, l in enumerate(ls, 1):
+                  s = l.strip()
+                  if s.startswith("#"):
+                      continue
+                  assert not re.match(r"^except\s*:\s*(#.*)?$", s), f"Bare except in {fp}:{i}"
+                  if "verify=False" in l and Path(fp).name not in ("config.py", "build_million_judgments_db.py", "import_judicial_opendata.py"):
+                      raise AssertionError(f"Hardcoded verify=False in {fp}:{i}")
+                  if ".extractall(" in l:
+                      ctx = "\n".join(ls[max(0, i-6):i])
+                      assert "is_relative_to" in ctx or "_validate_member_names" in ctx, f"Unguarded extractall in {fp}:{i}"
+          print("PASS: Security hygiene gate clean.")
+          EOF
+
+      - name: Gate 3 - Offline Core Engine Unit Assertions
+        run: |
+          python - << 'EOF'
+          import io, sqlite3, sys, tempfile, zipfile
+          from pathlib import Path
+          sys.path.insert(0, ".")
+          import six_codes_engine as sce, llm_client, document_exporter as de
+          from views.anki_exporter import build_anki_apkg
+          from views.six_codes_study_tools import render_cloze_article_html, annotate_precedent_evolution
+          from views.eval_post_tools import analyze_handwriting_pacing
+
+          assert sce.normalize_article_no("第一百八十四條") == "184"
+          assert "<script>" not in sce.render_formatted_article_html("<script>x</script>", "<script>t</script>")
+          assert "<script>" not in render_cloze_article_html("<script>故意或過失</script>")
+          assert llm_client._decode_first_json('[1] 結果：\n{"ok": true}') == {"ok": True}
+          apkg = build_anki_apkg([{"front": "Q", "back": "A"}], "CI Deck")
+          with zipfile.ZipFile(io.BytesIO(apkg), "r") as zf:
+              assert "collection.anki2" in zf.namelist()
+          p = analyze_handwriting_pacing("一、甲說認為故意或過失應負損害賠償責任。\n二、乙說主張類推適用。", 90)
+          assert p["effective_chars"] > 10 and len(p["sections"]) == 2
+          ev = annotate_precedent_evolution([
+              {"case_id": "最高法院 98 年台上字第 100 號判例", "holding": "舊見解"},
+              {"case_id": "最高法院 109 年度台上大字第 4861 號大法庭裁定", "holding": "新見解"},
+          ])
+          assert ev[0]["evolution_level"] == "grand_chamber"
+          assert ev[1]["evolution_level"] == "legacy_caution"
+          from views.six_codes_study_tools import _extract_roc_year_from_precedent
+          assert _extract_roc_year_from_precedent({"date": "2024年5月1日"}) == 113
+          assert "&quot;" in render_cloze_article_html('非經"書面"同意，逾30日無效')
+          print("PASS: All offline core engine assertions passed.")
+          EOF

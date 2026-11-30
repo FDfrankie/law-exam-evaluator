@@ -497,3 +497,97 @@ def render_wrong_mcq_notebook_panel(
             if st.button(btn_lbl, key=f"{key_prefix}_toggle_m_{q_hash}_{idx}"):
                 mark_mastered_fn(q_hash, not is_m)
                 st.rerun()
+
+
+STAGE2_EXAM_PRESETS: Dict[str, Dict[str, Any]] = {
+    "公法（憲法與行政法）": {"total_mins": 180, "total_pts": 200, "default_q": 2},
+    "刑事法（刑法與刑事訴訟法）": {"total_mins": 150, "total_pts": 200, "default_q": 2},
+    "民法與民事訴訟法（一）": {"total_mins": 120, "total_pts": 150, "default_q": 2},
+    "民法與民事訴訟法（二）": {"total_mins": 120, "total_pts": 150, "default_q": 2},
+    "公司法、保險法與證券交易法": {"total_mins": 120, "total_pts": 100, "default_q": 3},
+    "選試科目（智財／勞社／財稅／海商海洋）": {"total_mins": 120, "total_pts": 100, "default_q": 3},
+}
+
+
+def compute_stage2_pacing_plan(total_mins: int, total_pts: int, question_pts: int) -> Dict[str, int]:
+    """依考科總時長與本題配分比例計算建議時間與審題／寫作／覆核配速（分鐘）。"""
+    safe_total_mins = max(10, int(total_mins))
+    safe_total_pts = max(10, int(total_pts))
+    safe_q_pts = max(5, min(safe_total_pts, int(question_pts)))
+    allocated = max(5, round(safe_total_mins * (safe_q_pts / safe_total_pts)))
+    outline_mins = max(2, round(allocated * 0.15))
+    review_mins = max(2, round(allocated * 0.10))
+    writing_mins = max(1, allocated - outline_mins - review_mins)
+    return {
+        "allocated_mins": allocated,
+        "outline_mins": outline_mins,
+        "writing_mins": writing_mins,
+        "review_mins": review_mins,
+    }
+
+
+def render_stage2_mock_arena_panel(key_prefix: str = "m1_s2") -> None:
+    """二試全真限時考場與分題配速面板（內嵌於 Mode 1 試卷批改，零新增頂層功能）。"""
+    c1, c2, c3 = st.columns([2, 1, 1])
+    with c1:
+        preset_name = st.selectbox(
+            "二試考科規格：",
+            list(STAGE2_EXAM_PRESETS.keys()),
+            index=0,
+            key=f"{key_prefix}_preset",
+        )
+    preset = STAGE2_EXAM_PRESETS[preset_name]
+    with c2:
+        total_mins = st.number_input(
+            "全卷時長 (分)：",
+            min_value=30,
+            max_value=240,
+            value=int(preset["total_mins"]),
+            step=10,
+            key=f"{key_prefix}_total_mins",
+        )
+    with c3:
+        q_pts = st.number_input(
+            f"本題配分 (滿分{preset['total_pts']})：",
+            min_value=10,
+            max_value=int(preset["total_pts"]),
+            value=min(100, int(preset["total_pts"] // max(1, preset["default_q"]))),
+            step=5,
+            key=f"{key_prefix}_q_pts",
+        )
+
+    plan = compute_stage2_pacing_plan(int(total_mins), int(preset["total_pts"]), int(q_pts))
+    st.session_state[f"{key_prefix}_allocated_mins"] = plan["allocated_mins"]
+    st.info(
+        f"⏱️ **本題建議配速：{plan['allocated_mins']} 分鐘** ＝ "
+        f"審題開標 **{plan['outline_mins']} 分** ＋ 正文涵攝 **{plan['writing_mins']} 分** ＋ 覆核法條 **{plan['review_mins']} 分**"
+    )
+    if st.toggle("▶️ 開啟即時倒數計時器", value=False, key=f"{key_prefix}_live_timer"):
+        total_sec = plan["allocated_mins"] * 60
+        safe_preset = _html.escape(str(preset_name), quote=True)
+        html_timer = f"""
+        <div style="font-family:system-ui,-apple-system,sans-serif;background:#0f172a;color:#f8fafc;border-radius:10px;padding:12px 16px;display:flex;align-items:center;justify-content:space-between;">
+          <div>
+            <div style="font-size:12px;color:#94a3b8;">二試限時模擬倒數（{safe_preset}）</div>
+            <div id="s2_disp" style="font-size:28px;font-weight:700;letter-spacing:1px;">{plan['allocated_mins']:02d}:00</div>
+          </div>
+          <div style="display:flex;gap:8px;">
+            <button onclick="s2Start()" style="background:#2563eb;color:#fff;border:none;border-radius:6px;padding:6px 14px;cursor:pointer;font-weight:600;">開始</button>
+            <button onclick="s2Pause()" style="background:#475569;color:#fff;border:none;border-radius:6px;padding:6px 14px;cursor:pointer;font-weight:600;">暫停</button>
+            <button onclick="s2Reset()" style="background:#334155;color:#fff;border:none;border-radius:6px;padding:6px 14px;cursor:pointer;">重設</button>
+          </div>
+        </div>
+        <script>
+          let s2Rem = {total_sec}, s2Tid = null;
+          function s2Render(){{
+            const m = Math.floor(s2Rem/60), s = s2Rem%60;
+            const el = document.getElementById('s2_disp');
+            el.textContent = String(m).padStart(2,'0') + ':' + String(s).padStart(2,'0');
+            el.style.color = s2Rem <= 300 ? '#f87171' : '#f8fafc';
+          }}
+          function s2Start(){{ if(s2Tid) return; s2Tid = setInterval(()=>{{ if(s2Rem>0){{ s2Rem--; s2Render(); }} else {{ clearInterval(s2Tid); s2Tid=null; }} }}, 1000); }}
+          function s2Pause(){{ if(s2Tid){{ clearInterval(s2Tid); s2Tid=null; }} }}
+          function s2Reset(){{ s2Pause(); s2Rem = {total_sec}; s2Render(); }}
+        </script>
+        """
+        _render_html_iframe(html_timer, height=84)

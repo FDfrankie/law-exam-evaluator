@@ -48,20 +48,20 @@ def add_bookmark(item_id: str, category: str, title: str, content: str, is_dev: 
     }
     if is_dev:
         dbp = _db_path()
-        if dbp.exists():
+        try:
+            dbp.parent.mkdir(parents=True, exist_ok=True)
+            conn = sqlite3.connect(str(dbp), timeout=15.0)
             try:
-                conn = sqlite3.connect(str(dbp), timeout=15.0)
-                try:
-                    _ensure_table(conn)
-                    conn.execute(
-                        "INSERT OR REPLACE INTO user_bookmarks (id, category, title, content, created_at) VALUES (?, ?, ?, ?, ?)",
-                        (item_id, category, title, content[:2000], int(time.time())),
-                    )
-                    conn.commit()
-                finally:
-                    conn.close()
-            except Exception:
-                pass
+                _ensure_table(conn)
+                conn.execute(
+                    "INSERT OR REPLACE INTO user_bookmarks (id, category, title, content, created_at) VALUES (?, ?, ?, ?, ?)",
+                    (item_id, category, title, content[:2000], int(time.time())),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+        except Exception:
+            pass
 
 
 def get_bookmarks(is_dev: bool = False) -> List[Dict[str, Any]]:
@@ -171,3 +171,20 @@ def export_bookmarks_docx(items: List[Dict[str, Any]]) -> bytes:
     buf = io.BytesIO()
     doc.save(buf)
     return buf.getvalue()
+
+
+def export_bookmarks_anki(items: List[Dict[str, Any]], deck_name: str = "司律考前爭點本") -> bytes:
+    """將考前爭點本一鍵匯出為標準 Anki (.apkg) 閃卡牌組。"""
+    from views.anki_exporter import build_anki_apkg
+
+    cards = []
+    for it in (items or []):
+        cat = str(it.get("category") or it.get("source_type") or "爭點").strip()
+        title = str(it.get("title") or "").strip()
+        content = str(it.get("content") or "").strip()
+        cards.append({
+            "front": f"[{cat}] {title}",
+            "back": content,
+            "tags": [cat, "考前爭點本"],
+        })
+    return build_anki_apkg(cards, deck_name=deck_name)
