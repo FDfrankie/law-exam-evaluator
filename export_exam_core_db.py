@@ -759,7 +759,8 @@ def export_exam_core_database(
 
     if verbose:
         print("\n[*] 正在執行 SQLite VACUUM 緊實化與 quick_check 完整性驗證...")
-    vac_conn = sqlite3.connect(str(tmp_output_path))
+    vac_conn = sqlite3.connect(str(tmp_output_path), timeout=60.0)
+    vac_conn.execute('PRAGMA busy_timeout=60000')
     try:
         vac_conn.execute("VACUUM;")
         qc_row = vac_conn.execute("PRAGMA quick_check;").fetchone()

@@ -37,9 +37,12 @@ def _open_ro_sqlite(db_path: Path, timeout: float = 30.0) -> ClosingConnection:
 
 FULL_TO_HALF = str.maketrans("０１２３４５６７８９", "0123456789")
 CHINESE_NUMS = {
-    "〇": 0, "零": 0, "一": 1, "二": 2, "三": 3, "四": 4,
-    "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10,
-    "百": 100, "千": 1000
+    "〇": 0, "零": 0,
+    "一": 1, "二": 2, "兩": 2, "三": 3, "四": 4,
+    "五": 5, "六": 6, "七": 7, "八": 8, "九": 9,
+    "壹": 1, "貳": 2, "參": 3, "肆": 4, "伍": 5,
+    "陸": 6, "柒": 7, "捌": 8, "玖": 9,
+    "十": 10, "拾": 10, "百": 100, "佰": 100, "千": 1000, "仟": 1000, "萬": 10000,
 }
 
 
@@ -68,21 +71,28 @@ def chinese_to_number(ch_str: str) -> int:
         except Exception:
             pass
 
+    ch_str = ch_str.translate(FULL_TO_HALF)
     total = 0
+    section = 0
     current = 0
     for c in ch_str:
         if c in CHINESE_NUMS:
             val = CHINESE_NUMS[c]
-            if val in (10, 100, 1000):
+            if val == 10000:
+                section = (section + (current if current else 1)) * 10000
+                total += section
+                section = 0
+                current = 0
+            elif val in (10, 100, 1000):
                 if current == 0:
                     current = 1
-                total += current * val
+                section += current * val
                 current = 0
             else:
                 current = val
         elif c in "0123456789":
-            current = int(c)
-    total += current
+            current = current * 10 + int(c)
+    total += section + current
     return total if total > 0 else 0
 
 
@@ -654,7 +664,7 @@ class CaseCitationVerifier:
             return src_clean
         jid_clean = re.sub(r"\s+", "", str(jid or "")).strip()
         if jid_clean and "," in jid_clean and len(jid_clean.split(",")) >= 4:
-            return f"https://judgment.judicial.gov.tw/FJUD/data.aspx?ty=JD&id={jid_clean}"
+            return f"https://judgment.judicial.gov.tw/FJUD/data.aspx?ty=JD&id={urllib.parse.quote(jid_clean, safe=',')}"
         return "https://judgment.judicial.gov.tw/FJUD/default.aspx"
 
     # =========================================================================

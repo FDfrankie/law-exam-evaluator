@@ -1420,6 +1420,64 @@ def test_55_master_patch_v16_core_hardening():
     assert "_query_cache_lock" in ulc_txt and 'n.get("filename"' in ulc_txt
 
 
+
+
+def test_56_master_patch_v17_pipeline_and_verifier():
+    """Patch v17: 驗證 CI Gate 2 extractall 合規、RAR/7z 目錄與磁碟機路徑防護、crawler 例外安全、case_citation_verifier 大寫中文數字與 URL 編碼。"""
+    import re
+    from case_citation_verifier import chinese_to_number, get_case_verifier
+
+    # 1. Formal legal numerals & 10000+ in case_citation_verifier
+    assert chinese_to_number("壹佰零玖") == 109
+    assert chinese_to_number("一萬二千三百四十五") == 12345
+    assert chinese_to_number("貳拾參") == 23
+    ver = get_case_verifier()
+    u = ver.build_official_judicial_url("109台上大4861", jid="TPSV,109,台上大,4861&evil=1")
+    assert "&evil=1" not in u and "%26evil%3D1" in u
+
+    # 2. CI Gate 2 extractall compliance on import_judicial_opendata.py & build_million_judgments_db.py
+    for fname in ("import_judicial_opendata.py", "build_million_judgments_db.py"):
+        ls = (CODE_DIR / fname).read_text(encoding="utf-8").splitlines()
+        for i, l in enumerate(ls, 1):
+            if ".extractall(" in l and not l.strip().startswith("#"):
+                ctx = "\n".join(ls[max(0, i - 6):i])
+                assert "is_relative_to" in ctx or "_validate_member_names" in ctx, f"CI Gate 2 fail in {fname}:{i}"
+
+    # 3. crawler_authority safe retry tuple & ZipFile context manager
+    ca_txt = (CODE_DIR / "crawler_authority.py").read_text(encoding="utf-8")
+    assert "with zipfile.ZipFile(io.BytesIO(content_bytes)) as zf:" in ca_txt
+    assert "getattr(getattr(urllib3" in ca_txt
+
+    # 4. export_exam_core_db VACUUM busy_timeout
+    ex_txt = (CODE_DIR / "export_exam_core_db.py").read_text(encoding="utf-8")
+    assert "PRAGMA busy_timeout=60000" in ex_txt
+
+
+
+
+def test_57_master_patch_v18_final_polish():
+    """Patch v18: 驗證 Streamlit Cloud requirements.txt 補齊 openpyxl/pandas、sync_gdrive 0xFFFFFFFF 防護、SFT 腳本 None 安全與原子寫入。"""
+    import merge_all_sft_datasets as ms
+
+    # 1. requirements.txt includes openpyxl & pandas
+    req_txt = (CODE_DIR / "requirements.txt").read_text(encoding="utf-8")
+    assert "openpyxl>=" in req_txt and "pandas>=" in req_txt, "requirements.txt missing openpyxl or pandas!"
+
+    # 2. merge_all_sft_datasets.compute_hash tolerates None fields & weighted write is atomic
+    h = ms.compute_hash({"instruction": None, "input": "民法184", "output": None})
+    assert isinstance(h, str) and len(h) == 64
+    ms_txt = (CODE_DIR / "merge_all_sft_datasets.py").read_text(encoding="utf-8")
+    assert "rng = random.Random(random_seed)" in ms_txt and "_safe_replace(tmp_weighted, out_weighted_file)" in ms_txt
+
+    # 3. sync_gdrive_from_net guards 0xFFFFFFFF INVALID_FILE_ATTRIBUTES & prunes backup dirs
+    sg_txt = (CODE_DIR / "sync_gdrive_from_net.py").read_text(encoding="utf-8")
+    assert "0xFFFFFFFF" in sg_txt and 'd.startswith("_backup_patch_")' in sg_txt
+
+    # 4. ingest_exam_banks_to_sft & ingest_academic_resources use atomic writes
+    assert "os.replace(str(tmp_out), str(OUT_SFT_FILE))" in (CODE_DIR / "ingest_exam_banks_to_sft.py").read_text(encoding="utf-8")
+    assert "def _atomic_write_text(" in (CODE_DIR / "ingest_academic_resources.py").read_text(encoding="utf-8")
+
+
 def main() -> int:
     checks: List[Tuple[str, Callable[[], None]]] = [
         ("1. 全專案語法與 Import 完整性", test_1_syntax_and_imports),
@@ -1477,6 +1535,8 @@ def main() -> int:
         ("53. Master Patch v9-v13 全量安全與法學邏輯回歸鎖定", test_53_master_patch_v9_to_v13_regression),
         ("54. Master Patch v15 (v3 五大備考功能 + 零回退鎖定)", test_54_v15_v3_features_and_zero_regression),
         ("55. Master Patch v16 核心引擎安全與穩定性加固", test_55_master_patch_v16_core_hardening),
+        ("56. Master Patch v17 底層管線 CI Gate 2 與案號核驗加固", test_56_master_patch_v17_pipeline_and_verifier),
+        ("57. Master Patch v18 雲端依賴補齊與離線管線收尾加固", test_57_master_patch_v18_final_polish),
     ]
 
     print("=" * 74)

@@ -9,6 +9,7 @@ import io
 import re
 import json
 import hashlib
+import shutil
 from pathlib import Path
 from typing import List, Dict, Any, Tuple
 
@@ -107,7 +108,14 @@ def extract_text_from_pdf(pdf_path: Path) -> str:
                 text_chunks = []
                 for page in doc:
                     textpage = page.get_textpage()
-                    t = textpage.get_text_range()
+                    try:
+                        t = textpage.get_text_range()
+                    finally:
+                        if hasattr(textpage, "close"):
+                            try:
+                                textpage.close()
+                            except Exception:
+                                pass
                     if t and t.strip():
                         text_chunks.append(t.strip())
                 return "\n\n".join(text_chunks)
@@ -169,7 +177,17 @@ def extract_text_from_docx(docx_path: Path) -> str:
         parts = [p.text.strip() for p in doc.paragraphs if p.text.strip()]
         for tbl in doc.tables:
             for row in tbl.rows:
-                row_txt = " | ".join(c.text.strip() for c in row.cells if c.text.strip())
+                seen_tc = set()
+                cells_txt = []
+                for c in row.cells:
+                    tc_id = id(getattr(c, "_tc", c))
+                    if tc_id in seen_tc:
+                        continue
+                    seen_tc.add(tc_id)
+                    ct = c.text.strip()
+                    if ct:
+                        cells_txt.append(ct)
+                row_txt = " | ".join(cells_txt)
                 if row_txt:
                     parts.append(row_txt)
         return "\n".join(parts)
@@ -310,21 +328,40 @@ def ingest_all_resources():
 
         print(f"  └─ 共解析 {file_count} 份講義檔案，成功蒸餾出 {subject_samples} 組高品質 SFT 訓練樣本！")
 
-    # 寫入專屬的課輔講義 SFT 檔案
-    _safe_mkdir(TRAINING_DIR)
-    with open(OUT_SFT_FILE, "w", encoding="utf-8") as f:
-        for item in all_samples:
-            f.write(json.dumps(item, ensure_ascii=False) + "\n")
+    def _atomic_write_text(dest: Path, text_payload: str) -> None:
+        _safe_mkdir(dest.parent)
+        tmp_p = dest.with_name(f".{dest.name}.{os.getpid()}.tmp")
+        try:
+            with open(tmp_p, "w", encoding="utf-8") as fw:
+                fw.write(text_payload)
+                fw.flush()
+                os.fsync(fw.fileno())
+            try:
+                os.replace(str(tmp_p), str(dest))
+            except OSError:
+                shutil.copyfile(str(tmp_p), str(dest))
+        finally:
+            try:
+                tmp_p.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    # 原子性寫入專屬的課輔講義 SFT 檔案
+    _atomic_write_text(
+        OUT_SFT_FILE,
+        "".join(json.dumps(item, ensure_ascii=False) + "\n" for item in all_samples),
+    )
 
     print("\n" + "=" * 75)
     print(f"  [蒸餾完成] 講義 SFT 樣本總計：{len(all_samples):,} 組！")
     print(f"  輸出檔案：{OUT_SFT_FILE}")
     print("=" * 75)
 
-    # 儲存在線課輔知識庫索引
-    _safe_mkdir(RAW_EXAMS_DIR)
-    with open(COURSEWORK_INDEX_FILE, "w", encoding="utf-8") as f:
-        json.dump(coursework_catalog, f, ensure_ascii=False, indent=2)
+    # 原子性儲存在線課輔知識庫索引
+    _atomic_write_text(
+        COURSEWORK_INDEX_FILE,
+        json.dumps(coursework_catalog, ensure_ascii=False, indent=2),
+    )
     print(f"  [索引完成] 講義檢索庫索引已建立：{COURSEWORK_INDEX_FILE} (共收錄 {len(coursework_catalog)} 份講義)")
 
     # 合併入 verified SFT 庫（嚴格去重）

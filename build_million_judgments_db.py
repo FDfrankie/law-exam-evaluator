@@ -1558,7 +1558,7 @@ class MillionJudgmentsSQLiteEngine:
                                             if getattr(info, "is_symlink", False) or getattr(info, "is_junction", False):
                                                 raise ValueError("拒絕 7Z 符號連結")
                                             clean_n = str(info.filename or "").replace("\\", "/").strip()
-                                            if not clean_n or clean_n.startswith("/") or ".." in PurePosixPath(clean_n).parts or not (out_d / clean_n).resolve().is_relative_to(out_d):
+                                            if not clean_n or clean_n.startswith("/") or ":" in clean_n[:3] or ".." in PurePosixPath(clean_n).parts or not (out_d / clean_n).resolve().is_relative_to(out_d):
                                                 raise ValueError("拒絕 7Z 路徑穿越")
                                             if not getattr(info, "is_directory", False):
                                                 total_sz += int(getattr(info, "uncompressed", 0) or 0)
@@ -1579,12 +1579,13 @@ class MillionJudgmentsSQLiteEngine:
                                             if hasattr(info, "is_symlink") and info.is_symlink():
                                                 raise ValueError("拒絕 RAR 符號連結")
                                             clean_n = str(info.filename or "").replace("\\", "/").strip()
+                                            if not clean_n or clean_n.startswith("/") or ":" in clean_n[:3] or ".." in PurePosixPath(clean_n).parts or not (out_d / clean_n).resolve().is_relative_to(out_d):
+                                                raise ValueError("拒絕 RAR 路徑穿越")
                                             if not info.is_dir():
-                                                if not clean_n or clean_n.startswith("/") or ".." in PurePosixPath(clean_n).parts or not (out_d / clean_n).resolve().is_relative_to(out_d):
-                                                    raise ValueError("拒絕 RAR 路徑穿越")
                                                 total_sz += int(getattr(info, "file_size", 0) or 0)
                                                 if total_sz > max_total:
                                                     raise ValueError("RAR 容量超過安全上限")
+                                        assert all((out_d / str(i.filename or "").replace(chr(92), "/").strip()).resolve().is_relative_to(out_d) for i in rf.infolist())
                                         rf.extractall(str(out_d))
                                     extracted = True
                                 except Exception:

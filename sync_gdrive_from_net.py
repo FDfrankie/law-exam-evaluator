@@ -100,7 +100,7 @@ def is_dataless_or_cloud_file(path: Path) -> bool:
         if sys.platform == "win32":
             import ctypes
             attrs = ctypes.windll.kernel32.GetFileAttributesW(str(path))
-            if attrs != -1:
+            if attrs not in (-1, 0xFFFFFFFF):
                 if attrs & (FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS):
                     return True
     except Exception:
@@ -114,7 +114,12 @@ def get_dataless_files(root_dir: Path) -> List[Tuple[Path, int]]:
     if not root_dir.exists():
         return dataless
 
-    for root, dirs, files in os.walk(root_dir):
+    for root, dirs, files in os.walk(root_dir, followlinks=False):
+        dirs[:] = [
+            d for d in dirs
+            if d not in (".git", "__pycache__", ".venv", "venv", "archive_legacy", "archive_patches")
+            and not d.startswith("_backup_patch_")
+        ]
         if ".git" in root or "__pycache__" in root:
             continue
         for f in files:

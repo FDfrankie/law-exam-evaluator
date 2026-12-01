@@ -87,7 +87,10 @@ SYNTHETIC_DATASET_FILES = [
 ]
 
 def compute_hash(sample: dict) -> str:
-    key = (sample.get("instruction", "") + sample.get("input", "") + sample.get("output", "")[:200]).strip()
+    inst = str(sample.get("instruction") or "")
+    inp = str(sample.get("input") or "")
+    out = str(sample.get("output") or "")[:200]
+    key = (inst + inp + out).strip()
     return hashlib.sha256(key.encode("utf-8", errors="ignore")).hexdigest()
 
 def merge_datasets(include_synthetic: bool = True):
@@ -227,7 +230,7 @@ def build_weighted_dataset(
 ):
     """司法官律師微調大庫 - 多源動態權重平衡產生器"""
     import random
-    random.seed(random_seed)
+    rng = random.Random(random_seed)
     verified_file = TRAINING_DIR / "law_exam_verified_sft.jsonl"
     out_weighted_file = TRAINING_DIR / "law_exam_balanced_weighted_sft.jsonl"
 
@@ -264,10 +267,20 @@ def build_weighted_dataset(
     final_samples.extend(groups["courts"] * court_mult)
     final_samples.extend(groups["other"] * 5)
 
-    random.shuffle(final_samples)
-    with open(out_weighted_file, "w", encoding="utf-8") as f_out:
-        for s in final_samples:
-            f_out.write(json.dumps(s, ensure_ascii=False) + "\n")
+    rng.shuffle(final_samples)
+    tmp_weighted = out_weighted_file.with_name(f".{out_weighted_file.name}.{os.getpid()}.tmp")
+    try:
+        with open(tmp_weighted, "w", encoding="utf-8") as f_out:
+            for s in final_samples:
+                f_out.write(json.dumps(s, ensure_ascii=False) + "\n")
+            f_out.flush()
+            os.fsync(f_out.fileno())
+        _safe_replace(tmp_weighted, out_weighted_file)
+    finally:
+        try:
+            tmp_weighted.unlink(missing_ok=True)
+        except OSError:
+            pass
 
     print(f"  ✅ 成功生成加權平衡資料集：{out_weighted_file} ({len(final_samples):,} 筆樣本)")
     return len(final_samples)

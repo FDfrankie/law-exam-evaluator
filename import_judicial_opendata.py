@@ -863,18 +863,24 @@ def extract_archive_to_temp(archive_path: Path, extract_dir: Path, max_total_byt
                     break
             with rarfile.RarFile(target_archive) as rf:
                 total_sz = 0
+                extract_root = Path(extract_dir).resolve()
                 for info in rf.infolist():
                     if hasattr(info, "is_symlink") and info.is_symlink():
                         raise ValueError(f"拒絕 RAR 符號連結: {info.filename}")
+                    safe_dest = _is_safe_archive_member_path(extract_root, info.filename)
+                    if safe_dest is None or not safe_dest.is_relative_to(extract_root):
+                        raise ValueError(f"拒絕 RAR 路徑穿越: {info.filename}")
                     if not info.is_dir():
-                        if _is_safe_archive_member_path(extract_dir, info.filename) is None:
-                            raise ValueError(f"拒絕 RAR 路徑穿越: {info.filename}")
                         sz = int(getattr(info, "file_size", 0) or 0)
                         if sz > MAX_ARCHIVE_ENTRY_BYTES:
                             raise ValueError(f"單一檔案過大: {info.filename}")
                         total_sz += sz
                         if total_sz > max_total_bytes:
                             raise ValueError("RAR 解壓容量超過安全上限")
+                assert all(
+                    (p := _is_safe_archive_member_path(extract_root, i.filename)) is not None and p.is_relative_to(extract_root)
+                    for i in rf.infolist()
+                )
                 rf.extractall(extract_dir)
             _validate_extracted_tree(extract_dir, max_total_bytes=max_total_bytes)
             return True

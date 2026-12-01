@@ -9,6 +9,7 @@ import sys
 import json
 import re
 import hashlib
+import shutil
 from pathlib import Path
 from typing import List, Dict, Any
 
@@ -63,11 +64,11 @@ def process_300_mcqs() -> List[Dict[str, Any]]:
     for q in questions:
         q_no = q.get("question_no")
         cat = q.get("category", "行政法綜合題型")
-        q_text = q.get("question", "").strip()
-        opts = q.get("options", {})
-        ans = q.get("answer", "").strip().upper()
-        exp = q.get("explanation", "").strip()
-        core_issue = q.get("core_issue", "").strip()
+        q_text = str(q.get("question") or "").strip()
+        opts = q.get("options") if isinstance(q.get("options"), dict) else {}
+        ans = str(q.get("answer") or "").strip().upper()
+        exp = str(q.get("explanation") or "").strip()
+        core_issue = str(q.get("core_issue") or "").strip()
 
         if not q_text or not opts or not ans or not exp:
             continue
@@ -121,7 +122,7 @@ def process_exam_catalog() -> List[Dict[str, Any]]:
         dept = exam.get("department", "")
         subj = exam.get("subject", "")
         cat = exam.get("category", "")
-        exam_text = exam.get("exam_text", "").strip()
+        exam_text = str(exam.get("exam_text") or "").strip()
 
         if (
             not exam_text
@@ -190,10 +191,24 @@ def ingest_all_exams_and_mcqs():
             seen_hashes.add(h)
             all_samples.append(s)
 
-    # 3. 寫入專屬 SFT 檔案
-    with open(OUT_SFT_FILE, "w", encoding="utf-8") as f:
-        for item in all_samples:
-            f.write(json.dumps(item, ensure_ascii=False) + "\n")
+    # 3. 原子性寫入專屬 SFT 檔案（含 DriveFS 備援）
+    _safe_mkdir(OUT_SFT_FILE.parent)
+    tmp_out = OUT_SFT_FILE.with_name(f".{OUT_SFT_FILE.name}.{os.getpid()}.tmp")
+    try:
+        with open(tmp_out, "w", encoding="utf-8") as f:
+            for item in all_samples:
+                f.write(json.dumps(item, ensure_ascii=False) + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+        try:
+            os.replace(str(tmp_out), str(OUT_SFT_FILE))
+        except OSError:
+            shutil.copyfile(str(tmp_out), str(OUT_SFT_FILE))
+    finally:
+        try:
+            tmp_out.unlink(missing_ok=True)
+        except OSError:
+            pass
 
     size_mb = OUT_SFT_FILE.stat().st_size / (1024 * 1024)
     print("\n" + "=" * 75)

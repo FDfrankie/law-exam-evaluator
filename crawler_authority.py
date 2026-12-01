@@ -122,7 +122,15 @@ class AuthorityCrawler:
                     ctx = ssl.create_default_context()
                     with urllib.request.urlopen(req, timeout=25, context=ctx) as r:
                         return r.read().decode("utf-8", errors="ignore")
-            except (ConnectionResetError, urllib3.exceptions.ProtocolError, requests.exceptions.ConnectionError, requests.exceptions.Timeout) as e:
+            except tuple(
+                exc for exc in (
+                    ConnectionResetError,
+                    TimeoutError,
+                    getattr(getattr(urllib3, "exceptions", None), "ProtocolError", None),
+                    getattr(getattr(requests, "exceptions", None), "ConnectionError", None),
+                    getattr(getattr(requests, "exceptions", None), "Timeout", None),
+                ) if exc is not None
+            ) as e:
                 if attempt < max_retries:
                     sleep_time = attempt * 2
                     print(f"  [!] 連線中斷 (10054/Timeout)，等待 {sleep_time} 秒後進行第 {attempt+1}/{max_retries} 次重試...")
@@ -958,51 +966,52 @@ class AuthorityCrawler:
                                 with urllib.request.urlopen(req, timeout=15, context=ctx) as r_down:
                                     content_bytes = r_down.read()
 
-                            zf = zipfile.ZipFile(io.BytesIO(content_bytes))
-                            for z_name in zf.namelist():
-                                if z_name.endswith(".json"):
-                                    json_raw = zf.read(z_name).decode("utf-8", errors="ignore")
-                                    raw_dict = json.loads(json_raw)
-                                    data = raw_dict.get("data", raw_dict)
-                                    inte_no = str(data.get("inte_no", no)).strip()
-                                    case_no = f"釋字第{inte_no}號"
-                                    issue = data.get("inte_issue", "")
-                                    holding = data.get("inte_desc", "")
-                                    reasoning = data.get("inte_reason", "")
-                                    date_s = str(data.get("inte_date", "")).split(" ")[0]
-                                    url = data.get("data_url", f"https://cons.judicial.gov.tw/docdata.aspx?fid=100&id={inte_no}")
+                            with zipfile.ZipFile(io.BytesIO(content_bytes)) as zf:
+                                for z_info in zf.infolist():
+                                    z_name = z_info.filename
+                                    if z_name.endswith(".json") and z_info.file_size <= 25 * 1024 * 1024:
+                                        json_raw = zf.read(z_name).decode("utf-8", errors="ignore")
+                                        raw_dict = json.loads(json_raw)
+                                        data = raw_dict.get("data", raw_dict)
+                                        inte_no = str(data.get("inte_no", no)).strip()
+                                        case_no = f"釋字第{inte_no}號"
+                                        issue = data.get("inte_issue", "")
+                                        holding = data.get("inte_desc", "")
+                                        reasoning = data.get("inte_reason", "")
+                                        date_s = str(data.get("inte_date", "")).split(" ")[0]
+                                        url = data.get("data_url", f"https://cons.judicial.gov.tw/docdata.aspx?fid=100&id={inte_no}")
 
-                                    title = f"司法院釋字第{inte_no}號解釋" + (f"【{issue[:40]}】" if issue else "")
-                                    holding_clean = re.sub(r'^[\[\]\s　]+', '', str(holding)).strip()
-                                    reasoning_clean = re.sub(r'^[\[\]\s　]+', '', str(reasoning)).strip()
-                                    laws = self.extract_laws_cited(holding_clean + " " + reasoning_clean)
+                                        title = f"司法院釋字第{inte_no}號解釋" + (f"【{issue[:40]}】" if issue else "")
+                                        holding_clean = re.sub(r'^[\[\]\s　]+', '', str(holding)).strip()
+                                        reasoning_clean = re.sub(r'^[\[\]\s　]+', '', str(reasoning)).strip()
+                                        laws = self.extract_laws_cited(holding_clean + " " + reasoning_clean)
 
-                                    rec = {
-                                        "id": case_no,
-                                        "category": "CONSTITUTIONAL",
-                                        "sub_type": "司法院大法官解釋",
-                                        "case_no": case_no,
-                                        "date": date_s,
-                                        "court": "司法院大法官會議",
-                                        "title": title,
-                                        "holding": holding_clean if holding_clean else f"司法院釋字第{inte_no}號解釋要旨",
-                                        "reasoning": reasoning_clean if reasoning_clean else holding_clean,
-                                        "laws_cited": laws,
-                                        "status": "大法官解釋",
-                                        "extra_meta": {
-                                            "source": "司法院開放資料平臺 (052)",
-                                            "source_url": url,
-                                            "issue": issue
+                                        rec = {
+                                            "id": case_no,
+                                            "category": "CONSTITUTIONAL",
+                                            "sub_type": "司法院大法官解釋",
+                                            "case_no": case_no,
+                                            "date": date_s,
+                                            "court": "司法院大法官會議",
+                                            "title": title,
+                                            "holding": holding_clean if holding_clean else f"司法院釋字第{inte_no}號解釋要旨",
+                                            "reasoning": reasoning_clean if reasoning_clean else holding_clean,
+                                            "laws_cited": laws,
+                                            "status": "大法官解釋",
+                                            "extra_meta": {
+                                                "source": "司法院開放資料平臺 (052)",
+                                                "source_url": url,
+                                                "issue": issue
+                                            }
                                         }
-                                    }
-                                    self.engine.upsert_record(rec)
-                                    added_cnt += 1
-                                    fetched_missing += 1
+                                        self.engine.upsert_record(rec)
+                                        added_cnt += 1
+                                        fetched_missing += 1
 
-                                    # 同步存回本地磁碟
-                                    local_save_path = target_dir / f"const_釋字第{inte_no}號.json"
-                                    with open(local_save_path, "w", encoding="utf-8") as out_fp:
-                                        json.dump(raw_dict, out_fp, ensure_ascii=False, indent=2)
+                                        # 同步存回本地磁碟
+                                        local_save_path = target_dir / f"const_釋字第{inte_no}號.json"
+                                        with open(local_save_path, "w", encoding="utf-8") as out_fp:
+                                            json.dump(raw_dict, out_fp, ensure_ascii=False, indent=2)
 
                             if fetched_missing % 50 == 0:
                                 print(f"  [+] 司法院開放資料平臺補齊進度: 已補入 {fetched_missing} 則釋字...")
