@@ -125,7 +125,6 @@ def _resolve_total_db(total_db_path: Optional[Path]) -> Path:
         Path(r"D:\LawExamData\judicial_1m_db\judicial_1m_index.db"),
         Path(r"C:\LawExamData\judicial_1m_db\judicial_1m_index.db"),
         Path(__file__).resolve().parent / "data" / "judicial_1m_db" / "judicial_1m_index.db",
-        Path("G:/我的雲端硬碟/LawExamData/data/judicial_1m_db/judicial_1m_index.db"),
     ]
     found = next((p for p in cand_totals if p.exists() and p.stat().st_size > 10000), None)
     if not found:
@@ -140,7 +139,6 @@ def _resolve_auth_db(auth_db_path: Optional[Path]) -> Optional[Path]:
     cand_auths = [
         base_data / "judicial_authority.db",
         Path(__file__).resolve().parent / "data" / "judicial_authority.db",
-        Path("G:/我的雲端硬碟/LawExamData/data/judicial_authority.db"),
     ]
     return next((p for p in cand_auths if p.exists() and p.stat().st_size > 10000), None)
 

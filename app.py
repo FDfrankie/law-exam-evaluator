@@ -675,11 +675,11 @@ def render_citation_quick_cards(citations: list, key_prefix: str = "cit_cards"):
 
                     f"""<div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px;">
 
-                        <span style="background-color: #1e3a8a; color: white; padding: 2px 8px; border-radius: 4px; font-size: 0.82rem; font-weight: bold;">{court}</span>
+                        <span style="background-color: #1e3a8a; color: white; padding: 2px 8px; border-radius: 4px; font-size: 0.82rem; font-weight: bold;">{html.escape(str(court or ""), quote=True)}</span>
 
-                        <span style="font-size: 1.05rem; font-weight: bold; color: #0f172a;">{case_id}</span>
+                        <span style="font-size: 1.05rem; font-weight: bold; color: #0f172a;">{html.escape(str(case_id or ""), quote=True)}</span>
 
-                        <span style="background-color: {badge_bg}; color: {badge_text}; border: 1px solid {badge_border}; padding: 2px 8px; border-radius: 12px; font-size: 0.78rem;">{status_badge}</span>
+                        <span style="background-color: {badge_bg}; color: {badge_text}; border: 1px solid {badge_border}; padding: 2px 8px; border-radius: 12px; font-size: 0.78rem;">{html.escape(str(status_badge or ""), quote=True)}</span>
 
                     </div>""",
 
@@ -2544,12 +2544,12 @@ def render_lawsource_judgment_card(case_info: dict, key_prefix: str = "ljc"):
     # 1. 標題資訊
     st.markdown(f"""<div style="background: #f8fafc; border-left: 5px solid #1d3557; padding: 14px 18px; border-radius: 6px; margin-bottom: 12px;">
 <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-<h3 style="margin: 0; color: #1e293b; font-size: 1.25rem;">⚖️ {case_id}</h3>
+<h3 style="margin: 0; color: #1e293b; font-size: 1.25rem;">⚖️ {html.escape(str(case_id or ""), quote=True)}</h3>
 <span style="background-color: #dbeafe; color: #1e40af; padding: 3px 8px; border-radius: 4px; font-size: 0.82rem; font-weight: 600;">🏷️ 裁判書</span>
 {final_badge_html}
 </div>
 <div style="margin-top: 8px; color: #475569; font-size: 0.95rem;">
-<b>📌 案由摘要：</b> {cause} &nbsp;｜&nbsp; <b>📅 裁判日期：</b> {case_date} &nbsp;｜&nbsp; <b>🏛️ 審理法院：</b> {court}
+<b>📌 案由摘要：</b> {html.escape(str(cause or ""), quote=True)} &nbsp;｜&nbsp; <b>📅 裁判日期：</b> {html.escape(str(case_date or ""), quote=True)} &nbsp;｜&nbsp; <b>🏛️ 審理法院：</b> {html.escape(str(court or ""), quote=True)}
 </div>
 </div>""", unsafe_allow_html=True)
 
@@ -3386,7 +3386,7 @@ def render_textbook_learning_view():
 
         if meta.get("cached") or is_topic_cached:
 
-            time_info = f" ｜ 固化時間：{meta.get('generated_at')}" if meta.get('generated_at') else ""
+            time_info = f" ｜ 固化時間：{html.escape(str(meta.get('generated_at')), quote=True)}" if meta.get('generated_at') else ""
 
             st.markdown(
 
@@ -15989,7 +15989,7 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
 
                 if not is_developer():
 
-                    st.warning("🔒 【雲端個人筆記庫已鎖定】基於著作權與個人隱私保護，個人法學手寫筆記僅限開發者本人調閱與微調。一般訪客請切換至【方案 B：手動上傳新筆記】進行體驗，或於左側邊欄輸入開發者金鑰解鎖。")
+                    st.warning("🔒 【雲端個人筆記庫已鎖定】基於著作權與個人隱私保護，個人法學手寫筆記僅限開發者本人調閱與微調，請於左側邊欄輸入開發者金鑰解鎖。")
 
                 else:
 
@@ -16323,6 +16323,10 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
                                 st.rerun()
 
     
+
+            elif not is_developer():
+
+                st.warning("🔒 【SFT 筆記蒸餾上傳已鎖定】寫入共用筆記庫與 SFT 微調庫僅限開發者本人操作，請於左側邊欄輸入開發者金鑰解鎖。")
 
             else:
 

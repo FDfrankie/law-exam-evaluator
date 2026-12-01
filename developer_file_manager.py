@@ -817,7 +817,7 @@ def smart_resolve_note_file(item: Any) -> Tuple[Optional[Path], str]:
     matched_path = None
     for cand in candidates:
         try:
-            if cand and cand.exists() and cand.is_file() and cand.stat().st_size > 0:
+            if cand and _is_in_allowed_roots(cand) and cand.exists() and cand.is_file() and cand.stat().st_size > 0:
                 matched_path = cand
                 break
         except Exception:
@@ -1091,7 +1091,7 @@ def render_developer_file_manager():
                         try:
                             if resolved_path.stat().st_size > 15 * 1024 * 1024:
                                 st.info("📄 PDF 超過 15 MB，請使用上方下載按鈕檢視原檔，避免瀏覽器記憶體不足。")
-                            else:
+                            elif st.toggle("📄 展開內嵌 PDF 預覽（按需載入，節省瀏覽器記憶體）", value=False, key=f"tgl_dfm_pdf_{idx}"):
                                 with open(resolved_path, "rb") as f_pdf:
                                     pdf_bytes = f_pdf.read()
                                 b64_pdf = base64.b64encode(pdf_bytes).decode('utf-8')

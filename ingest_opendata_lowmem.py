@@ -794,7 +794,7 @@ def low_memory_ingest(
 
 
 def main():
-    default_input = str(JUDGEMENTS_DIR if JUDGEMENTS_DIR.exists() else Path(r"G:\我的雲端硬碟\LawExamData\data\judgements"))
+    default_input = str(JUDGEMENTS_DIR if JUDGEMENTS_DIR.exists() else (Path(DATA_DIR) / "judgements"))
     parser = argparse.ArgumentParser(description="司法院開放資料超低記憶體串流匯入工具 (Low-Memory Stream Ingestion)")
     parser.add_argument("--input", "-i", type=str, default=default_input, help=f"欲匯入之檔案路徑或資料夾 (預設: {default_input})")
     parser.add_argument("--batch-size", "-b", type=int, default=500, help="每批寫入 SQLite 筆數 (預設: 500)")

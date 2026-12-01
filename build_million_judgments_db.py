@@ -175,7 +175,6 @@ class MillionJudgmentsSQLiteEngine:
             Path(DATA_DIR) / "judicial_1m_db" / "judicial_1m_index.db",
             Path("D:/LawExamData/judicial_1m_db/judicial_1m_index.db"),
             Path("C:/LawExamData/judicial_1m_db/judicial_1m_index.db"),
-            Path("G:/我的雲端硬碟/LawExamData/data/judicial_1m_db/judicial_1m_index.db"),
             Path(__file__).resolve().parent / "data" / "judicial_1m_db" / "judicial_1m_index.db"
         ]
         core_candidates = [
@@ -184,7 +183,6 @@ class MillionJudgmentsSQLiteEngine:
             Path(__file__).resolve().parent / "judicial_exam_core.db",
             self.base_dir / "judicial_exam_core.db",
             Path(tempfile.gettempdir()) / "judicial_exam_core.db",
-            Path("G:/我的雲端硬碟/LawExamData/data/judicial_exam_core.db"),
         ]
         for cc in list(core_candidates):
             self._unpack_gz_if_needed(cc)
@@ -1379,9 +1377,10 @@ class MillionJudgmentsSQLiteEngine:
 
         if commit and junk_entries:
             all_drifted_cids = []
+            sql_chunk = min(max(1, int(batch_size or 500)), 900)
             with self._get_conn(self.index_db_path) as wconn:
-                for i in range(0, len(junk_entries), batch_size):
-                    sub_entries = junk_entries[i:i + batch_size]
+                for i in range(0, len(junk_entries), sql_chunk):
+                    sub_entries = junk_entries[i:i + sql_chunk]
                     sub_rowids = [r_id for r_id, _ in sub_entries]
                     ph = ",".join("?" for _ in sub_rowids)
                     wconn.execute(f"DELETE FROM {self._meta_table} WHERE rowid IN ({ph})", sub_rowids)

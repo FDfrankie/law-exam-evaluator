@@ -1478,6 +1478,34 @@ def test_57_master_patch_v18_final_polish():
     assert "def _atomic_write_text(" in (CODE_DIR / "ingest_academic_resources.py").read_text(encoding="utf-8")
 
 
+
+
+def test_58_master_patch_v19_cross_audit_zero_defect():
+    """Patch v19: 驗證外部跨審計 5 項缺陷全數收斂（Mode 9 方案 B 權限鎖、app.py 3 處 XSS 轉義、900 參數上限分批、dfm 路徑白名單與按需 PDF、零 G: 硬編碼）。"""
+    app_txt = (CODE_DIR / "app.py").read_text(encoding="utf-8")
+    # 1. Mode 9 Plan B developer lock
+    assert "elif not is_developer():" in app_txt and "SFT 筆記蒸餾上傳已鎖定" in app_txt
+    # 2. 3x html.escape XSS fixes
+    assert '{html.escape(str(court or ""), quote=True)}' in app_txt
+    assert '{html.escape(str(cause or ""), quote=True)}' in app_txt
+    assert "html.escape(str(meta.get('generated_at')), quote=True)" in app_txt
+
+    # 3. build_million_judgments_db <= 900 SQLite variable chunking & no G:/ hardcode
+    bm_txt = (CODE_DIR / "build_million_judgments_db.py").read_text(encoding="utf-8")
+    assert "sql_chunk = min(max(1, int(batch_size or 500)), 900)" in bm_txt
+    assert "G:/我的雲端硬碟" not in bm_txt
+
+    # 4. developer_file_manager internal _is_in_allowed_roots & on-demand PDF toggle
+    dfm_txt = (CODE_DIR / "developer_file_manager.py").read_text(encoding="utf-8")
+    assert "if cand and _is_in_allowed_roots(cand) and cand.exists()" in dfm_txt
+    assert 'key=f"tgl_dfm_pdf_{idx}"' in dfm_txt
+
+    # 5. Zero hardcoded G: drive paths in export_exam_core_db & ingest_opendata_lowmem
+    for fname in ("export_exam_core_db.py", "ingest_opendata_lowmem.py"):
+        ftxt = (CODE_DIR / fname).read_text(encoding="utf-8")
+        assert "G:/我的雲端硬碟" not in ftxt and "G:\\我的雲端硬碟" not in ftxt, f"Hardcoded G: path in {fname}"
+
+
 def main() -> int:
     checks: List[Tuple[str, Callable[[], None]]] = [
         ("1. 全專案語法與 Import 完整性", test_1_syntax_and_imports),
@@ -1537,6 +1565,7 @@ def main() -> int:
         ("55. Master Patch v16 核心引擎安全與穩定性加固", test_55_master_patch_v16_core_hardening),
         ("56. Master Patch v17 底層管線 CI Gate 2 與案號核驗加固", test_56_master_patch_v17_pipeline_and_verifier),
         ("57. Master Patch v18 雲端依賴補齊與離線管線收尾加固", test_57_master_patch_v18_final_polish),
+        ("58. Master Patch v19 跨審計 5 項 P1/P2 零遺留閉環", test_58_master_patch_v19_cross_audit_zero_defect),
     ]
 
     print("=" * 74)
