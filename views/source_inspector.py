@@ -88,7 +88,7 @@ def render_answer_with_source_inspector(
                 if st.button(
                     btn_label,
                     key=f"{session_prefix}_pill_{idx}",
-                    use_container_width=True,
+                    width="stretch",
                     type="primary" if idx == cur_idx else "secondary",
                 ):
                     st.session_state[sel_key] = idx
@@ -123,7 +123,7 @@ def render_answer_with_source_inspector(
 
         act1, act2 = st.columns(2)
         with act1:
-            if st.button("⭐ 收藏到考前爭點本", key=f"{session_prefix}_bm_{cur_idx}", use_container_width=True):
+            if st.button("⭐ 收藏到考前爭點本", key=f"{session_prefix}_bm_{cur_idx}", width="stretch"):
                 try:
                     from views.bookmarks_helper import add_bookmark
                     is_dev = bool(allow_db_bookmark) if allow_db_bookmark is not None else bool(st.session_state.get("is_developer_authenticated", False))
@@ -139,4 +139,4 @@ def render_answer_with_source_inspector(
                     st.warning(f"收藏失敗：{exc}")
         with act2:
             if src["official_url"]:
-                st.link_button("🔗 官方檢索", src["official_url"], use_container_width=True)
+                st.link_button("🔗 官方檢索", src["official_url"], width="stretch")

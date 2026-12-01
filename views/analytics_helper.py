@@ -139,9 +139,9 @@ def render_evaluation_analytics_panel(reports_dir: Optional[Path] = None, expand
 
         tab_total, tab_dims = st.tabs(["📈 總分成長趨勢", "🧭 四大維度拆解 (各25分)"])
         with tab_total:
-            st.line_chart(df_trend[["總分"]], use_container_width=True)
+            st.line_chart(df_trend[["總分"]], width="stretch")
         with tab_dims:
-            st.line_chart(df_trend[["爭點意識", "法學推論", "實務學說", "事實涵攝"]], use_container_width=True)
+            st.line_chart(df_trend[["爭點意識", "法學推論", "實務學說", "事實涵攝"]], width="stretch")
 
         if summary["top_missed_issues"]:
             st.markdown("##### 🔥 高頻遺漏爭點（優先複習熱區）")

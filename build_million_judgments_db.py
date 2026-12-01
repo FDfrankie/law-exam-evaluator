@@ -1633,6 +1633,7 @@ class MillionJudgmentsSQLiteEngine:
         allow_insecure = os.getenv("LEGAL_ALLOW_INSECURE_SSL", "0").lower() in ("1", "true", "yes")
 
         def _safe_get(url: str, **req_kwargs):
+            req_kwargs.setdefault("timeout", 30)
             if safe_requests_get is not None:
                 return safe_requests_get(url, **req_kwargs)
             try:
@@ -1643,6 +1644,7 @@ class MillionJudgmentsSQLiteEngine:
                 raise
 
         def _safe_post(url: str, **req_kwargs):
+            req_kwargs.setdefault("timeout", 30)
             try:
                 return requests.post(url, verify=True, **req_kwargs)
             except requests.exceptions.SSLError as ssl_err:

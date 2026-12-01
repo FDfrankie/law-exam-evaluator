@@ -295,11 +295,11 @@ def render_judgment_matrix_section(judgments: List[Dict[str, Any]], session_pref
 
         df = st.session_state.get(f"{session_prefix}_df")
         if isinstance(df, pd.DataFrame) and not df.empty:
-            st.dataframe(df, use_container_width=True, hide_index=True)
+            st.dataframe(df, width="stretch", hide_index=True)
             d1, d2, d3 = st.columns(3)
             with d1:
-                st.download_button("📥 匯出 Excel (.xlsx)", data=export_matrix_xlsx(df), file_name="judgment_matrix.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key=f"{session_prefix}_dl_xlsx", use_container_width=True)
+                st.download_button("📥 匯出 Excel (.xlsx)", data=export_matrix_xlsx(df), file_name="judgment_matrix.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key=f"{session_prefix}_dl_xlsx", width="stretch")
             with d2:
-                st.download_button("📥 匯出 CSV (.csv)", data=export_matrix_csv(df), file_name="judgment_matrix.csv", mime="text/csv", key=f"{session_prefix}_dl_csv", use_container_width=True)
+                st.download_button("📥 匯出 CSV (.csv)", data=export_matrix_csv(df), file_name="judgment_matrix.csv", mime="text/csv", key=f"{session_prefix}_dl_csv", width="stretch")
             with d3:
-                st.download_button("📥 匯出 Word (.docx)", data=export_matrix_docx(df), file_name="judgment_matrix.docx", mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document", key=f"{session_prefix}_dl_docx", use_container_width=True)
+                st.download_button("📥 匯出 Word (.docx)", data=export_matrix_docx(df), file_name="judgment_matrix.docx", mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document", key=f"{session_prefix}_dl_docx", width="stretch")

@@ -129,7 +129,7 @@ def render_eval_post_tools_panel(
             if st.button(
                 f"⭐ 將 {len(missed)} 項漏寫爭點一鍵存入考前爭點本",
                 key="btn_save_missed_issues_bm",
-                use_container_width=True,
+                width="stretch",
             ):
                 from views.bookmarks_helper import add_bookmark
 
@@ -156,7 +156,7 @@ def render_eval_post_tools_panel(
                     file_name="missed_issues_flashcards.apkg",
                     mime="application/octet-stream",
                     key="dl_missed_issues_anki",
-                    use_container_width=True,
+                    width="stretch",
                 )
             except Exception:
                 pass

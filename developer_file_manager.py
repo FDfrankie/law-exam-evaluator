@@ -1064,7 +1064,7 @@ def render_developer_file_manager():
                                 data=file_bytes,
                                 file_name=clean_name,
                                 mime=mime_type,
-                                use_container_width=True,
+                                width="stretch",
                                 key=f"dl_file_{idx}"
                             )
                         except Exception:
@@ -1077,7 +1077,7 @@ def render_developer_file_manager():
                         data=cached_txt,
                         file_name=f"{clean_stem}.md",
                         mime="text/markdown",
-                        use_container_width=True,
+                        width="stretch",
                         key=f"dl_txt_file_{idx}"
                     )
                 else:
@@ -1101,7 +1101,7 @@ def render_developer_file_manager():
                             st.warning(f"在線 PDF 渲染提示: {pe}")
                     elif ext_l in [".jpg", ".jpeg", ".png", ".webp"]:
                         try:
-                            st.image(str(resolved_path), caption=clean_name, use_container_width=True)
+                            st.image(str(resolved_path), caption=clean_name, width="stretch")
                         except Exception as ie:
                             st.warning(f"圖片渲染提示: {ie}")
                     elif ext_l in [".txt", ".md"]:

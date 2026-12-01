@@ -440,7 +440,7 @@ def render_wrong_mcq_notebook_panel(
 
     a1, a2 = st.columns([1.4, 1.4])
     with a1:
-        if st.button("🎯 錯題重練（開啟本清單實戰測驗）", type="primary", use_container_width=True, key=f"{key_prefix}_retry_btn"):
+        if st.button("🎯 錯題重練（開啟本清單實戰測驗）", type="primary", width="stretch", key=f"{key_prefix}_retry_btn"):
             retry_pool = [w for w in wrong_items if not w.get("mastered")][:20] or wrong_items[:20]
             subj_title = sel_subj if sel_subj != "全部科目" else "全科錯題特訓"
             retry_exam = build_wrong_mcq_retry_exam(retry_pool, subject_label=subj_title)
@@ -461,7 +461,7 @@ def render_wrong_mcq_notebook_panel(
                 data=csv_data.encode("utf-8"),
                 file_name="司律一試錯題本_Anki.csv",
                 mime="text/csv",
-                use_container_width=True,
+                width="stretch",
                 key=f"{key_prefix}_export_anki_csv",
             )
         except Exception as e_csv:

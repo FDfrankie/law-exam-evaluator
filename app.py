@@ -689,7 +689,7 @@ def render_citation_quick_cards(citations: list, key_prefix: str = "cit_cards"):
 
             with head_col2:
 
-                st.link_button("🔗 司法院正本檢索", official_url, use_container_width=True)
+                st.link_button("🔗 司法院正本檢索", official_url, width="stretch")
 
 
 
@@ -714,7 +714,7 @@ def render_citation_quick_cards(citations: list, key_prefix: str = "cit_cards"):
             act_c1, act_c2, act_c3 = st.columns([1.2, 1.2, 1.6])
 
             with act_c1:
-                if st.button("📑 快速精鍊此案", key=f"btn_card_sum_{key_prefix}_{idx}", use_container_width=True):
+                if st.button("📑 快速精鍊此案", key=f"btn_card_sum_{key_prefix}_{idx}", width="stretch"):
                     st.session_state["sum_citation_search"] = std_ref
                     st.session_state["citation_rev"] = st.session_state.get("citation_rev", 0) + 1
                     st.session_state["sum_input_title"] = std_ref
@@ -722,7 +722,7 @@ def render_citation_quick_cards(citations: list, key_prefix: str = "cit_cards"):
                     st.session_state.pop("last_ai_sum_res", None)
                     navigate_to(MODE_SUMMARIZER)
             with act_c2:
-                if st.button("🌿 歷審脈絡溯源", key=f"btn_card_hist_{key_prefix}_{idx}", use_container_width=True):
+                if st.button("🌿 歷審脈絡溯源", key=f"btn_card_hist_{key_prefix}_{idx}", width="stretch"):
                     navigate_to(
                         MODE_SEARCH,
                         sub_mode=M5_SUB_APPEAL_CHAIN,
@@ -2408,7 +2408,7 @@ def render_clickable_legal_entities(text: str, key_prefix: str = "le"):
 
             with col_target:
 
-                if st.button(f"📜 {item['full']}", key=f"{key_prefix}_law_{idx}", use_container_width=True):
+                if st.button(f"📜 {item['full']}", key=f"{key_prefix}_law_{idx}", width="stretch"):
 
                     st.session_state["six_codes_law"] = item["law_name"]
 
@@ -2442,7 +2442,7 @@ def render_clickable_legal_entities(text: str, key_prefix: str = "le"):
 
             with col_target:
 
-                if st.button(f"⚖️ {c_id}", key=f"{key_prefix}_case_{idx}", use_container_width=True):
+                if st.button(f"⚖️ {c_id}", key=f"{key_prefix}_case_{idx}", width="stretch"):
 
                     st.session_state["sum_citation_search"] = c_id
 
@@ -2561,25 +2561,25 @@ def render_lawsource_judgment_card(case_info: dict, key_prefix: str = "ljc"):
 
     with tool_col1:
 
-        if st.button("📋 【書類引用】", key=f"{key_prefix}_cite_doc", use_container_width=True):
+        if st.button("📋 【書類引用】", key=f"{key_prefix}_cite_doc", width="stretch"):
 
             st.session_state[f"{key_prefix}_cite_mode"] = "doc"
 
     with tool_col2:
 
-        if st.button("📚 【論著引用】", key=f"{key_prefix}_cite_paper", use_container_width=True):
+        if st.button("📚 【論著引用】", key=f"{key_prefix}_cite_paper", width="stretch"):
 
             st.session_state[f"{key_prefix}_cite_mode"] = "paper"
 
     with tool_col3:
 
-        if st.button("📄 【無格式複製】", key=f"{key_prefix}_cite_raw", use_container_width=True):
+        if st.button("📄 【無格式複製】", key=f"{key_prefix}_cite_raw", width="stretch"):
 
             st.session_state[f"{key_prefix}_cite_mode"] = "raw"
 
     with tool_col4:
 
-        if st.button("🖨️ 【友善列印】", key=f"{key_prefix}_print_friendly", use_container_width=True):
+        if st.button("🖨️ 【友善列印】", key=f"{key_prefix}_print_friendly", width="stretch"):
 
             st.session_state[f"{key_prefix}_cite_mode"] = "print"
 
@@ -2823,7 +2823,7 @@ with st.sidebar:
         if st.button(
             opt,
             key=f"sidebar_nav_slot_{opt_idx}",
-            use_container_width=True,
+            width="stretch",
             type="primary" if is_selected else "secondary"
         ):
             if cur_mode != opt:
@@ -2863,7 +2863,7 @@ with st.sidebar:
         )
         col_k1, col_k2 = st.columns(2)
         with col_k1:
-            if st.button("✅ 套用金鑰", key="btn_apply_byok_key", use_container_width=True):
+            if st.button("✅ 套用金鑰", key="btn_apply_byok_key", width="stretch"):
                 cleaned_k = byok_input.strip()
                 if cleaned_k:
                     st.session_state["user_gemini_api_key"] = cleaned_k
@@ -2872,7 +2872,7 @@ with st.sidebar:
                 else:
                     st.warning("請先輸入有效的 API Key。")
         with col_k2:
-            if st.button("🗑️ 清除/重設", key="btn_clear_byok_key", use_container_width=True):
+            if st.button("🗑️ 清除/重設", key="btn_clear_byok_key", width="stretch"):
                 st.session_state.pop("user_gemini_api_key", None)
                 set_pending_widget_value("user_gemini_api_key_input", "")
                 st.rerun()
@@ -2894,7 +2894,7 @@ with st.sidebar:
             st.session_state["reading_font_size"] = target_size
             st.rerun()
 
-    if st.button("🔒 隱私權與法律聲明", use_container_width=True, key="btn_sidebar_privacy_home"):
+    if st.button("🔒 隱私權與法律聲明", width="stretch", key="btn_sidebar_privacy_home"):
         navigate_to(
             MODE_HOME,
             pending_widgets={"home_section_radio": "🔒 隱私權保護政策"},
@@ -2909,11 +2909,11 @@ with st.sidebar:
         if dev_pwd and verify_developer_password(dev_pwd):
             st.session_state["is_developer_authenticated"] = True
             st.success("🟢 已驗證開發者身分")
-            if st.button("🛠️ 開啟檔案總管", key="btn_open_dev_hub_sidebar", type="primary", use_container_width=True):
+            if st.button("🛠️ 開啟檔案總管", key="btn_open_dev_hub_sidebar", type="primary", width="stretch"):
                 navigate_to(MODE_DEV_MANAGER)
-            if st.button("📦 裁判大庫串流入庫", key="btn_open_ingest_sidebar", use_container_width=True):
+            if st.button("📦 裁判大庫串流入庫", key="btn_open_ingest_sidebar", width="stretch"):
                 navigate_to(MODE_INGEST)
-            if st.button("🔄 整合 DriveFS", key="btn_sync_laf", use_container_width=True):
+            if st.button("🔄 整合 DriveFS", key="btn_sync_laf", width="stretch"):
                 with st.spinner("正在掃描 Google DriveFS..."):
                     try:
                         from ingest_lost_and_found import run_lost_and_found_ingest
@@ -2922,7 +2922,7 @@ with st.sidebar:
                         st.success(f"✅ 整合完成！共掃描 {laf_report.get('total_files_scanned', 0)} 份檔案，整合 {laf_report.get('pdf_notes_unique_count', 0)} 份專案法學教材。")
                     except Exception as le:
                         st.error(f"DriveFS 整合失敗: {le}")
-            if st.button("🌐 雲端實體下載", key="btn_sync_net_all", use_container_width=True):
+            if st.button("🌐 雲端實體下載", key="btn_sync_net_all", width="stretch"):
                 with st.spinner("正在發送雲端下載指令..."):
                     try:
                         from sync_gdrive_from_net import run_sync
@@ -2931,7 +2931,7 @@ with st.sidebar:
                         st.success("✅ 已成功向雲端發送下載指令，背景處理中。")
                     except Exception as se:
                         st.error(f"同步失敗: {se}")
-            if st.button("🚪 登出鎖定", key="btn_logout_developer", use_container_width=True):
+            if st.button("🚪 登出鎖定", key="btn_logout_developer", width="stretch"):
                 st.session_state["is_developer_authenticated"] = False
                 set_pending_widget_value("inp_developer_pwd", "")
                 st.rerun()
@@ -2947,7 +2947,7 @@ with st.sidebar:
 
     with st.sidebar.expander("⚙️ 資料庫維護與同步", expanded=False):
 
-        if st.button("🔄 重新載入最新資料庫", use_container_width=True, key="btn_reload_latest_dbs_sidebar_bottom"):
+        if st.button("🔄 重新載入最新資料庫", width="stretch", key="btn_reload_latest_dbs_sidebar_bottom"):
 
             st.cache_data.clear()
 
@@ -3162,7 +3162,7 @@ def render_textbook_learning_view():
 
             st.success("✅ **本講已完成學習！**")
 
-            if st.button("↩️ 取消完成標記", key=f"btn_unmark_{sel_topic['id']}", use_container_width=True):
+            if st.button("↩️ 取消完成標記", key=f"btn_unmark_{sel_topic['id']}", width="stretch"):
 
                 completed_set.discard(sel_topic["id"])
 
@@ -3174,7 +3174,7 @@ def render_textbook_learning_view():
 
             st.info("📖 **本講尚未完成研讀**")
 
-            if st.button("✅ 標記本講已完成學習", key=f"btn_mark_{sel_topic['id']}", type="secondary", use_container_width=True):
+            if st.button("✅ 標記本講已完成學習", key=f"btn_mark_{sel_topic['id']}", type="secondary", width="stretch"):
 
                 completed_set.add(sel_topic["id"])
 
@@ -3244,7 +3244,7 @@ def render_textbook_learning_view():
 
                 type="primary",
 
-                use_container_width=True,
+                width="stretch",
 
                 key=f"btn_gen_tb_{sel_topic['id']}"
 
@@ -3258,7 +3258,7 @@ def render_textbook_learning_view():
 
                 type="primary",
 
-                use_container_width=True,
+                width="stretch",
 
                 key=f"btn_gen_tb_{sel_topic['id']}"
 
@@ -3268,7 +3268,7 @@ def render_textbook_learning_view():
 
     with col_btn2:
 
-        with st.popover("⚙️ 開發者設定", use_container_width=True):
+        with st.popover("⚙️ 開發者設定", width="stretch"):
 
             if is_developer():
 
@@ -3442,7 +3442,7 @@ def render_textbook_learning_view():
 
                 mime="text/markdown",
 
-                use_container_width=True,
+                width="stretch",
 
                 key=f"btn_dl_tb_{sel_topic['id']}"
 
@@ -3464,7 +3464,7 @@ def render_textbook_learning_view():
 
                     mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
 
-                    use_container_width=True,
+                    width="stretch",
 
                     key=f"btn_dl_tb_docx_{sel_topic['id']}"
 
@@ -3490,7 +3490,7 @@ def render_textbook_learning_view():
 
                     mime="application/pdf",
 
-                    use_container_width=True,
+                    width="stretch",
 
                     key=f"btn_dl_tb_pdf_{sel_topic['id']}"
 
@@ -3504,7 +3504,7 @@ def render_textbook_learning_view():
 
             if sel_topic["id"] not in completed_set:
 
-                if st.button("🎉 研讀完畢！點此標記完成", type="primary", use_container_width=True, key=f"btn_fin_{sel_topic['id']}"):
+                if st.button("🎉 研讀完畢！點此標記完成", type="primary", width="stretch", key=f"btn_fin_{sel_topic['id']}"):
 
                     completed_set.add(sel_topic["id"])
 
@@ -3695,7 +3695,7 @@ def render_judgements_ingest_view():
 
 
 
-            if st.button("🚀 一鍵啟動：低記憶體解壓入庫 ➔ 爭點智能分析 ➔ 刪除原檔釋放空間", type="primary", use_container_width=True, key="btn_run_folder_ingest"):
+            if st.button("🚀 一鍵啟動：低記憶體解壓入庫 ➔ 爭點智能分析 ➔ 刪除原檔釋放空間", type="primary", width="stretch", key="btn_run_folder_ingest"):
 
                 with st.spinner("正在啟動零拷貝串流解壓與爭點分析引擎..."):
 
@@ -3886,7 +3886,7 @@ def render_judgements_ingest_view():
 
             chk_del_upload = st.checkbox("🗑️ 入庫完成後自動刪除上傳暫存檔（釋放空間）", value=True, key="chk_del_upload_temp")
 
-            if st.button("🚀 立即以低記憶體串流解析並擴充至裁判大庫", type="primary", use_container_width=True, key="btn_exec_opendata_expand"):
+            if st.button("🚀 立即以低記憶體串流解析並擴充至裁判大庫", type="primary", width="stretch", key="btn_exec_opendata_expand"):
 
                 with st.spinner(f"正在以低記憶體串流解析【{uploaded_op_file.name}】中的裁判書..."):
 
@@ -3994,11 +3994,11 @@ def render_judgements_ingest_view():
 
         with col_api_btn1:
 
-            btn_test_auth = st.button("🔑 測試連線並換取 6 小時官方 Token", use_container_width=True, key="btn_test_judicial_auth")
+            btn_test_auth = st.button("🔑 測試連線並換取 6 小時官方 Token", width="stretch", key="btn_test_judicial_auth")
 
         with col_api_btn2:
 
-            btn_clear_token = st.button("✖️ 清除 Token", use_container_width=True, key="btn_clear_judicial_token")
+            btn_clear_token = st.button("✖️ 清除 Token", width="stretch", key="btn_clear_judicial_token")
 
             if btn_clear_token:
 
@@ -4074,7 +4074,7 @@ def render_judgements_ingest_view():
 
                 
 
-                if st.button("🔍 步驟一：自動爬取官方可用之月份裁判清單", use_container_width=True, key="btn_crawl_month_datasets"):
+                if st.button("🔍 步驟一：自動爬取官方可用之月份裁判清單", width="stretch", key="btn_crawl_month_datasets"):
 
                     with st.spinner("爬蟲正在向司法院資料目錄查詢歷年月份裁判集..."):
 
@@ -4118,7 +4118,7 @@ def render_judgements_ingest_view():
 
                     
 
-                    if st.button(f"📥 步驟二：自動下載並入庫【{chosen_ds['title']}】", type="primary", use_container_width=True, key="btn_download_month_dataset"):
+                    if st.button(f"📥 步驟二：自動下載並入庫【{chosen_ds['title']}】", type="primary", width="stretch", key="btn_download_month_dataset"):
 
                         prog_dl = st.progress(0.0)
 
@@ -4168,7 +4168,7 @@ def render_judgements_ingest_view():
 
                 st.caption("由司法院官方 JList 介面自動拉取近 7 日裁判異動清單，免手動輸入案號即可批次調閱入庫。")
 
-                if st.button("📥 自動拉取近 7 日 JList 清單", use_container_width=True, key="btn_fetch_jlist_auto"):
+                if st.button("📥 自動拉取近 7 日 JList 清單", width="stretch", key="btn_fetch_jlist_auto"):
 
                     with st.spinner("正在向司法院 API 請求 JList 異動清單..."):
 
@@ -4202,7 +4202,7 @@ def render_judgements_ingest_view():
 
                     batch_count = 1 if len(cached_jlist) <= 1 else st.slider("選擇自動下載入庫筆數：", min_value=1, max_value=min(100, len(cached_jlist)), value=min(10, len(cached_jlist)))
 
-                    if st.button(f"🚀 自動批次下載前 {batch_count} 筆裁判全文入庫", type="primary", use_container_width=True, key="btn_batch_jlist_ingest"):
+                    if st.button(f"🚀 自動批次下載前 {batch_count} 筆裁判全文入庫", type="primary", width="stretch", key="btn_batch_jlist_ingest"):
 
                         from import_judicial_opendata import JudicialOpenDataClient, parse_official_opendata_record, OUTPUT_CATALOG_PATH, REPO_CATALOG_PATH
 
@@ -4277,7 +4277,7 @@ def render_judgements_ingest_view():
 
                 with col_jid_act:
 
-                    btn_fetch_jdoc = st.button("📥 線上抓取入庫", type="primary", use_container_width=True, key="btn_fetch_api_jdoc")
+                    btn_fetch_jdoc = st.button("📥 線上抓取入庫", type="primary", width="stretch", key="btn_fetch_api_jdoc")
 
 
 
@@ -4408,7 +4408,7 @@ def render_judgements_ingest_view():
 
 
 
-        if st.button("🚀 立即啟動一鍵萃取：提煉司律精華子庫 + GZIP (export_exam_core_db)", type="primary", use_container_width=True, key="btn_run_core_export"):
+        if st.button("🚀 立即啟動一鍵萃取：提煉司律精華子庫 + GZIP (export_exam_core_db)", type="primary", width="stretch", key="btn_run_core_export"):
 
             with st.spinner("正在以唯讀模式連線母庫並萃取國考精華子庫..."):
 
@@ -4843,9 +4843,9 @@ if app_mode == MODE_HOME:
                 st.metric("待複習錯題", f"{_wrong_total} 題")
             except Exception:
                 st.metric("待複習錯題", "0 題")
-            if st.button("📌 去複習錯題", key="btn_wb_wrong", use_container_width=True):
+            if st.button("📌 去複習錯題", key="btn_wb_wrong", width="stretch"):
                 navigate_to(MODE_BANK)
-            if st.button("🎯 重測我的錯題", key="btn_wb_retest_wrong", use_container_width=True):
+            if st.button("🎯 重測我的錯題", key="btn_wb_retest_wrong", width="stretch"):
                 from mcq_bank_manager import sample_wrong_mcqs
                 _wr_qs = sample_wrong_mcqs(limit=15, wrong_items=get_wrong_mcqs())
                 if _wr_qs:
@@ -4866,7 +4866,7 @@ if app_mode == MODE_HOME:
         with wb_c2:
             _tb_done = len(st.session_state.get("textbook_completed_topics", set()))
             st.metric("體系教科書已完成", f"{_tb_done} 講次")
-            if st.button("📖 繼續閱讀", key="btn_wb_textbook", use_container_width=True):
+            if st.button("📖 繼續閱讀", key="btn_wb_textbook", width="stretch"):
                 navigate_to(MODE_TEXTBOOK)
         with wb_c3:
             if is_developer():
@@ -4878,7 +4878,7 @@ if app_mode == MODE_HOME:
                     st.metric("個人筆記庫", "—")
             else:
                 st.metric("實務裁判收錄", f"{_jud_cnt:,} 筆")
-            if st.button("⚖️ 查閱智慧六法", key="btn_wb_six", use_container_width=True):
+            if st.button("⚖️ 查閱智慧六法", key="btn_wb_six", width="stretch"):
                 navigate_to(MODE_SIX_CODES)
         with st.expander("⭐ 我的考前爭點本", expanded=False):
             from views.bookmarks_helper import (
@@ -4902,7 +4902,7 @@ if app_mode == MODE_HOME:
                     with _row_l:
                         st.markdown(f"- **[{_bm_cat}] {_bm.get('title', '')}**：{str(_bm.get('content', ''))[:80]}...")
                     with _row_r:
-                        if st.button("🗑️ 移除", key=f"btn_rm_bm_{_bm_idx}_{_bm_id}", use_container_width=True, disabled=not bool(_bm_id)):
+                        if st.button("🗑️ 移除", key=f"btn_rm_bm_{_bm_idx}_{_bm_id}", width="stretch", disabled=not bool(_bm_id)):
                             remove_bookmark(_bm_id, is_dev=_dev_bm)
                             st.rerun()
                 _bm_c1, _bm_c2, _bm_c_anki, _bm_c3 = st.columns([1.1, 1.1, 1.1, 0.7])
@@ -4914,7 +4914,7 @@ if app_mode == MODE_HOME:
                             file_name="law_exam_bookmarks.apkg",
                             mime="application/octet-stream",
                             key="dl_bookmarks_anki",
-                            use_container_width=True,
+                            width="stretch",
                         )
                     except Exception:
                         pass
@@ -4925,7 +4925,7 @@ if app_mode == MODE_HOME:
                         file_name="exam_bookmarks_review.md",
                         mime="text/markdown",
                         key="dl_bookmarks_md",
-                        use_container_width=True,
+                        width="stretch",
                     )
                 with _bm_c2:
                     try:
@@ -4935,12 +4935,12 @@ if app_mode == MODE_HOME:
                             file_name="exam_bookmarks_review.docx",
                             mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                             key="dl_bookmarks_docx",
-                            use_container_width=True,
+                            width="stretch",
                         )
                     except Exception:
                         pass
                 with _bm_c3:
-                    if st.button("🧹 清空全部", key="btn_clear_bookmarks_home", use_container_width=True):
+                    if st.button("🧹 清空全部", key="btn_clear_bookmarks_home", width="stretch"):
                         clear_bookmarks(is_dev=_dev_bm)
                         st.rerun()
 
@@ -5035,7 +5035,7 @@ if app_mode == MODE_HOME:
                         with st.container(border=True):
                             st.markdown(f"#### {card_title}")
                             st.caption(card_desc)
-                            if st.button(f"🚀 前往【{card_title[2:]}】", key=f"btn_home_nav_{row_i}_{col_i}", use_container_width=True):
+                            if st.button(f"🚀 前往【{card_title[2:]}】", key=f"btn_home_nav_{row_i}_{col_i}", width="stretch"):
                                 navigate_to(target_m)
 
     elif home_section == "🔒 隱私權保護政策":
@@ -5573,11 +5573,11 @@ elif app_mode == MODE_EVAL or any(k in app_mode for k in ["試卷", "評分", "�
 
                 with st.expander("👁️ 預覽已上傳試卷第一頁", expanded=False):
 
-                    st.image(all_images[0], use_container_width=True)
+                    st.image(all_images[0], width="stretch")
 
 
 
-    start_eval = st.button("🚀 開始評閱試卷", type="primary", use_container_width=True)
+    start_eval = st.button("🚀 開始評閱試卷", type="primary", width="stretch")
 
 
 
@@ -5788,7 +5788,7 @@ elif app_mode == MODE_EVAL or any(k in app_mode for k in ["試卷", "評分", "�
                     data=eval_docx,
                     file_name="司律申論試卷_閱卷診斷報告.docx",
                     mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                    use_container_width=True,
+                    width="stretch",
                     key="btn_dl_eval_docx"
                 )
             except Exception as e_evd:
@@ -5802,7 +5802,7 @@ elif app_mode == MODE_EVAL or any(k in app_mode for k in ["試卷", "評分", "�
                     data=eval_pdf,
                     file_name="司律申論試卷_閱卷診斷報告.pdf",
                     mime="application/pdf",
-                    use_container_width=True,
+                    width="stretch",
                     key="btn_dl_eval_pdf"
                 )
             except Exception as e_evp:
@@ -5814,7 +5814,7 @@ elif app_mode == MODE_EVAL or any(k in app_mode for k in ["試卷", "評分", "�
                 data=f"# 司律試卷評閱診斷報告\n\n- 總得分：{result.get('total_score', 0)}\n- 等第：{result.get('grade_level', '')}\n\n## 改寫示範\n{rev_text}\n\n{audit_md}",
                 file_name="司律申論試卷_閱卷診斷報告.md",
                 mime="text/markdown",
-                use_container_width=True,
+                width="stretch",
                 key="btn_dl_eval_md"
             )
 
@@ -6074,7 +6074,7 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
 
                     st.write("")
 
-                    if st.button("➕ 新增至考點", use_container_width=True, key=f"btn_add_adhoc_{subject}"):
+                    if st.button("➕ 新增至考點", width="stretch", key=f"btn_add_adhoc_{subject}"):
 
                         if new_adhoc_topic.strip():
 
@@ -6842,7 +6842,7 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
 
 
 
-                if st.button("🎲 開始生成一試全真模擬測驗題卷", type="primary", use_container_width=True):
+                if st.button("🎲 開始生成一試全真模擬測驗題卷", type="primary", width="stretch"):
 
                     target_topic = topic.strip() if topic.strip() else "核心實務爭點與法規構成要件"
 
@@ -7072,7 +7072,7 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
 
                 btn_label = "🚀 從 300 題庫抽取試題開始測驗" if norm_sub == SUBJECT_ADMIN_LAW else f"🚀 從【{norm_sub}】題庫抽取試題開始測驗"
 
-                if st.button(btn_label, type="primary", use_container_width=True, key=f"btn_draw_{norm_sub}"):
+                if st.button(btn_label, type="primary", width="stretch", key=f"btn_draw_{norm_sub}"):
 
                     _clear_stage1_exam_answers()
 
@@ -7152,7 +7152,7 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
 
 
 
-                if st.button("🚀 開始結構化解析並入庫", type="primary", use_container_width=True, key="btn_run_pdf_import"):
+                if st.button("🚀 開始結構化解析並入庫", type="primary", width="stretch", key="btn_run_pdf_import"):
 
                     raw_content = ""
 
@@ -7482,7 +7482,7 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
 
                 col_submit, col_export_md, col_export_doc, col_export_pdf, col_export_blank_pdf, col_reset = st.columns([1.2, 0.9, 1.0, 1.0, 1.0, 0.8])
                 with col_submit:
-                    if st.button("🏁 交卷立即線上批改評分", type="primary", use_container_width=True):
+                    if st.button("🏁 交卷立即線上批改評分", type="primary", width="stretch"):
                         st.session_state["stage1_graded"] = True
                         st.session_state["stage1_user_answers"] = user_answers
                         st.rerun()
@@ -7495,7 +7495,7 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                         data=md_content,
                         file_name=f"{exam_fn_base}.md",
                         mime="text/markdown",
-                        use_container_width=True
+                        width="stretch"
                     )
 
                 u_ans_for_doc = st.session_state.get("stage1_user_answers", user_answers) if st.session_state.get("stage1_graded") else None
@@ -7507,7 +7507,7 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                             data=docx_content,
                             file_name=f"{exam_fn_base}.docx",
                             mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                            use_container_width=True,
+                            width="stretch",
                             key="btn_dl_mcq_docx"
                         )
                     except Exception as e_mcqd:
@@ -7521,7 +7521,7 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                             data=pdf_content,
                             file_name=f"{exam_fn_base}.pdf",
                             mime="application/pdf",
-                            use_container_width=True,
+                            width="stretch",
                             key="btn_dl_mcq_pdf"
                         )
                     except Exception as e_mcqp:
@@ -7535,14 +7535,14 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                             data=blank_pdf_content,
                             file_name=f"{exam_fn_base}_空白練習卷.pdf",
                             mime="application/pdf",
-                            use_container_width=True,
+                            width="stretch",
                             key="btn_dl_mcq_blank_pdf",
                         )
                     except Exception as e_mcqb:
                         st.caption(f"空白卷待命：{e_mcqb}")
 
                 with col_reset:
-                    if st.button("🔄 重新測驗", use_container_width=True, key="btn_reset_stage1"):
+                    if st.button("🔄 重新測驗", width="stretch", key="btn_reset_stage1"):
                         _clear_stage1_exam_answers()
                         st.rerun()
 
@@ -7866,7 +7866,7 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
 
             # 二試申論實例題
 
-            if st.button("🎲 生成二試實例申論題", type="primary", use_container_width=True):
+            if st.button("🎲 生成二試實例申論題", type="primary", width="stretch"):
 
                 target_topic = topic.strip() if topic.strip() else "年度重大爭議實例與實務大法庭爭點"
 
@@ -8023,7 +8023,7 @@ elif app_mode == MODE_BANK or any(k in app_mode for k in ["真題", "題庫"]):
         with col_b_top1:
             st.write("已收錄國立臺灣大學法研所碩士班、臺大轉學考、考選部司法官律師、司法特考、專利師及公證人等歷年真實試題，支援在線研讀、一鍵帶入批改與 AI 擬答！")
         with col_b_top2:
-            if st.button("🔄 一鍵刷新最新司律與專技考題", type="primary", use_container_width=True, key="btn_refresh_latest_exams"):
+            if st.button("🔄 一鍵刷新最新司律與專技考題", type="primary", width="stretch", key="btn_refresh_latest_exams"):
                 with st.spinner("正在探測並刷新最新司律與專技真題入庫..."):
                     try:
                         from exam_bank_crawler import refresh_latest_law_exams
@@ -8410,7 +8410,7 @@ elif app_mode == MODE_BANK or any(k in app_mode for k in ["真題", "題庫"]):
                     c_m3_b1, c_m3_b2, c_m3_b3 = st.columns(3)
 
                     with c_m3_b1:
-                        if st.button(f"📝 帶入【試卷批改】作答", key=f"btn_m3_eval_{m3_q_idx}", use_container_width=True):
+                        if st.button(f"📝 帶入【試卷批改】作答", key=f"btn_m3_eval_{m3_q_idx}", width="stretch"):
                             with st.spinner("正在提取試題文字..."):
                                 q_txt = read_note_text(m3_q["path"], max_pages=10, auto_ocr=True)
                                 st.session_state["question_text_content"] = q_txt if q_txt else f"【實戰試題】：{m3_q_fn}"
@@ -8418,7 +8418,7 @@ elif app_mode == MODE_BANK or any(k in app_mode for k in ["真題", "題庫"]):
                                 navigate_to(MODE_EVAL)
 
                     with c_m3_b2:
-                        if st.button(f"🏆 一鍵生成高分示範擬答", key=f"btn_m3_ans_{m3_q_idx}", use_container_width=True):
+                        if st.button(f"🏆 一鍵生成高分示範擬答", key=f"btn_m3_ans_{m3_q_idx}", width="stretch"):
                             with st.spinner("正在讀取試題並生成二試高分 IRAC 示範擬答..."):
                                 q_txt = read_note_text(m3_q["path"], max_pages=10, auto_ocr=True)
                                 gen = LawExamGenerator()
@@ -8427,7 +8427,7 @@ elif app_mode == MODE_BANK or any(k in app_mode for k in ["真題", "題庫"]):
                                 st.markdown(model_ans)
 
                     with c_m3_b3:
-                        if st.button(f"🔍 帶入法學檢索樞紐剖析爭點", key=f"btn_m3_query_{m3_q_idx}", use_container_width=True):
+                        if st.button(f"🔍 帶入法學檢索樞紐剖析爭點", key=f"btn_m3_query_{m3_q_idx}", width="stretch"):
                             target_query = f"{m3_q['subject']} {m3_q_fn} 實戰考點與實務見解"
                             navigate_to(
                                 MODE_SEARCH,
@@ -8772,7 +8772,7 @@ elif app_mode == MODE_ANS or any(k in app_mode for k in ["擬答", "示範擬答
     ]
     for m_col, (eq_text, eq_label) in zip([c_m1, c_m2, c_m3, c_m4], sample_exam_qs):
         with m_col:
-            if st.button(eq_label, key=f"btn_sample_eq_{eq_label}", use_container_width=True):
+            if st.button(eq_label, key=f"btn_sample_eq_{eq_label}", width="stretch"):
                 st.session_state["m4_target_question"] = eq_text
                 set_pending_widget_value("m4_text_area_input", eq_text)
                 st.rerun()
@@ -8916,7 +8916,7 @@ elif app_mode == MODE_ANS or any(k in app_mode for k in ["擬答", "示範擬答
                     data=ans_docx,
                     file_name=f"高分示範擬答_{ans_subj}.docx",
                     mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                    use_container_width=True,
+                    width="stretch",
                     key="btn_dl_m4_docx"
                 )
             except Exception as e_andoc:
@@ -8930,7 +8930,7 @@ elif app_mode == MODE_ANS or any(k in app_mode for k in ["擬答", "示範擬答
                     data=ans_pdf,
                     file_name=f"高分示範擬答_{ans_subj}.pdf",
                     mime="application/pdf",
-                    use_container_width=True,
+                    width="stretch",
                     key="btn_dl_m4_pdf"
                 )
             except Exception as e_anpdf:
@@ -8942,7 +8942,7 @@ elif app_mode == MODE_ANS or any(k in app_mode for k in ["擬答", "示範擬答
                 data=f"# 高分示範擬答【{ans_subj}】\n\n## 題目\n{ans_q}\n\n## 示範擬答\n{ans}",
                 file_name=f"高分示範擬答_{ans_subj}.md",
                 mime="text/markdown",
-                use_container_width=True,
+                width="stretch",
                 key="btn_dl_m4_md"
             )
 
@@ -9129,11 +9129,11 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
 
         with col_btn_search:
 
-            btn_exec_lb = st.button("🚀 執行專業多維度精準檢索", type="primary", use_container_width=True, key="btn_exec_adv_prec_search")
+            btn_exec_lb = st.button("🚀 執行專業多維度精準檢索", type="primary", width="stretch", key="btn_exec_adv_prec_search")
 
         with col_btn_clear:
 
-            if st.button("✖️ 清除檢索條件", use_container_width=True, key="btn_clear_lb_all"):
+            if st.button("✖️ 清除檢索條件", width="stretch", key="btn_clear_lb_all"):
 
                 for k in ["lb_court_system", "lb_input_year", "lb_sel_jword", "lb_input_word", "lb_input_num", "lb_input_cause", "lb_input_opinion", "lb_input_arg", "lb_input_statute", "lb_select_time_filter", "lb_time_filter", "adv_prec_search_results", "lb_did_search", "lb_filter_no_issue"]:
 
@@ -9215,19 +9215,19 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
 
                     for lbl, lnk in url_items[:3]:
 
-                        st.link_button(lbl, lnk, use_container_width=True)
+                        st.link_button(lbl, lnk, width="stretch")
 
                 with e_col2:
 
                     for lbl, lnk in url_items[3:6]:
 
-                        st.link_button(lbl, lnk, use_container_width=True)
+                        st.link_button(lbl, lnk, width="stretch")
 
                 with e_col3:
 
                     for lbl, lnk in url_items[6:]:
 
-                        st.link_button(lbl, lnk, use_container_width=True)
+                        st.link_button(lbl, lnk, width="stretch")
 
 
 
@@ -9279,13 +9279,13 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
 
                             btn_text = u_lbl if len(u_lbl) <= 12 else (u_lbl[:10] + "...")
 
-                            st.link_button(btn_text, u_lnk, use_container_width=True)
+                            st.link_button(btn_text, u_lnk, width="stretch")
 
                 with col_nb2:
 
                     st.markdown("**⚡ 一鍵轉入 AI 裁判要旨深度精鍊：**")
 
-                    if st.button(f"🚀 將【{target_combo_id[:16]}...】帶入 AI 判解精鍊", type="primary", use_container_width=True, key="btn_pass_m5_to_m7"):
+                    if st.button(f"🚀 將【{target_combo_id[:16]}...】帶入 AI 判解精鍊", type="primary", width="stretch", key="btn_pass_m5_to_m7"):
                         navigate_to(
                             MODE_SUMMARIZER,
                             extra_state={
@@ -9439,7 +9439,7 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                         b_c1, b_c2, b_c3, b_c4, b_c5 = st.columns([1.5, 1.4, 1.4, 1.2, 1.0])
 
                         with b_c1:
-                            if st.button("🌿 審級更迭脈絡", key=f"btn_lb_hist_{idx}", use_container_width=True):
+                            if st.button("🌿 審級更迭脈絡", key=f"btn_lb_hist_{idx}", width="stretch"):
                                 navigate_to(
                                     MODE_SEARCH,
                                     sub_mode=M5_SUB_APPEAL_CHAIN,
@@ -9447,7 +9447,7 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                                     extra_state={"target_history_case_id": c_id},
                                 )
                         with b_c2:
-                            if st.button("⚡ AI 判解精鍊", key=f"btn_lb_sum_{idx}", use_container_width=True):
+                            if st.button("⚡ AI 判解精鍊", key=f"btn_lb_sum_{idx}", width="stretch"):
                                 navigate_to(
                                     MODE_SUMMARIZER,
                                     extra_state={
@@ -9456,7 +9456,7 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                                     },
                                 )
                         with b_c3:
-                            if st.button("🔄 案例橫向比對", key=f"btn_lb_cmp_{idx}", use_container_width=True):
+                            if st.button("🔄 案例橫向比對", key=f"btn_lb_cmp_{idx}", width="stretch"):
                                 navigate_to(
                                     MODE_SEARCH,
                                     sub_mode=M5_SUB_DISTINGUISHING,
@@ -9468,11 +9468,11 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
 
                             official_link = r.get("official_url") or get_million_db_engine().get_official_url(c_id, r.get("jid", ""))
 
-                            st.link_button("🏛️ 司法院直連全文", official_link, use_container_width=True)
+                            st.link_button("🏛️ 司法院直連全文", official_link, width="stretch")
 
                         with b_c5:
 
-                            st.link_button("⚖️ 司法院法學檢索", "https://jirs.judicial.gov.tw/Index.aspx", use_container_width=True)
+                            st.link_button("⚖️ 司法院法學檢索", "https://jirs.judicial.gov.tw/Index.aspx", width="stretch")
 
                 try:
                     from views.judgment_matrix import render_judgment_matrix_section
@@ -9579,14 +9579,14 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
         with col_cq2:
             st.write("")
             st.write("")
-            btn_corpus_search = st.button("🚀 跨庫統一檢索", type="primary", use_container_width=True, key="btn_exec_corpus_search")
+            btn_corpus_search = st.button("🚀 跨庫統一檢索", type="primary", width="stretch", key="btn_exec_corpus_search")
 
         st.markdown("**🔥 高頻法學爭點快速檢索：**")
         chip_cols = st.columns(7)
         quick_chips = ["借名登記", "重大過失", "不當得利", "原因自由行為", "純粹經濟損失", "行政處分", "108台抗大897"]
         for c_idx, chip in enumerate(quick_chips):
             with chip_cols[c_idx]:
-                if st.button(chip, key=f"chip_corpus_{c_idx}", use_container_width=True):
+                if st.button(chip, key=f"chip_corpus_{c_idx}", width="stretch"):
                     st.session_state["corpus_search_query_val"] = chip
                     set_pending_widget_value("corpus_search_input_widget", chip)
                     st.session_state["corpus_trigger_search"] = True
@@ -9676,7 +9676,7 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
 
                             if h.get('url'):
 
-                                st.link_button("🌐 官方全文", h['url'], use_container_width=True)
+                                st.link_button("🌐 官方全文", h['url'], width="stretch")
 
 
 
@@ -9692,7 +9692,7 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
 
                         with btn_c1:
 
-                            if st.button("🌿 追蹤審級脈絡", key=f"btn_cp_appeal_{h_idx}", use_container_width=True):
+                            if st.button("🌿 追蹤審級脈絡", key=f"btn_cp_appeal_{h_idx}", width="stretch"):
                                 h_title = h.get('title', '')
                                 navigate_to(
                                     MODE_SEARCH,
@@ -9701,7 +9701,7 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                                     extra_state={"target_history_case_id": h_title},
                                 )
                         with btn_c2:
-                            if st.button("📑 AI IRAC 深度精鍊", key=f"btn_cp_sum_{h_idx}", use_container_width=True):
+                            if st.button("📑 AI IRAC 深度精鍊", key=f"btn_cp_sum_{h_idx}", width="stretch"):
                                 h_title = h.get('title', '')
                                 navigate_to(
                                     MODE_SUMMARIZER,
@@ -9714,7 +9714,7 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                                     },
                                 )
                         with btn_c3:
-                            if st.button("⚖️ 帶入智慧六法", key=f"btn_cp_six_{h_idx}", use_container_width=True):
+                            if st.button("⚖️ 帶入智慧六法", key=f"btn_cp_six_{h_idx}", width="stretch"):
                                 target_six_law = None
                                 if "民" in h.get('title', ''):
                                     target_six_law = "民法"
@@ -9785,11 +9785,11 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
 
         with col_lp_btn1:
 
-            btn_lp_search = st.button("⚡ 啟動法學檢索極速跨庫查找", type="primary", use_container_width=True, key="btn_exec_lp_search")
+            btn_lp_search = st.button("⚡ 啟動法學檢索極速跨庫查找", type="primary", width="stretch", key="btn_exec_lp_search")
 
         with col_lp_btn2:
 
-            if st.button("✖️ 清除搜尋", use_container_width=True, key="btn_clear_lp_search"):
+            if st.button("✖️ 清除搜尋", width="stretch", key="btn_clear_lp_search"):
                 st.session_state.pop("lp_search_query", None)
                 set_pending_widget_value("lp_search_input", "")
                 st.session_state.pop("lp_search_hits", None)
@@ -9876,19 +9876,19 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
 
                     for lbl, lnk in u_list[:3]:
 
-                        st.link_button(lbl, lnk, use_container_width=True)
+                        st.link_button(lbl, lnk, width="stretch")
 
                 with u_c2:
 
                     for lbl, lnk in u_list[3:6]:
 
-                        st.link_button(lbl, lnk, use_container_width=True)
+                        st.link_button(lbl, lnk, width="stretch")
 
                 with u_c3:
 
                     for lbl, lnk in u_list[6:]:
 
-                        st.link_button(lbl, lnk, use_container_width=True)
+                        st.link_button(lbl, lnk, width="stretch")
 
 
 
@@ -10024,7 +10024,7 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
 
                         with btn_c1:
 
-                            if st.button(f"🌿 審級更迭脈絡", key=f"btn_lp_hist_{p_idx}", use_container_width=True):
+                            if st.button(f"🌿 審級更迭脈絡", key=f"btn_lp_hist_{p_idx}", width="stretch"):
 
                                 navigate_to(
                                     MODE_SEARCH,
@@ -10035,7 +10035,7 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
 
                         with btn_c2:
 
-                            if st.button(f"⚡ AI 判解精鍊", key=f"btn_lp_sum_{p_idx}", use_container_width=True):
+                            if st.button(f"⚡ AI 判解精鍊", key=f"btn_lp_sum_{p_idx}", width="stretch"):
 
                                 navigate_to(
                                     MODE_SUMMARIZER,
@@ -10047,7 +10047,7 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
 
                         with btn_c3:
 
-                            if st.button(f"🔄 案例橫向比對", key=f"btn_lp_cmp_{p_idx}", use_container_width=True):
+                            if st.button(f"🔄 案例橫向比對", key=f"btn_lp_cmp_{p_idx}", width="stretch"):
 
                                 navigate_to(
                                     MODE_SEARCH,
@@ -10060,11 +10060,11 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
 
                             official_link = mc.get("official_url") or get_million_db_engine().get_official_url(c_id, mc.get("jid", ""))
 
-                            st.link_button("🏛️ 司法院直連全文", official_link, use_container_width=True)
+                            st.link_button("🏛️ 司法院直連全文", official_link, width="stretch")
 
                         with btn_c5:
 
-                            st.link_button("⚖️ 司法院法學檢索", "https://jirs.judicial.gov.tw/Index.aspx", use_container_width=True)
+                            st.link_button("⚖️ 司法院法學檢索", "https://jirs.judicial.gov.tw/Index.aspx", width="stretch")
 
 
 
@@ -10094,7 +10094,7 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
 
             with col_jmp1:
 
-                if st.button("🤖 帶入進行【AI 爭點深度剖析與 IRAC 進階示範】", use_container_width=True, type="primary"):
+                if st.button("🤖 帶入進行【AI 爭點深度剖析與 IRAC 進階示範】", width="stretch", type="primary"):
 
                     navigate_to(
                         MODE_SEARCH,
@@ -10104,7 +10104,7 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
 
             with col_jmp2:
 
-                if st.button("⚖️ 帶入進行【專業多維度細緻檢索】", use_container_width=True):
+                if st.button("⚖️ 帶入進行【專業多維度細緻檢索】", width="stretch"):
 
                     navigate_to(
                         MODE_SEARCH,
@@ -10192,7 +10192,7 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
 
             st.write("")
 
-            btn_clr_hist = st.button("✖️ 清除脈絡鏈", use_container_width=True, key="btn_clr_hist_chain")
+            btn_clr_hist = st.button("✖️ 清除脈絡鏈", width="stretch", key="btn_clr_hist_chain")
 
             if btn_clr_hist:
 
@@ -10221,7 +10221,7 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
 
 
 
-        btn_start_hist = st.button("🚀 啟動歷審審級溯源與脈絡鏈深度研析", type="primary", use_container_width=True, key="btn_exec_hist_chain")
+        btn_start_hist = st.button("🚀 啟動歷審審級溯源與脈絡鏈深度研析", type="primary", width="stretch", key="btn_exec_hist_chain")
 
 
 
@@ -10351,7 +10351,7 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
 
                         with n_col1:
 
-                            if st.button(f"🔍 深入溯源此審級", key=f"btn_rc_inspect_{r_idx}_{n_cid[:10]}", use_container_width=True):
+                            if st.button(f"🔍 深入溯源此審級", key=f"btn_rc_inspect_{r_idx}_{n_cid[:10]}", width="stretch"):
 
                                 st.session_state["target_history_case_id"] = n_cid
                                 set_pending_widget_value("inp_history_case_id", n_cid)
@@ -10362,7 +10362,7 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
 
                         with n_col2:
 
-                            if st.button(f"📑 AI 精鍊此審級", key=f"btn_rc_sum_{r_idx}_{n_cid[:10]}", use_container_width=True):
+                            if st.button(f"📑 AI 精鍊此審級", key=f"btn_rc_sum_{r_idx}_{n_cid[:10]}", width="stretch"):
 
                                 st.session_state["sum_citation_search"] = n_cid
 
@@ -10463,15 +10463,15 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
 
                 with u1:
 
-                    st.link_button("🏛️ 司法院裁判書開放系統", "https://judgment.judicial.gov.tw/FJUD/default.aspx", use_container_width=True)
+                    st.link_button("🏛️ 司法院裁判書開放系統", "https://judgment.judicial.gov.tw/FJUD/default.aspx", width="stretch")
 
                 with u2:
 
-                    st.link_button("⚖️ 司法院法學資料檢索", "https://jirs.judicial.gov.tw/Index.aspx", use_container_width=True)
+                    st.link_button("⚖️ 司法院法學資料檢索", "https://jirs.judicial.gov.tw/Index.aspx", width="stretch")
 
                 with u3:
 
-                    st.link_button("📜 憲法法庭裁判系統", "https://cons.judicial.gov.tw/", use_container_width=True)
+                    st.link_button("📜 憲法法庭裁判系統", "https://cons.judicial.gov.tw/", width="stretch")
 
 
 
@@ -10501,13 +10501,13 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
 
                     mime="text/markdown",
 
-                    use_container_width=True
+                    width="stretch"
 
                 )
 
             with ac2:
 
-                if st.button("⚡ 帶入 AI 判解精鍊", use_container_width=True, key="btn_hist_to_sum"):
+                if st.button("⚡ 帶入 AI 判解精鍊", width="stretch", key="btn_hist_to_sum"):
 
                     st.session_state["sum_citation_search"] = h_cid
 
@@ -10519,7 +10519,7 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
 
             with ac3:
 
-                if st.button("🔄 帶入案例橫向比對", use_container_width=True, key="btn_hist_to_cmp"):
+                if st.button("🔄 帶入案例橫向比對", width="stretch", key="btn_hist_to_cmp"):
 
                     navigate_to(
                         MODE_SEARCH,
@@ -10530,7 +10530,7 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
 
             with ac4:
 
-                if st.button("📝 帶入試卷評分標準", use_container_width=True, key="btn_hist_to_eval"):
+                if st.button("📝 帶入試卷評分標準", width="stretch", key="btn_hist_to_eval"):
 
                     st.session_state["question_text_content"] = f"【二試歷審脈絡實例題目】：\n請針對【{h_cid}】所涉之審級更迭、各級法院之見解分歧與終局裁定法理，進行深度評析與事實涵攝。"
 
@@ -10582,7 +10582,7 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
 
             st.write("")
 
-            btn_ao_search = st.button("🔍 查找法規命令", type="primary", use_container_width=True, key="btn_exec_ao_search")
+            btn_ao_search = st.button("🔍 查找法規命令", type="primary", width="stretch", key="btn_exec_ao_search")
 
 
 
@@ -10821,11 +10821,11 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
 
         with col_btn_search:
 
-            btn_do_query = st.button("🚀 啟動 AI 爭點深度剖析與 IRAC 示範", type="primary", use_container_width=True, key="btn_do_ai_irac_query")
+            btn_do_query = st.button("🚀 啟動 AI 爭點深度剖析與 IRAC 示範", type="primary", width="stretch", key="btn_do_ai_irac_query")
 
         with col_btn_clear:
 
-            if st.button("✖️ 清除爭點條件", use_container_width=True, key="btn_clear_ai_query"):
+            if st.button("✖️ 清除爭點條件", width="stretch", key="btn_clear_ai_query"):
 
                 st.session_state["ai_query_input_text"] = ""
 
@@ -10895,19 +10895,19 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
 
                         for lbl, lnk in url_items[:3]:
 
-                            st.link_button(lbl, lnk, use_container_width=True)
+                            st.link_button(lbl, lnk, width="stretch")
 
                     with e_col2:
 
                         for lbl, lnk in url_items[3:6]:
 
-                            st.link_button(lbl, lnk, use_container_width=True)
+                            st.link_button(lbl, lnk, width="stretch")
 
                     with e_col3:
 
                         for lbl, lnk in url_items[6:]:
 
-                            st.link_button(lbl, lnk, use_container_width=True)
+                            st.link_button(lbl, lnk, width="stretch")
 
 
 
@@ -10943,7 +10943,7 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
 
                         with btn_c0:
 
-                            if st.button(f"🌿 審級更迭脈絡", key=f"btn_irac_hist_{m_idx}", use_container_width=True):
+                            if st.button(f"🌿 審級更迭脈絡", key=f"btn_irac_hist_{m_idx}", width="stretch"):
 
                                 navigate_to(
                                     MODE_SEARCH,
@@ -10954,7 +10954,7 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
 
                         with btn_c1:
 
-                            if st.button(f"⚡ AI 判解精鍊", key=f"btn_irac_sum_{m_idx}", use_container_width=True):
+                            if st.button(f"⚡ AI 判解精鍊", key=f"btn_irac_sum_{m_idx}", width="stretch"):
 
                                 navigate_to(
                                     MODE_SUMMARIZER,
@@ -10966,7 +10966,7 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
 
                         with btn_c2:
 
-                            if st.button(f"🔄 案例橫向比對", key=f"btn_irac_cmp_{m_idx}", use_container_width=True):
+                            if st.button(f"🔄 案例橫向比對", key=f"btn_irac_cmp_{m_idx}", width="stretch"):
 
                                 navigate_to(
                                     MODE_SEARCH,
@@ -10993,7 +10993,7 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
 
             with act_col1:
 
-                if st.button("📝 【一鍵帶入試卷評分】作為評分標準與參考答案", use_container_width=True, type="primary", key="btn_imp_eval_m5"):
+                if st.button("📝 【一鍵帶入試卷評分】作為評分標準與參考答案", width="stretch", type="primary", key="btn_imp_eval_m5"):
 
                     st.session_state["question_text_content"] = f"【爭點研析題目】：\n{res.get('query', '')}"
 
@@ -11007,7 +11007,7 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
 
             with act_col2:
 
-                if st.button("📖 【一鍵帶入高分擬答生成】針對此爭點撰寫申論答題", use_container_width=True, key="btn_imp_ans_m5"):
+                if st.button("📖 【一鍵帶入高分擬答生成】針對此爭點撰寫申論答題", width="stretch", key="btn_imp_ans_m5"):
 
                     _q_m5 = res.get("query", "")
                     navigate_to(
@@ -11056,7 +11056,7 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
 
             with d_c1:
 
-                if st.button("🏛️ 借名登記出名人未經同意處分不動產之效力\n(有權處分說 vs 無權處分說)", use_container_width=True, key="chip_issue_1"):
+                if st.button("🏛️ 借名登記出名人未經同意處分不動產之效力\n(有權處分說 vs 無權處分說)", width="stretch", key="chip_issue_1"):
 
                     _t1 = "不動產借名登記出名人未經借名人同意擅自處分不動產之效力"
                     st.session_state["distinguish_issue_topic"] = _t1
@@ -11066,7 +11066,7 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
 
                     st.rerun()
 
-                if st.button("⚖️ 販賣毒品罪既遂與未遂之認定標準\n(交付毒品說 vs 買賣合意說)", use_container_width=True, key="chip_issue_2"):
+                if st.button("⚖️ 販賣毒品罪既遂與未遂之認定標準\n(交付毒品說 vs 買賣合意說)", width="stretch", key="chip_issue_2"):
 
                     _t2 = "販賣毒品罪之既遂與未遂認定標準（交付毒品移轉所有權說 vs 買賣契約合意說）"
                     st.session_state["distinguish_issue_topic"] = _t2
@@ -11078,7 +11078,7 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
 
             with d_c2:
 
-                if st.button("📑 保險法第64條2年除斥期間經過後得否依民法第92條撤銷\n(特別法排他說 vs 競合說)", use_container_width=True, key="chip_issue_3"):
+                if st.button("📑 保險法第64條2年除斥期間經過後得否依民法第92條撤銷\n(特別法排他說 vs 競合說)", width="stretch", key="chip_issue_3"):
 
                     _t3 = "要保人詐欺未據實說明時，保險人於保險法2年除斥期間經過後，得否依民法第92條撤銷契約"
                     st.session_state["distinguish_issue_topic"] = _t3
@@ -11088,7 +11088,7 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
 
                     st.rerun()
 
-                if st.button("💰 純粹經濟上損失是否為民法第184條第1項前段保護客體\n(權利侵害說 vs 法益擴張說)", use_container_width=True, key="chip_issue_4"):
+                if st.button("💰 純粹經濟上損失是否為民法第184條第1項前段保護客體\n(權利侵害說 vs 法益擴張說)", width="stretch", key="chip_issue_4"):
 
                     _t4 = "純粹經濟上損失是否為民法第184條第1項前段之保護客體"
                     st.session_state["distinguish_issue_topic"] = _t4
@@ -11100,7 +11100,7 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
 
             with d_c3:
 
-                if st.button("📜 警察對肇事者強制抽血/採尿檢測合憲性與正當程序\n(違憲/法官保留說 vs 合憲說)", use_container_width=True, key="chip_issue_5"):
+                if st.button("📜 警察對肇事者強制抽血/採尿檢測合憲性與正當程序\n(違憲/法官保留說 vs 合憲說)", width="stretch", key="chip_issue_5"):
 
                     _t5 = "司法警察強制抽血或強制採尿取證之合憲性與正當法律程序（法官保留原則）"
                     st.session_state["distinguish_issue_topic"] = _t5
@@ -11110,7 +11110,7 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
 
                     st.rerun()
 
-                if st.button("🏢 公司法第185條讓與主要部分營業或財產之審查標準\n(質與量雙重標準說 vs 純量化說)", use_container_width=True, key="chip_issue_6"):
+                if st.button("🏢 公司法第185條讓與主要部分營業或財產之審查標準\n(質與量雙重標準說 vs 純量化說)", width="stretch", key="chip_issue_6"):
 
                     _t6 = "公司法第185條讓與主要部分營業或財產之實質影響審查基準（質與量雙重標準說）"
                     st.session_state["distinguish_issue_topic"] = _t6
@@ -11184,11 +11184,11 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
 
             with col_btn_doc1:
 
-                btn_run_issue_doctrines = st.button("🚀 檢索並歸納所有判決採何說", type="primary", use_container_width=True, key="btn_exec_issue_doctrines")
+                btn_run_issue_doctrines = st.button("🚀 檢索並歸納所有判決採何說", type="primary", width="stretch", key="btn_exec_issue_doctrines")
 
             with col_btn_doc2:
 
-                if st.button("✖️ 清除爭點分析結果", use_container_width=True, key="btn_clr_issue_doctrines"):
+                if st.button("✖️ 清除爭點分析結果", width="stretch", key="btn_clr_issue_doctrines"):
 
                     st.session_state.pop("issue_doctrine_analysis_res", None)
 
@@ -11262,7 +11262,7 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
 
                         with d_cols[idx]:
 
-                            st.link_button(label, link, use_container_width=True)
+                            st.link_button(label, link, width="stretch")
 
 
 
@@ -11290,13 +11290,13 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
 
                         mime="text/markdown",
 
-                        use_container_width=True
+                        width="stretch"
 
                     )
 
                 with dr_c2:
 
-                    if st.button("📝 帶入試卷評分作為標準答案與評分標竿", use_container_width=True, key="btn_pass_doc_to_eval"):
+                    if st.button("📝 帶入試卷評分作為標準答案與評分標竿", width="stretch", key="btn_pass_doc_to_eval"):
 
                         st.session_state["question_text_content"] = f"【二試爭點各說申論題目】：\n請就【{d_top}】深入剖析實務各說見解（甲說、乙說、折衷說），列舉採各說之指標判決論據，並評述最高司法機關之終局定錨立場與事實涵攝。"
 
@@ -11310,7 +11310,7 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
 
                 with dr_c3:
 
-                    if st.button("📖 帶入高分擬答生成 (依 IRAC 鋪陳各說與定錨)", use_container_width=True, key="btn_pass_doc_to_ans"):
+                    if st.button("📖 帶入高分擬答生成 (依 IRAC 鋪陳各說與定錨)", width="stretch", key="btn_pass_doc_to_ans"):
 
                         m4_q_text = f"請針對【{d_top}】之爭議事實與法律爭執，依 IRAC 架構撰寫標準高分擬答，務必完整並列各說並涵攝最高法院定錨見解。"
 
@@ -11424,11 +11424,11 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
 
             with col_b_cmp:
 
-                btn_start_cmp = st.button("🚀 啟動 AI 裁判橫向比對與分歧研析", type="primary", use_container_width=True, key="btn_exec_case_cmp")
+                btn_start_cmp = st.button("🚀 啟動 AI 裁判橫向比對與分歧研析", type="primary", width="stretch", key="btn_exec_case_cmp")
 
             with col_b_cclr:
 
-                if st.button("✖️ 清除比對結果", use_container_width=True, key="btn_clr_case_cmp"):
+                if st.button("✖️ 清除比對結果", width="stretch", key="btn_clr_case_cmp"):
 
                     st.session_state.pop("case_comparison_result", None)
 
@@ -11500,11 +11500,11 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
 
                 with cb_col1:
 
-                    st.link_button(f"🏛️ 司法院裁判書直查【{ca_id}】", "https://judgment.judicial.gov.tw/FJUD/default.aspx", use_container_width=True)
+                    st.link_button(f"🏛️ 司法院裁判書直查【{ca_id}】", "https://judgment.judicial.gov.tw/FJUD/default.aspx", width="stretch")
 
                 with cb_col2:
 
-                    st.link_button(f"🏛️ 司法院裁判書直查【{cb_id}】", "https://judgment.judicial.gov.tw/FJUD/default.aspx", use_container_width=True)
+                    st.link_button(f"🏛️ 司法院裁判書直查【{cb_id}】", "https://judgment.judicial.gov.tw/FJUD/default.aspx", width="stretch")
 
 
 
@@ -11534,13 +11534,13 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
 
                         mime="text/markdown",
 
-                        use_container_width=True
+                        width="stretch"
 
                     )
 
                 with cc_col2:
 
-                    if st.button("📝 帶入試卷評分作為進階對比評分標準", use_container_width=True, key="btn_pass_cmp_to_eval"):
+                    if st.button("📝 帶入試卷評分作為進階對比評分標準", width="stretch", key="btn_pass_cmp_to_eval"):
 
                         st.session_state["question_text_content"] = f"【二試進階實例案例區別題目】：\n請就【{ca_id}】與【{cb_id}】所涉及之案件事實與法律見解分歧，深入剖析其法律爭點、各說立論與事實區別標準。"
 
@@ -11592,9 +11592,9 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
 
     with col_search_act:
 
-        btn_start_qa = st.button("🔍 啟動全能法學檢索", type="primary", use_container_width=True, key="btn_run_legal_qa")
+        btn_start_qa = st.button("🔍 啟動全能法學檢索", type="primary", width="stretch", key="btn_run_legal_qa")
 
-        if st.button("✖️ 清除搜尋", use_container_width=True, key="btn_clear_legal_qa"):
+        if st.button("✖️ 清除搜尋", width="stretch", key="btn_clear_legal_qa"):
 
             st.session_state.pop("current_qa_result", None)
 
@@ -11659,7 +11659,7 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
 
         with q_col:
 
-            if st.button(s_lbl, key=f"btn_hot_qa_{s_lbl}", use_container_width=True):
+            if st.button(s_lbl, key=f"btn_hot_qa_{s_lbl}", width="stretch"):
 
                 st.session_state["current_qa_question_input"] = s_txt
 
@@ -11805,7 +11805,7 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
 
             with btn_run_v:
 
-                if st.button("🧮 立即精算車損折舊", use_container_width=True, key="btn_calc_vehicle_run"):
+                if st.button("🧮 立即精算車損折舊", width="stretch", key="btn_calc_vehicle_run"):
 
                     res_v = calculate_vehicle_depreciation(
 
@@ -11829,7 +11829,7 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
 
             with btn_pass_v:
 
-                if st.button("📝 帶入上方搜尋欄進行 AI 深度剖析", use_container_width=True, key="btn_apply_v_search"):
+                if st.button("📝 帶入上方搜尋欄進行 AI 深度剖析", width="stretch", key="btn_apply_v_search"):
 
                     _q_v = f"車輛車損賠償精算案例：車輛種類為【{calc_v_type.split(' ')[0]}】，車齡【{calc_v_years} 年 {calc_v_months} 個月】，維修支出：更換新零件 NT${calc_v_part:,.0f} 元，工資 NT${calc_v_labor:,.0f} 元，我方過失責任比例為 {calc_v_neg}%。請依【{calc_v_method.split(' ')[0]}】折舊計算，拆解得請求之損害賠償總金額與法理要件。"
                     st.session_state["current_qa_question_input"] = _q_v
@@ -11943,7 +11943,7 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
 
             with btn_run_pi:
 
-                if st.button("🧮 立即精算人身侵權霍夫曼賠償", use_container_width=True, key="btn_calc_pi_run"):
+                if st.button("🧮 立即精算人身侵權霍夫曼賠償", width="stretch", key="btn_calc_pi_run"):
 
                     res_pi = calculate_personal_injury_damages(
 
@@ -11975,7 +11975,7 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
 
             with btn_pass_pi:
 
-                if st.button("📝 帶入上方搜尋欄進行 AI 深度剖析", use_container_width=True, key="btn_apply_pi_search"):
+                if st.button("📝 帶入上方搜尋欄進行 AI 深度剖析", width="stretch", key="btn_apply_pi_search"):
 
                     _q_pi = f"人身傷害侵權賠償案例：被害人現年 {c_pi_age} 歲，受害前月薪 NT${c_pi_wage:,.0f}，支出醫療費 NT${c_pi_med:,.0f}，需專人看護 {c_pi_care_days} 日（每日行情 NT${c_pi_daily_care:,.0f}），醫療休養 {c_pi_lost_m} 個月，經醫院評定為【{c_pi_dis_lvl}】，請求精神慰撫金 NT${c_pi_pain:,.0f}。請依民法第191-2、193、195條與司法院霍夫曼扣除中間利息公式，試算賠償清單與實務勝算。"
                     st.session_state["current_qa_question_input"] = _q_pi
@@ -12045,7 +12045,7 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
 
             with btn_run_s:
 
-                if st.button("🧮 立即精算資遣費與預告工資", use_container_width=True, key="btn_calc_sev_run"):
+                if st.button("🧮 立即精算資遣費與預告工資", width="stretch", key="btn_calc_sev_run"):
 
                     res_s = calculate_severance_pay(
 
@@ -12065,7 +12065,7 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
 
             with btn_pass_s:
 
-                if st.button("📝 帶入上方搜尋欄進行 AI 深度剖析", use_container_width=True, key="btn_apply_s_search"):
+                if st.button("📝 帶入上方搜尋欄進行 AI 深度剖析", width="stretch", key="btn_apply_s_search"):
 
                     _q_s = f"勞工資遣費與預告工資精算案例：勞工月平均工資 NT${calc_s_wage:,.0f} 元，總年資【{calc_s_years} 年 {calc_s_months} 個月 {calc_s_days} 天】，雇主無預警終止勞動契約（{'已給預告期' if calc_s_notice else '未給預告期'}）。請依勞工退休金條例第12條與勞基法第16、17條，精算勞工依法應得之資遣費、預告工資及救濟途徑。"
                     st.session_state["current_qa_question_input"] = _q_s
@@ -12135,7 +12135,7 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
 
             with btn_run_occ:
 
-                if st.button("🧮 立即精算職災補償與雇主責任", use_container_width=True, key="btn_calc_occ_run"):
+                if st.button("🧮 立即精算職災補償與雇主責任", width="stretch", key="btn_calc_occ_run"):
 
                     res_occ = calculate_occupational_accident_compensation(
 
@@ -12157,7 +12157,7 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
 
             with btn_pass_occ:
 
-                if st.button("📝 帶入上方搜尋欄進行 AI 深度剖析", use_container_width=True, key="btn_apply_occ_search"):
+                if st.button("📝 帶入上方搜尋欄進行 AI 深度剖析", width="stretch", key="btn_apply_occ_search"):
 
                     _q_occ = f"勞基法第59條職業災害雇主補償責任案例：勞工原領月工資 NT${c_occ_wage:,.0f} 元，醫療不能工作 {c_occ_incap_m} 個月，醫療費 NT${c_occ_med:,.0f}，勞保失能給付標準 {c_occ_dis_days} 日，勞保局已理賠 NT${c_occ_ins:,.0f}。請依勞基法第59條第1款至第4款及但書抵充規定，精算雇主實質尚須給付之差額與勞資權利義務。"
                     st.session_state["current_qa_question_input"] = _q_occ
@@ -12225,7 +12225,7 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
 
             with btn_run_m:
 
-                if st.button("🧮 立即精算剩餘財產分配額", use_container_width=True, key="btn_calc_mar_run"):
+                if st.button("🧮 立即精算剩餘財產分配額", width="stretch", key="btn_calc_mar_run"):
 
                     res_m = calculate_marital_property_division(
 
@@ -12247,7 +12247,7 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
 
             with btn_pass_m:
 
-                if st.button("📝 帶入上方搜尋欄進行 AI 深度剖析", use_container_width=True, key="btn_apply_m_search"):
+                if st.button("📝 帶入上方搜尋欄進行 AI 深度剖析", width="stretch", key="btn_apply_m_search"):
 
                     _q_m = f"夫妻剩餘財產分配案例：夫婚後財產 NT${calc_h_assets:,.0f}，負債 NT${calc_h_debts:,.0f}，無償取得 NT${calc_h_exempt:,.0f}；妻婚後財產 NT${calc_w_assets:,.0f}，負債 NT${calc_w_debts:,.0f}，無償取得 NT${calc_w_exempt:,.0f}。請依民法第1030條之1分析雙方淨財產、差額分配金額、時效與抗辯事由。"
                     st.session_state["current_qa_question_input"] = _q_m
@@ -12315,7 +12315,7 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
 
             with btn_run_i:
 
-                if st.button("🧮 立即精算應繼分與特留分", use_container_width=True, key="btn_calc_inh_run"):
+                if st.button("🧮 立即精算應繼分與特留分", width="stretch", key="btn_calc_inh_run"):
 
                     order_idx = 1
 
@@ -12343,7 +12343,7 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
 
             with btn_pass_i:
 
-                if st.button("📝 帶入上方搜尋欄進行 AI 深度剖析", use_container_width=True, key="btn_apply_i_search"):
+                if st.button("📝 帶入上方搜尋欄進行 AI 深度剖析", width="stretch", key="btn_apply_i_search"):
 
                     _q_i = f"遺產繼承應繼分與特留分例題：被繼承人遺留遺產總額 NT${calc_i_estate:,.0f} 元，繼承人有配偶（{'有' if calc_i_spouse else '無'}）以及【{calc_i_order.split('：')[1]}】共 {calc_i_count} 人。請依民法第1138、1144與1223條，逐一計算各繼承人之應繼分比例、金額與特留分扣減原則。"
                     st.session_state["current_qa_question_input"] = _q_i
@@ -12409,7 +12409,7 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
 
             with btn_run_int:
 
-                if st.button("🧮 立即精算遲延利息", use_container_width=True, key="btn_calc_int_run"):
+                if st.button("🧮 立即精算遲延利息", width="stretch", key="btn_calc_int_run"):
 
                     res_int = calculate_statutory_interest(
                         principal=calc_n_p,
@@ -12420,7 +12420,7 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
 
             with btn_pass_int:
 
-                if st.button("📝 帶入上方搜尋欄進行法理剖析", use_container_width=True, key="btn_apply_int_search"):
+                if st.button("📝 帶入上方搜尋欄進行法理剖析", width="stretch", key="btn_apply_int_search"):
 
                     _q_int = f"法定遲延利息試算案例：本金 NT${calc_n_p:,.0f} 元，經過 {int(calc_n_d)} 日，年利率 {calc_n_r}%。請依民法第203條及第233條分析法定遲延利息計算、起算日與請求權基礎。"
                     st.session_state["current_qa_question_input"] = _q_int
@@ -12461,7 +12461,7 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
 
             with btn_run_ex:
 
-                if st.button("🧮 立即精算合法利息與無效超額", use_container_width=True, key="btn_calc_ex_run"):
+                if st.button("🧮 立即精算合法利息與無效超額", width="stretch", key="btn_calc_ex_run"):
 
                     res_ex = calculate_excessive_interest_and_penalty(
 
@@ -12479,7 +12479,7 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
 
             with btn_pass_ex:
 
-                if st.button("📝 帶入上方搜尋欄進行 AI 深度剖析", use_container_width=True, key="btn_apply_ex_search"):
+                if st.button("📝 帶入上方搜尋欄進行 AI 深度剖析", width="stretch", key="btn_apply_ex_search"):
 
                     _q_ex = f"借貸約定利率與違約金爭議：借款本金 NT${c_ex_p:,.0f} 元，約定年利率 {c_ex_rate}%（借期 {c_ex_days} 天），違約金 NT${c_ex_pen:,.0f} 元。請依民國110年新修民法第205條16%上限與第252條，分析超過部分無效、不當得利返還及違約金酌減之實務主張。"
                     st.session_state["current_qa_question_input"] = _q_ex
@@ -12666,7 +12666,7 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
 
 
 
-            if st.button("📑 生成存證信函標準範本", key="btn_gen_notice", use_container_width=True):
+            if st.button("📑 生成存證信函標準範本", key="btn_gen_notice", width="stretch"):
 
                 with st.spinner("正在以專業律師函令規格草擬存證信函..."):
 
@@ -12708,7 +12708,7 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
 
                         mime="text/plain",
 
-                        use_container_width=True
+                        width="stretch"
 
                     )
 
@@ -12738,7 +12738,7 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
 
                             mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
 
-                            use_container_width=True,
+                            width="stretch",
 
                             key="btn_dl_notice_docx"
 
@@ -12774,7 +12774,7 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
 
                             mime="application/pdf",
 
-                            use_container_width=True,
+                            width="stretch",
 
                             key="btn_dl_notice_pdf"
 
@@ -12790,7 +12790,7 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
 
         with st.expander("🏛️ 一鍵生成【鄉鎮市區調解聲請要旨與談判方案】（Word / PDF 匯出）", expanded=False):
 
-            if st.button("📝 生成調解聲請要旨與和解方案", key="btn_gen_mediation", use_container_width=True):
+            if st.button("📝 生成調解聲請要旨與和解方案", key="btn_gen_mediation", width="stretch"):
 
                 with st.spinner("正在擬定公所調解委員會聲請要旨與談判退讓底線..."):
 
@@ -12826,7 +12826,7 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
 
                         mime="text/markdown",
 
-                        use_container_width=True
+                        width="stretch"
 
                     )
 
@@ -12856,7 +12856,7 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
 
                             mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
 
-                            use_container_width=True,
+                            width="stretch",
 
                             key="btn_dl_med_docx"
 
@@ -12892,7 +12892,7 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
 
                             mime="application/pdf",
 
-                            use_container_width=True,
+                            width="stretch",
 
                             key="btn_dl_med_pdf"
 
@@ -12944,7 +12944,7 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
 
 
 
-            if st.button("⚖️ 立即生成訴訟程序策略與實務指引評估", key="btn_gen_lit_advice", use_container_width=True, type="primary"):
+            if st.button("⚖️ 立即生成訴訟程序策略與實務指引評估", key="btn_gen_lit_advice", width="stretch", type="primary"):
 
                 with st.spinner("AI 司法幕僚正在根據案件事實、訴訟法管轄規範與舉證責任分配擬定程序策略建議..."):
 
@@ -13000,7 +13000,7 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
 
                         mime="text/markdown",
 
-                        use_container_width=True,
+                        width="stretch",
 
                         key="btn_dl_la_md"
 
@@ -13032,7 +13032,7 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
 
                             mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
 
-                            use_container_width=True,
+                            width="stretch",
 
                             key="btn_dl_la_docx"
 
@@ -13068,7 +13068,7 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
 
                             mime="application/pdf",
 
-                            use_container_width=True,
+                            width="stretch",
 
                             key="btn_dl_la_pdf"
 
@@ -13098,19 +13098,19 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
 
                 mime="text/markdown",
 
-                use_container_width=True
+                width="stretch"
 
             )
 
         with act_col2:
 
-            if st.button("⚖️ 帶入智慧六法查閱法條", use_container_width=True, key="btn_qa_to_six_codes"):
+            if st.button("⚖️ 帶入智慧六法查閱法條", width="stretch", key="btn_qa_to_six_codes"):
 
                 navigate_to(MODE_SIX_CODES)
 
         with act_col3:
 
-            if st.button("🔍 帶入統一法學樞紐檢索判決", use_container_width=True, key="btn_qa_to_search"):
+            if st.button("🔍 帶入統一法學樞紐檢索判決", width="stretch", key="btn_qa_to_search"):
 
                 navigate_to(
                     MODE_SEARCH,
@@ -13137,7 +13137,7 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
 
             st.write("")
 
-            btn_followup = st.button("🚀 送出追問", type="primary", use_container_width=True, key="btn_exec_qa_followup")
+            btn_followup = st.button("🚀 送出追問", type="primary", width="stretch", key="btn_exec_qa_followup")
 
 
 
@@ -13327,7 +13327,7 @@ elif app_mode == MODE_SUMMARIZER or any(k in app_mode for k in ["精鍊", "裁�
 
         with p_col:
 
-            if st.button(p_label, key=f"btn_hot_prec_{p_id}", use_container_width=True):
+            if st.button(p_label, key=f"btn_hot_prec_{p_id}", width="stretch"):
 
                 st.session_state["sum_citation_search"] = p_id
 
@@ -13365,11 +13365,11 @@ elif app_mode == MODE_SUMMARIZER or any(k in app_mode for k in ["精鍊", "裁�
 
     with col_sc2:
 
-        btn_search_cite = st.button("🔍 查找字號", type="primary", use_container_width=True, key="btn_trigger_search_cite")
+        btn_search_cite = st.button("🔍 查找字號", type="primary", width="stretch", key="btn_trigger_search_cite")
 
     with col_sc3:
 
-        if st.button("✖️ 清除重置", use_container_width=True, key="btn_clear_citation_search"):
+        if st.button("✖️ 清除重置", width="stretch", key="btn_clear_citation_search"):
 
             st.session_state["sum_citation_search"] = ""
 
@@ -13459,7 +13459,7 @@ elif app_mode == MODE_SUMMARIZER or any(k in app_mode for k in ["精鍊", "裁�
 
                     with u_cols[idx]:
 
-                        st.link_button(label, u_link, use_container_width=True)
+                        st.link_button(label, u_link, width="stretch")
 
 
 
@@ -13483,7 +13483,7 @@ elif app_mode == MODE_SUMMARIZER or any(k in app_mode for k in ["精鍊", "裁�
 
         with col_act1:
 
-            if st.button("⚡ 一鍵啟動 AI 核心要旨深度精鍊（提煉六大標準化精髓與 IRAC 金句）", type="primary", use_container_width=True, key="btn_run_from_hit"):
+            if st.button("⚡ 一鍵啟動 AI 核心要旨深度精鍊（提煉六大標準化精髓與 IRAC 金句）", type="primary", width="stretch", key="btn_run_from_hit"):
 
                 to_summarize_text = loaded_text or matched_doc.get("text", "")
 
@@ -13495,7 +13495,7 @@ elif app_mode == MODE_SUMMARIZER or any(k in app_mode for k in ["精鍊", "裁�
 
         with col_act2:
 
-            if st.button("🔄 重新輸入字號", use_container_width=True, key="btn_reinput_hit"):
+            if st.button("🔄 重新輸入字號", width="stretch", key="btn_reinput_hit"):
 
                 st.session_state["sum_citation_search"] = ""
                 st.session_state["citation_rev"] = int(st.session_state.get("citation_rev", 0)) + 1
@@ -13537,7 +13537,7 @@ elif app_mode == MODE_SUMMARIZER or any(k in app_mode for k in ["精鍊", "裁�
 
                 with u_cols[idx]:
 
-                    st.link_button(label, u_link, use_container_width=True)
+                    st.link_button(label, u_link, width="stretch")
 
 
 
@@ -13622,7 +13622,7 @@ elif app_mode == MODE_SUMMARIZER or any(k in app_mode for k in ["精鍊", "裁�
 
         with b_nf1:
 
-            if st.button("⚡ 啟動專業級 AI 核心要旨深度精鍊（提煉六大標準化精髓與 IRAC 金句）", type="primary", use_container_width=True, key="btn_run_from_manual_nf"):
+            if st.button("⚡ 啟動專業級 AI 核心要旨深度精鍊（提煉六大標準化精髓與 IRAC 金句）", type="primary", width="stretch", key="btn_run_from_manual_nf"):
 
                 if not manual_full_text.strip():
 
@@ -13640,7 +13640,7 @@ elif app_mode == MODE_SUMMARIZER or any(k in app_mode for k in ["精鍊", "裁�
 
         with b_nf2:
 
-            if st.button("✖️ 清除內容", use_container_width=True, key="btn_clear_manual_nf"):
+            if st.button("✖️ 清除內容", width="stretch", key="btn_clear_manual_nf"):
 
                 st.session_state["sum_input_text"] = ""
 
@@ -13726,7 +13726,7 @@ elif app_mode == MODE_SUMMARIZER or any(k in app_mode for k in ["精鍊", "裁�
 
 
 
-            if st.button("⚡ 啟動專業級 AI 核心要旨深度精鍊", type="primary", use_container_width=True, key="btn_run_init"):
+            if st.button("⚡ 啟動專業級 AI 核心要旨深度精鍊", type="primary", width="stretch", key="btn_run_init"):
 
                 if not init_full_text.strip():
 
@@ -13808,7 +13808,7 @@ elif app_mode == MODE_SUMMARIZER or any(k in app_mode for k in ["精鍊", "裁�
 
                 st.info(f"🌿 **關鍵原審實體裁判定位**：本件裁判欠缺實質法律爭點，其實質攻防事實與實體爭執完整記錄於原審【**{prior_cid}**】（{substantive_prior.get('role')}）！")
 
-                if st.button(f"👉 一鍵切換並調閱此原審實體裁判【{prior_cid}】", type="primary", use_container_width=True, key="btn_jump_to_substantive_prior"):
+                if st.button(f"👉 一鍵切換並調閱此原審實體裁判【{prior_cid}】", type="primary", width="stretch", key="btn_jump_to_substantive_prior"):
 
                     st.session_state["sum_citation_search"] = prior_cid
 
@@ -13846,7 +13846,7 @@ elif app_mode == MODE_SUMMARIZER or any(k in app_mode for k in ["精鍊", "裁�
 
                         st.markdown(f"**{h_role}**  \n`{h_cid}`  \n:blue[{h_act}]")
 
-                        if st.button(f"🔍 研析此審級", key=f"btn_switch_sum_inst_{h_i}", use_container_width=True):
+                        if st.button(f"🔍 研析此審級", key=f"btn_switch_sum_inst_{h_i}", width="stretch"):
 
                             st.session_state["sum_citation_search"] = h_cid
 
@@ -13913,7 +13913,7 @@ elif app_mode == MODE_SUMMARIZER or any(k in app_mode for k in ["精鍊", "裁�
 
                 mime="text/markdown",
 
-                use_container_width=True
+                width="stretch"
 
             )
 
@@ -13945,13 +13945,13 @@ elif app_mode == MODE_SUMMARIZER or any(k in app_mode for k in ["精鍊", "裁�
 
                     mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
 
-                    use_container_width=True
+                    width="stretch"
 
                 )
 
             else:
 
-                st.button("📄 Word 產生中", disabled=True, use_container_width=True)
+                st.button("📄 Word 產生中", disabled=True, width="stretch")
 
         with s_act2_pdf:
 
@@ -13981,17 +13981,17 @@ elif app_mode == MODE_SUMMARIZER or any(k in app_mode for k in ["精鍊", "裁�
 
                     mime="application/pdf",
 
-                    use_container_width=True
+                    width="stretch"
 
                 )
 
             else:
 
-                st.button("📕 PDF 產生中", disabled=True, use_container_width=True)
+                st.button("📕 PDF 產生中", disabled=True, width="stretch")
 
         with s_act3:
 
-            if st.button("📝 帶入試卷評分", use_container_width=True, key="btn_sum_to_eval"):
+            if st.button("📝 帶入試卷評分", width="stretch", key="btn_sum_to_eval"):
 
                 st.session_state["question_text_content"] = f"【核心爭點題目】：\n請就【{active_title}】之案例事實與爭點深入申論其法律效果與實務見解。"
 
@@ -14005,7 +14005,7 @@ elif app_mode == MODE_SUMMARIZER or any(k in app_mode for k in ["精鍊", "裁�
 
         with s_act4:
 
-            if st.button("📖 帶入高分擬答", use_container_width=True, key="btn_sum_to_ans"):
+            if st.button("📖 帶入高分擬答", width="stretch", key="btn_sum_to_ans"):
 
                 m4_q_text = f"請就【{active_title}】所涉及之核心法律爭點，依 IRAC 架構撰寫標準高分擬答。"
 
@@ -14099,7 +14099,7 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
 
             with bc_col2:
 
-                if st.button(f"🔙 返回母法【{parent_candidate}】", use_container_width=True):
+                if st.button(f"🔙 返回母法【{parent_candidate}】", width="stretch"):
 
                     st.session_state["six_codes_law"] = parent_candidate
 
@@ -14417,7 +14417,7 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
                             with _bi_col1:
                                 st.markdown(f"- **{_bi.get('topic', '')}**：{_bi_txt}")
                             with _bi_col2:
-                                if st.button("💬 爭點問答", key=f"btn_bi_qa_{idx}_{_bi_idx}", use_container_width=True):
+                                if st.button("💬 爭點問答", key=f"btn_bi_qa_{idx}_{_bi_idx}", width="stretch"):
                                     _q_bi = f"請剖析【{lname} {ano_disp}】爭點：{_bi_txt}"
                                     navigate_to(
                                         MODE_QA,
@@ -14431,20 +14431,20 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
                 tbar1, tbar2, tbar3, tbar4, tbar5, tbar6 = st.columns([1.1, 1.1, 1.1, 1.1, 1.1, 1.1])
                 with tbar1:
                     clean_copy_text = f"《{lname}》{ano_disp}：\n{content}"
-                    with st.popover("📋 複製條文", use_container_width=True):
+                    with st.popover("📋 複製條文", width="stretch"):
                         st.caption("點選右上角圖示或框內反白即可一鍵複製標準法條引註格式：")
                         st.code(clean_copy_text, language="text")
                 with tbar2:
-                    st.link_button("📜 全國法規", get_moj_article_url(lname, clean_ano_num), use_container_width=True, help="直通法務部全國法規資料庫官方條文")
+                    st.link_button("📜 全國法規", get_moj_article_url(lname, clean_ano_num), width="stretch", help="直通法務部全國法規資料庫官方條文")
                 with tbar3:
-                    st.link_button("🏛️ 立院公報", get_ly_article_url(lname, clean_ano_num), use_container_width=True, help="直通立法院法律系統三讀審查與歷次公報")
+                    st.link_button("🏛️ 立院公報", get_ly_article_url(lname, clean_ano_num), width="stretch", help="直通立法院法律系統三讀審查與歷次公報")
                 with tbar4:
-                    st.link_button("⚖️ 司法院判解", get_judicial_article_url(lname, clean_ano_num), use_container_width=True, help="直通司法院法學檢索系統查詢本條文裁判")
+                    st.link_button("⚖️ 司法院判解", get_judicial_article_url(lname, clean_ano_num), width="stretch", help="直通司法院法學檢索系統查詢本條文裁判")
                 with tbar5:
-                    st.link_button("🏛️ 憲法法庭", get_constitutional_article_url(lname, clean_ano_num), use_container_width=True, help="直通憲法法庭裁判及大法官解釋庫")
+                    st.link_button("🏛️ 憲法法庭", get_constitutional_article_url(lname, clean_ano_num), width="stretch", help="直通憲法法庭裁判及大法官解釋庫")
                 with tbar6:
                     lawbank_query_url = f"https://www.lawbank.com.tw/treatise/plink.aspx?keyword={urllib.parse.quote(lname + ano_disp)}"
-                    st.link_button("🌐 法源法律網", lawbank_query_url, use_container_width=True, help="外部直連法源法律網檢索本條文裁判與法學論文")
+                    st.link_button("🌐 法源法律網", lawbank_query_url, width="stretch", help="外部直連法源法律網檢索本條文裁判與法學論文")
 
                 st.markdown("---")
 
@@ -14743,7 +14743,7 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
 
                                 with b_col1:
 
-                                    if st.button("⚡ AI 深度精鍊", key=f"btn_prec_sum_{idx}_{p_idx}", use_container_width=True):
+                                    if st.button("⚡ AI 深度精鍊", key=f"btn_prec_sum_{idx}_{p_idx}", width="stretch"):
 
                                         st.session_state["sum_citation_search"] = p_cid
 
@@ -14763,7 +14763,7 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
 
                                 with b_col2:
 
-                                    if st.button("🔍 另開法學研究頁", key=f"btn_prec_research_{idx}_{p_idx}", use_container_width=True):
+                                    if st.button("🔍 另開法學研究頁", key=f"btn_prec_research_{idx}_{p_idx}", width="stretch"):
 
                                         navigate_to(
                                             MODE_SEARCH,
@@ -14777,7 +14777,7 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
 
                                 with b_col3:
 
-                                    if st.button("🌿 查看審級歷程", key=f"btn_prec_appeal_{idx}_{p_idx}", use_container_width=True):
+                                    if st.button("🌿 查看審級歷程", key=f"btn_prec_appeal_{idx}_{p_idx}", width="stretch"):
 
                                         navigate_to(
                                             MODE_SEARCH,
@@ -14788,7 +14788,7 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
 
                                 with b_col4:
 
-                                    st.link_button("🔗 司法院原文", p.get("official_url", "https://judgment.judicial.gov.tw/FJUD/default.aspx"), use_container_width=True)
+                                    st.link_button("🔗 司法院原文", p.get("official_url", "https://judgment.judicial.gov.tw/FJUD/default.aspx"), width="stretch")
 
                     else:
 
@@ -14818,7 +14818,7 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
 
                                     if mo.get("url"):
 
-                                        st.link_button("🌐 全國法規資料庫官方全文", mo.get("url"), use_container_width=True)
+                                        st.link_button("🌐 全國法規資料庫官方全文", mo.get("url"), width="stretch")
 
                                     st.markdown("---")
 
@@ -14930,7 +14930,7 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
 
                                 with btn_col1:
 
-                                    if st.button(f"📖 在六法主檢索區開啟《{reg_name}》全文", key=f"btn_jump_order_{idx}_{r_idx}", use_container_width=True):
+                                    if st.button(f"📖 在六法主檢索區開啟《{reg_name}》全文", key=f"btn_jump_order_{idx}_{r_idx}", width="stretch"):
 
                                         st.session_state["six_codes_law"] = reg_name
 
@@ -14952,7 +14952,7 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
 
                                     if Dangerously_url:
 
-                                        st.link_button(f"🌐 前往全國法規資料庫官方查看《{reg_name}》", Dangerously_url, use_container_width=True)
+                                        st.link_button(f"🌐 前往全國法規資料庫官方查看《{reg_name}》", Dangerously_url, width="stretch")
 
                     else:
 
@@ -15066,7 +15066,7 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
 
                                 with c_ar1:
 
-                                    if st.button(f"🔍 帶入法學檢索查詢此函釋", key=f"btn_ar_search_{idx}_{ar_i}", use_container_width=True):
+                                    if st.button(f"🔍 帶入法學檢索查詢此函釋", key=f"btn_ar_search_{idx}_{ar_i}", width="stretch"):
 
                                         navigate_to(
                                             MODE_SEARCH,
@@ -15077,7 +15077,7 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
 
                                 with c_ar2:
 
-                                    if st.button(f"📑 AI 精鍊此函釋", key=f"btn_ar_sum_{idx}_{ar_i}", use_container_width=True):
+                                    if st.button(f"📑 AI 精鍊此函釋", key=f"btn_ar_sum_{idx}_{ar_i}", width="stretch"):
 
                                         st.session_state["sum_input_title"] = f"{r_court} {r_doc_no} {r_title}"
 
@@ -15169,7 +15169,7 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
 
                         btn_txt = "🔄 立即擷取/重新抓取此條文官方立法理由" if curated_amends else "✨ 線上即時擷取此條文立法理由與修法對照"
 
-                        btn_leg_clicked = st.button(btn_txt, key=leg_btn_key, use_container_width=True)
+                        btn_leg_clicked = st.button(btn_txt, key=leg_btn_key, width="stretch")
 
                     with leg_col2:
 
@@ -15225,7 +15225,7 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
 
                             st.error(f_res["msg"])
 
-                            st.link_button(f"🌐 前往全國法規資料庫查看《{lname} {ano_disp}》官方條文", f_res.get("url", moj_art_url), use_container_width=True)
+                            st.link_button(f"🌐 前往全國法規資料庫查看《{lname} {ano_disp}》官方條文", f_res.get("url", moj_art_url), width="stretch")
 
                     st.markdown("---")
 
@@ -15235,11 +15235,11 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
 
                     with col_ext_1:
 
-                        st.link_button(f"🏛️ 立法院法律系統《{lname} {ano_disp}》審查與修正理由", ly_art_url, use_container_width=True)
+                        st.link_button(f"🏛️ 立法院法律系統《{lname} {ano_disp}》審查與修正理由", ly_art_url, width="stretch")
 
                     with col_ext_2:
 
-                        st.link_button(f"📜 法務部全國法規資料庫《{lname} {ano_disp}》官方條文", moj_art_url, use_container_width=True)
+                        st.link_button(f"📜 法務部全國法規資料庫《{lname} {ano_disp}》官方條文", moj_art_url, width="stretch")
 
                 with tab_history:
 
@@ -15431,7 +15431,7 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
 
                 with act1:
 
-                    if st.button(f"📝 帶入試卷評分標準", key=f"btn_pass_eval_{idx}", use_container_width=True):
+                    if st.button(f"📝 帶入試卷評分標準", key=f"btn_pass_eval_{idx}", width="stretch"):
 
                         st.session_state["question_text_content"] = f"【依據法規審理】：{lname} {ano_disp}\n\n【條文內容】：\n{format_legal_article_text(content)}"
 
@@ -15445,7 +15445,7 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
 
                 with act2:
 
-                    if st.button(f"🔍 帶入法學檢索樞紐", key=f"btn_pass_query_{idx}", use_container_width=True):
+                    if st.button(f"🔍 帶入法學檢索樞紐", key=f"btn_pass_query_{idx}", width="stretch"):
 
                         navigate_to(
                             MODE_SEARCH,
@@ -15459,7 +15459,7 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
 
                 with act3:
 
-                    if st.button(f"📖 出 1 題申論題", key=f"btn_pass_ans_{idx}", use_container_width=True):
+                    if st.button(f"📖 出 1 題申論題", key=f"btn_pass_ans_{idx}", width="stretch"):
 
                         _q_s8 = f"請針對【{lname} {ano_disp}】之構成要件與實務重大爭議，設計一則二試案例題並給予標準高分擬答。\n條文：\n{format_legal_article_text(content)}"
                         navigate_to(
@@ -15470,7 +15470,7 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
 
                 with act4:
 
-                    if st.button("🎯 出 5 題選擇題", key=f"btn_six_mcq_{idx}", use_container_width=True):
+                    if st.button("🎯 出 5 題選擇題", key=f"btn_six_mcq_{idx}", width="stretch"):
 
                         navigate_to(
                             MODE_GEN,
@@ -15479,7 +15479,7 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
 
                 with act5:
 
-                    if st.button("⭐ 收藏爭點本", key=f"btn_six_bm_{idx}", use_container_width=True):
+                    if st.button("⭐ 收藏爭點本", key=f"btn_six_bm_{idx}", width="stretch"):
 
                         from views.bookmarks_helper import add_bookmark
                         add_bookmark(
@@ -15505,7 +15505,7 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
 
                 next_batch = min(10, remain_cnt)
 
-                if st.button(f"⏬ 載入後續條文（已顯示 {len(articles_to_render)} / {len(matched_articles)} 條，點擊再載入 {next_batch} 條）", use_container_width=True, key="btn_load_more_six_codes_articles"):
+                if st.button(f"⏬ 載入後續條文（已顯示 {len(articles_to_render)} / {len(matched_articles)} 條，點擊再載入 {next_batch} 條）", width="stretch", key="btn_load_more_six_codes_articles"):
 
                     if not search_kw:
 
@@ -15708,7 +15708,7 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
 
         st.subheader("步驟三：AI 提煉生成與成果匯出")
 
-        btn_distill_exec = st.button("🚀 開始啟動 AI 筆記提煉", type="primary", use_container_width=True, key="btn_exec_distill")
+        btn_distill_exec = st.button("🚀 開始啟動 AI 筆記提煉", type="primary", width="stretch", key="btn_exec_distill")
 
 
 
@@ -15915,7 +15915,7 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
 
                 mime="text/markdown",
 
-                use_container_width=True
+                width="stretch"
 
             )
 
@@ -15931,7 +15931,7 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
 
                 mime="text/plain",
 
-                use_container_width=True
+                width="stretch"
 
             )
 
@@ -15999,7 +15999,7 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
                     # 增量同步與 Gemini SFT Chat JSONL 匯出專區
                     inc_c1, inc_c2 = st.columns(2)
                     with inc_c1:
-                        if st.button("🔄 增量偵測並蒸餾新版 Samsung Notes", type="primary", use_container_width=True, key="btn_run_inc_samsung_distill"):
+                        if st.button("🔄 增量偵測並蒸餾新版 Samsung Notes", type="primary", width="stretch", key="btn_run_inc_samsung_distill"):
                             with st.spinner("正在掃描新版筆記、比對 SHA-256 異動並執行增量蒸餾..."):
                                 try:
                                     inc_res = distill_samsung_notes.run_batch_distillation(incremental=True, max_pages=0)
@@ -16008,7 +16008,7 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
                                 except Exception as e_inc:
                                     st.error(f"增量蒸餾失敗: {e_inc}")
                     with inc_c2:
-                        if st.button("🚀 匯出 Gemini SFT 微調訓練集 (Chat JSONL)", use_container_width=True, key="btn_export_gemini_sft_chat"):
+                        if st.button("🚀 匯出 Gemini SFT 微調訓練集 (Chat JSONL)", width="stretch", key="btn_export_gemini_sft_chat"):
                             with st.spinner("正在自筆記庫匯出 Gemini SFT Chat JSONL..."):
                                 try:
                                     exp_res = distill_samsung_notes.export_gemini_sft_chat_jsonl()

@@ -73,7 +73,7 @@ def render_dev_health_dashboard() -> None:
 
     c1, c2, c3 = st.columns(3)
     with c1:
-        if st.button("🔄 增量蒸餾新版 Samsung Notes", use_container_width=True, key="btn_dev_health_distill"):
+        if st.button("🔄 增量蒸餾新版 Samsung Notes", width="stretch", key="btn_dev_health_distill"):
             with st.spinner("正在執行增量蒸餾與雙路徑同步..."):
                 try:
                     import distill_samsung_notes as dsn
@@ -83,7 +83,7 @@ def render_dev_health_dashboard() -> None:
                 except Exception as exc:
                     st.error(f"增量蒸餾失敗：{exc}")
     with c2:
-        if st.button("📦 淬鍊新版 60MB 精華子庫", use_container_width=True, key="btn_dev_health_core"):
+        if st.button("📦 淬鍊新版 60MB 精華子庫", width="stretch", key="btn_dev_health_core"):
             with st.spinner("正在執行 export_exam_core_db.py --gzip..."):
                 try:
                     from export_exam_core_db import export_exam_core_database
@@ -92,7 +92,7 @@ def render_dev_health_dashboard() -> None:
                 except Exception as exc:
                     st.error(f"精華子庫淬鍊失敗：{exc}")
     with c3:
-        if st.button("🧪 執行全套自動化測試", use_container_width=True, key="btn_dev_health_tests"):
+        if st.button("🧪 執行全套自動化測試", width="stretch", key="btn_dev_health_tests"):
             with st.spinner("正在執行 tests/verify_full_app.py..."):
                 try:
                     proc = subprocess.run(

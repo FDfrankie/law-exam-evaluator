@@ -505,8 +505,28 @@ def get_law_articles(law_name: str) -> List[Dict[str, Any]]:
 
     return []
 
+def _zh_article_num_to_int(tok: str) -> str:
+    """將中文數字條號（如 '一百八十四'）轉為阿拉伯數字字串；非純中文數字則原樣回傳。"""
+    tok = str(tok or "").strip()
+    if not tok or tok.isdigit():
+        return tok
+    digits = {"零": 0, "〇": 0, "一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+    units = {"十": 10, "百": 100, "千": 1000}
+    if not all(ch in digits or ch in units for ch in tok):
+        return tok
+    total, cur = 0, 0
+    for ch in tok:
+        if ch in digits:
+            cur = digits[ch]
+        elif ch in units:
+            total += (cur if cur else 1) * units[ch]
+            cur = 0
+    total += cur
+    return str(total) if total > 0 else tok
+
+
 def normalize_article_no(ano_str: str) -> str:
-    """標準化條號字串，例如 '第 184 條' -> '184', '第 10-1 條' -> '10-1', '第１８４－１條第1項' -> '184-1'"""
+    """標準化條號字串，例如 '第 184 條' -> '184', '第一百八十四條' -> '184', '第 10-1 條' -> '10-1', '第１８４－１條第1項' -> '184-1'"""
     import unicodedata
     if not ano_str:
         return ""
@@ -518,7 +538,9 @@ def normalize_article_no(ano_str: str) -> str:
     clean = re.sub(r'[第條\s]', '', raw)
     clean = clean.replace('之', '-').replace('－', '-').replace('—', '-')
     clean = re.sub(r'-+', '-', clean).strip('-')
-    return clean
+    if not clean:
+        return ""
+    return "-".join(_zh_article_num_to_int(part) for part in clean.split("-") if part)
 
 def is_case_citation_query(kw: str) -> bool:
     """判斷使用者搜尋關鍵字是否為司法裁判、判例或大法庭案號"""

@@ -39,7 +39,8 @@ jobs:
           import glob, re
           from pathlib import Path
           for fp in sorted(glob.glob("**/*.py", recursive=True)):
-              if "tests/" in fp or "archive_legacy/" in fp:
+              parts = set(Path(fp).parts)
+              if "tests" in parts or "archive_legacy" in parts:
                   continue
               ls = Path(fp).read_text(encoding="utf-8", errors="replace").splitlines()
               for i, l in enumerate(ls, 1):
@@ -47,7 +48,7 @@ jobs:
                   if s.startswith("#"):
                       continue
                   assert not re.match(r"^except\s*:\s*(#.*)?$", s), f"Bare except in {fp}:{i}"
-                  if "verify=False" in l and Path(fp).name not in ("config.py", "build_million_judgments_db.py", "import_judicial_opendata.py"):
+                  if "verify=False" in l:
                       raise AssertionError(f"Hardcoded verify=False in {fp}:{i}")
                   if ".extractall(" in l:
                       ctx = "\n".join(ls[max(0, i-6):i])

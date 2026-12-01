@@ -22,29 +22,27 @@ except Exception:
     DATA_DIR = Path(__file__).resolve().parent.parent / "data"
     RAW_DATA_DIR = Path(__file__).resolve().parent.parent.parent / "raw_exams"
 
-def _zh_num_to_int(tok: str) -> str:
-    """將中文數字（如一百八十四）轉為阿拉伯數字字串；非中文數字則原樣回傳。"""
-    tok = str(tok or "").strip()
-    if not tok or tok.isdigit():
-        return tok
-    digits = {"零": 0, "〇": 0, "一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
-    units = {"十": 10, "百": 100, "千": 1000}
-    if not all(ch in digits or ch in units for ch in tok):
-        return tok
-    total, cur = 0, 0
-    for ch in tok:
-        if ch in digits:
-            cur = digits[ch]
-        elif ch in units:
-            total += (cur if cur else 1) * units[ch]
-            cur = 0
-    total += cur
-    return str(total) if total > 0 else tok
-
-
 try:
     from six_codes_engine import normalize_article_no, normalize_law_name, sanitize_article_title
 except Exception:
+    def _zh_num_to_int(tok: str) -> str:
+        tok = str(tok or "").strip()
+        if not tok or tok.isdigit():
+            return tok
+        digits = {"零": 0, "〇": 0, "一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+        units = {"十": 10, "百": 100, "千": 1000}
+        if not all(ch in digits or ch in units for ch in tok):
+            return tok
+        total, cur = 0, 0
+        for ch in tok:
+            if ch in digits:
+                cur = digits[ch]
+            elif ch in units:
+                total += (cur if cur else 1) * units[ch]
+                cur = 0
+        total += cur
+        return str(total) if total > 0 else tok
+
     def normalize_article_no(s: str) -> str:
         cleaned = re.sub(r"[第條\s]", "", str(s or "")).replace("之", "-")
         return "-".join(_zh_num_to_int(part) for part in cleaned.split("-") if part)
@@ -54,14 +52,6 @@ except Exception:
 
     def sanitize_article_title(s: str) -> str:
         return str(s or "").strip()
-
-
-def _normalize_study_article_no(s: str) -> str:
-    """正規化法條條號並統一將中文數字條號（含之幾枝條）轉為標準格式。"""
-    base = normalize_article_no(s)
-    cleaned = re.sub(r"[第條\s]", "", str(base or "")).replace("之", "-")
-    parts = [_zh_num_to_int(part) for part in cleaned.split("-") if part]
-    return "-".join(parts) if parts else str(base or "").strip()
 
 
 _EXAM_STATUTE_RE = re.compile(
@@ -111,7 +101,7 @@ def _build_exam_statute_index(catalog_path_str: str) -> Dict[Tuple[str, str], Li
         seen_in_exam = set()
         for m in _EXAM_STATUTE_RE.finditer(text):
             lname = normalize_law_name(m.group(1))
-            ano = _normalize_study_article_no(m.group(2))
+            ano = normalize_article_no(m.group(2))
             if not lname or not ano:
                 continue
             key = (lname, ano)
@@ -144,7 +134,7 @@ def get_article_exam_frequency(
         current_roc_year = max(110, datetime.now().year - 1911)
     cpath = catalog_path if catalog_path is not None else _find_exams_catalog_path()
     idx = _build_exam_statute_index(str(cpath) if cpath else "")
-    key = (normalize_law_name(law_name), _normalize_study_article_no(article_no))
+    key = (normalize_law_name(law_name), normalize_article_no(article_no))
     hits = idx.get(key, [])
     recent_10y = [h for h in hits if h.get("year", 0) >= (current_roc_year - 10)]
     cnt = len(hits)
