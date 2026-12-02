@@ -158,5 +158,5 @@ def render_eval_post_tools_panel(
                     key="dl_missed_issues_anki",
                     width="stretch",
                 )
-            except Exception:
-                pass
+            except Exception as exc:
+                st.caption(f"⚠️ Anki 匯出暫時不可用：{exc}")

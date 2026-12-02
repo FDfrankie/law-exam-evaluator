@@ -102,7 +102,7 @@ def render_dev_health_dashboard() -> None:
                         text=True,
                         encoding="utf-8",
                         errors="replace",
-                        timeout=300,
+                        timeout=1800,
                     )
                     if proc.returncode == 0:
                         st.success("全套自動化測試通過！")
