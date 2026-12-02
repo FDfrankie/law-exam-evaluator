@@ -1518,6 +1518,18 @@ def test_59_master_patch_v20_app_hardening():
     assert 'st.success(f"✅ 檔案 `{safe_up_name}`' in app_txt
 
 
+
+
+def test_60_master_patch_v21_summarizer_upload_unification():
+    """Patch v21: 驗證 Mode 7 雙處裁判上傳統一改用 parse_document(.getvalue())（零 .read() EOF、支援 Word 表格與 CP950）及教科書進度原子寫入。"""
+    app_txt = (CODE_DIR / "app.py").read_text(encoding="utf-8")
+    assert "init_uploaded_file.read()" not in app_txt
+    assert "docx.Document(init_uploaded_file)" not in app_txt
+    assert "parse_document(init_uploaded_file.getvalue(), init_uploaded_file.name)" in app_txt
+    assert "parse_document(uploaded_doc_file.getvalue(), uploaded_doc_file.name)" in app_txt
+    assert "os.replace(str(tmp_pf), str(progress_file))" in app_txt
+
+
 def main() -> int:
     checks: List[Tuple[str, Callable[[], None]]] = [
         ("1. 全專案語法與 Import 完整性", test_1_syntax_and_imports),
@@ -1579,6 +1591,7 @@ def main() -> int:
         ("57. Master Patch v18 雲端依賴補齊與離線管線收尾加固", test_57_master_patch_v18_final_polish),
         ("58. Master Patch v19 跨審計 5 項 P1/P2 零遺留閉環", test_58_master_patch_v19_cross_audit_zero_defect),
         ("59. Master Patch v20 app.py 殘餘寫入權限與 PDF/串流加固", test_59_master_patch_v20_app_hardening),
+        ("60. Master Patch v21 Mode 7 上傳解析統一與原子存檔", test_60_master_patch_v21_summarizer_upload_unification),
     ]
 
     print("=" * 74)

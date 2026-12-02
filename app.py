@@ -3011,9 +3011,16 @@ def render_textbook_learning_view():
 
             progress_file.parent.mkdir(parents=True, exist_ok=True)
 
-            with open(progress_file, "w", encoding="utf-8") as pf:
-
-                json.dump(list(c_set), pf, ensure_ascii=False)
+            tmp_pf = progress_file.with_name(f".{progress_file.name}.{os.getpid()}.tmp")
+            try:
+                with open(tmp_pf, "w", encoding="utf-8") as pf:
+                    json.dump(list(c_set), pf, ensure_ascii=False)
+                os.replace(str(tmp_pf), str(progress_file))
+            finally:
+                try:
+                    tmp_pf.unlink(missing_ok=True)
+                except OSError:
+                    pass
 
         except Exception:
 
@@ -13578,24 +13585,8 @@ elif app_mode == MODE_SUMMARIZER or any(k in app_mode for k in ["精鍊", "裁�
 
             try:
 
-                _up_name_l = uploaded_doc_file.name.lower()
-                if _up_name_l.endswith(".txt"):
-
-                    pasted_text = uploaded_doc_file.getvalue().decode("utf-8", errors="ignore")
-
-                elif _up_name_l.endswith(".docx"):
-
-                    import docx, io as _io_docx
-
-                    d = docx.Document(_io_docx.BytesIO(uploaded_doc_file.getvalue()))
-
-                    pasted_text = "\n".join([p.text for p in d.paragraphs])
-
-                elif _up_name_l.endswith(".pdf"):
-
-                    from doc_parser import parse_document
-
-                    pasted_text, _ = parse_document(uploaded_doc_file.getvalue(), uploaded_doc_file.name)
+                from doc_parser import parse_document
+                pasted_text, _ = parse_document(uploaded_doc_file.getvalue(), uploaded_doc_file.name)
 
                 st.success(f"✅ 成功自檔案【{uploaded_doc_file.name}】讀取共 {len(pasted_text)} 字！")
 
@@ -13687,23 +13678,8 @@ elif app_mode == MODE_SUMMARIZER or any(k in app_mode for k in ["精鍊", "裁�
 
                 try:
 
-                    if init_uploaded_file.name.endswith(".txt"):
-
-                        init_pasted_text = init_uploaded_file.read().decode("utf-8", errors="ignore")
-
-                    elif init_uploaded_file.name.endswith(".docx"):
-
-                        import docx
-
-                        d = docx.Document(init_uploaded_file)
-
-                        init_pasted_text = "\n".join([p.text for p in d.paragraphs])
-
-                    elif init_uploaded_file.name.endswith(".pdf"):
-
-                        from doc_parser import parse_document
-
-                        init_pasted_text, _ = parse_document(init_uploaded_file.getvalue(), init_uploaded_file.name)
+                    from doc_parser import parse_document
+                    init_pasted_text, _ = parse_document(init_uploaded_file.getvalue(), init_uploaded_file.name)
 
                     st.success(f"✅ 成功自檔案讀取共 {len(init_pasted_text)} 字！")
 
