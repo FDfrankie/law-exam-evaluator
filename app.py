@@ -2212,11 +2212,14 @@ def render_developer_pdf_action_bar(file_item_or_path: Any, unique_key: str = "p
         with st.expander(f"👁️ 在線檢視《{resolved_path.name}》PDF 講義全文", expanded=False):
             if st.toggle("👁️ 載入並渲染 PDF 預覽 (大型檔案按需載入)", value=False, key=f"tgl_dev_pdf_{unique_key}"):
                 try:
-                    with open(resolved_path, "rb") as f_pdf:
-                        pdf_bytes = f_pdf.read()
-                    b64_pdf = base64.b64encode(pdf_bytes).decode('utf-8')
-                    pdf_html = f'<iframe src="data:application/pdf;base64,{b64_pdf}#toolbar=1" width="100%" height="650px" type="application/pdf" style="border: 1px solid #ddd; border-radius: 8px;"></iframe>'
-                    st.markdown(pdf_html, unsafe_allow_html=True)
+                    if resolved_path.stat().st_size > 15 * 1024 * 1024:
+                        st.info("📄 PDF 超過 15 MB，請直接下載原檔檢視，避免瀏覽器記憶體不足。")
+                    else:
+                        with open(resolved_path, "rb") as f_pdf:
+                            pdf_bytes = f_pdf.read()
+                        b64_pdf = base64.b64encode(pdf_bytes).decode('utf-8')
+                        pdf_html = f'<iframe src="data:application/pdf;base64,{b64_pdf}#toolbar=1" width="100%" height="650px" type="application/pdf" style="border: 1px solid #ddd; border-radius: 8px;"></iframe>'
+                        st.markdown(pdf_html, unsafe_allow_html=True)
                 except Exception as pe:
                     st.warning(f"在線 PDF 檢視提示: {pe}")
 
@@ -3835,10 +3838,8 @@ def render_judgements_ingest_view():
                         else:
                             with open(save_dest, "wb") as f_save:
                                 f_save.write(quick_up.getbuffer())
-
-                    st.success(f"✅ 檔案 `{quick_up.name}` 已成功放入 `{active_monitored_dir}`！點擊下方按鈕即可重新掃描入庫。")
-
-                    st.rerun()
+                            st.success(f"✅ 檔案 `{safe_up_name}` 已成功放入 `{active_monitored_dir}`！點擊下方按鈕即可重新掃描入庫。")
+                            st.rerun()
 
 
 
@@ -8464,7 +8465,9 @@ elif app_mode == MODE_BANK or any(k in app_mode for k in ["真題", "題庫"]):
                 n_content = st.text_area("題目事實與子題內容：", height=120, placeholder="案例事實與問題...")
                 n_rubric = st.text_area("參考答案 / 評分標準（選填）：", height=70)
                 if st.button("📤 立即上傳並建立獨立題庫檔案", key="btn_save_new_comm_q"):
-                    if n_content.strip():
+                    if not is_developer():
+                        st.warning("🔒 【社群題庫寫入已鎖定】為防止公開環境遭大量灌水寫入磁碟，新增永久社群題庫僅限已解鎖之開發者操作。")
+                    elif n_content.strip():
                         new_q_rec = archive_uploaded_question(title=n_title, content=n_content, subject=n_subj, rubric=n_rubric, uploader="熱心考生")
                         get_cached_community_questions.clear()
                         st.success(f"🎉 成功存檔並建立試題：`{new_q_rec.get('question_id')}.json`！已同步匯入社群題庫！")
@@ -15378,23 +15381,23 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
                                     if st.toggle("👁️ 展開 PDF 預覽與下載", value=False, key=f"tgl_pdf_{idx}_{m_idx}"):
 
                                         pdf_bytes = mat.get("pdf_bytes")
-
+                                        _m_size = len(pdf_bytes) if pdf_bytes else 0
                                         if not pdf_bytes and m_path:
-
                                             try:
-
-                                                with open(m_path, "rb") as pf: pdf_bytes = pf.read()
-
-                                            except Exception: pass
-
-                                        if pdf_bytes:
-
-                                            base64_pdf = base64.b64encode(pdf_bytes).decode("utf-8")
-
-                                            pdf_display = f'<iframe src="data:application/pdf;base64,{base64_pdf}" width="100%" height="500" type="application/pdf"></iframe>'
-
-                                            st.markdown(pdf_display, unsafe_allow_html=True)
-
+                                                _mp_obj = Path(m_path)
+                                                if _mp_obj.exists() and _mp_obj.is_file():
+                                                    _m_size = _mp_obj.stat().st_size
+                                                    if _m_size <= 15 * 1024 * 1024:
+                                                        pdf_bytes = _mp_obj.read_bytes()
+                                            except Exception:
+                                                pass
+                                        if _m_size > 15 * 1024 * 1024:
+                                            st.info("📄 本講義 PDF 超過 15 MB，請至本機開啟原檔以避免瀏覽器記憶體不足。")
+                                        elif pdf_bytes:
+                                            if st.toggle("📄 展開內嵌 PDF 預覽（按需載入）", value=False, key=f"tgl_m8_pdf_{idx}_{m_idx}"):
+                                                base64_pdf = base64.b64encode(pdf_bytes).decode("utf-8")
+                                                pdf_display = f'<iframe src="data:application/pdf;base64,{base64_pdf}" width="100%" height="500" type="application/pdf"></iframe>'
+                                                st.markdown(pdf_display, unsafe_allow_html=True)
                                             st.download_button(label=f"💾 下載 PDF 原檔 ({m_fn})", data=pdf_bytes, file_name=m_fn, mime="application/pdf", key=f"dl_pdf_{idx}_{m_idx}")
 
                         if not combined_materials:
@@ -15595,7 +15598,7 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
 
                         try:
 
-                            txt_res, imgs_res = parse_document(up_note_file.read(), up_note_file.name, auto_ocr_handwriting=True)
+                            txt_res, imgs_res = parse_document(up_note_file.getvalue(), up_note_file.name, auto_ocr_handwriting=True)
 
                             if txt_res and len(txt_res.strip()) > 30:
 

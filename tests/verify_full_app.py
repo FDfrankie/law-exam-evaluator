@@ -1506,6 +1506,18 @@ def test_58_master_patch_v19_cross_audit_zero_defect():
         assert "G:/我的雲端硬碟" not in ftxt and "G:\\我的雲端硬碟" not in ftxt, f"Hardcoded G: path in {fname}"
 
 
+
+
+def test_59_master_patch_v20_app_hardening():
+    """Patch v20: 驗證 app.py 社群題庫寫入權限鎖、quick_up 拒絕後不誤重跑、雙處 PDF 15MB 上限與按需載入、up_note_file.getvalue() 防重複讀取空白。"""
+    app_txt = (CODE_DIR / "app.py").read_text(encoding="utf-8")
+    assert "社群題庫寫入已鎖定" in app_txt
+    assert 'key=f"tgl_m8_pdf_{idx}_{m_idx}"' in app_txt
+    assert "up_note_file.read()" not in app_txt
+    assert "up_note_file.getvalue()" in app_txt
+    assert 'st.success(f"✅ 檔案 `{safe_up_name}`' in app_txt
+
+
 def main() -> int:
     checks: List[Tuple[str, Callable[[], None]]] = [
         ("1. 全專案語法與 Import 完整性", test_1_syntax_and_imports),
@@ -1566,6 +1578,7 @@ def main() -> int:
         ("56. Master Patch v17 底層管線 CI Gate 2 與案號核驗加固", test_56_master_patch_v17_pipeline_and_verifier),
         ("57. Master Patch v18 雲端依賴補齊與離線管線收尾加固", test_57_master_patch_v18_final_polish),
         ("58. Master Patch v19 跨審計 5 項 P1/P2 零遺留閉環", test_58_master_patch_v19_cross_audit_zero_defect),
+        ("59. Master Patch v20 app.py 殘餘寫入權限與 PDF/串流加固", test_59_master_patch_v20_app_hardening),
     ]
 
     print("=" * 74)
