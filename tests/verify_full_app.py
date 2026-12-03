@@ -1530,6 +1530,25 @@ def test_60_master_patch_v21_summarizer_upload_unification():
     assert "os.replace(str(tmp_pf), str(progress_file))" in app_txt
 
 
+
+
+def test_61_master_patch_v22_p0_re_and_no_missing_imports():
+    """Patch v22: 驗證 question_bank_engine 補齊 import re 防 P0 NameError，並清除 ingest_lost_and_found 與 legal_rag_helper 遺失模組引用。"""
+    import question_bank_engine as qbe
+
+    assert hasattr(qbe, "re"), "question_bank_engine missing module-level import re!"
+    m = qbe.re.search(r"[A-D]", "(C)")
+    assert m and m.group(0) == "C"
+
+    for fname in ("app.py", "ingest_user_notes_to_sft.py"):
+        ftxt = (CODE_DIR / fname).read_text(encoding="utf-8")
+        assert "ingest_lost_and_found" not in ftxt, f"Missing module ingest_lost_and_found still referenced in {fname}"
+
+    tb_txt = (CODE_DIR / "textbook_generator.py").read_text(encoding="utf-8")
+    assert "legal_rag_helper" not in tb_txt, "Missing module legal_rag_helper still referenced in textbook_generator.py"
+    assert "get_unified_corpus_engine" in tb_txt
+
+
 def main() -> int:
     checks: List[Tuple[str, Callable[[], None]]] = [
         ("1. 全專案語法與 Import 完整性", test_1_syntax_and_imports),
@@ -1592,6 +1611,7 @@ def main() -> int:
         ("58. Master Patch v19 跨審計 5 項 P1/P2 零遺留閉環", test_58_master_patch_v19_cross_audit_zero_defect),
         ("59. Master Patch v20 app.py 殘餘寫入權限與 PDF/串流加固", test_59_master_patch_v20_app_hardening),
         ("60. Master Patch v21 Mode 7 上傳解析統一與原子存檔", test_60_master_patch_v21_summarizer_upload_unification),
+        ("61. Master Patch v22 P0 import re 與遺失模組引用清理", test_61_master_patch_v22_p0_re_and_no_missing_imports),
     ]
 
     print("=" * 74)

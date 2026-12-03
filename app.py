@@ -2917,12 +2917,12 @@ with st.sidebar:
             if st.button("📦 裁判大庫串流入庫", key="btn_open_ingest_sidebar", width="stretch"):
                 navigate_to(MODE_INGEST)
             if st.button("🔄 整合 DriveFS", key="btn_sync_laf", width="stretch"):
-                with st.spinner("正在掃描 Google DriveFS..."):
+                with st.spinner("正在掃描 Google DriveFS 講義與筆記目錄..."):
                     try:
-                        from ingest_lost_and_found import run_lost_and_found_ingest
-                        laf_report = run_lost_and_found_ingest()
+                        from ingest_user_notes_to_sft import sync_all_drive_notes_to_samsung_notes
+                        synced_cnt = sync_all_drive_notes_to_samsung_notes()
                         load_all_drive_notes.clear()
-                        st.success(f"✅ 整合完成！共掃描 {laf_report.get('total_files_scanned', 0)} 份檔案，整合 {laf_report.get('pdf_notes_unique_count', 0)} 份專案法學教材。")
+                        st.success(f"✅ 整合完成！已同步更新 {synced_cnt:,} 份 Google DriveFS 法學講義與筆記清單。")
                     except Exception as le:
                         st.error(f"DriveFS 整合失敗: {le}")
             if st.button("🌐 雲端實體下載", key="btn_sync_net_all", width="stretch"):

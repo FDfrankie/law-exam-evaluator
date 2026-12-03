@@ -705,8 +705,17 @@ class TextbookGenerator:
             except Exception:
                 context_data["user_notes"] = []
         try:
-            from legal_rag_helper import get_dynamic_legal_grounding
-            context_data["dynamic_grounding"] = get_dynamic_legal_grounding(f"{subject} {topic.get('title', '')}") or ""
+            from unified_legal_corpus import get_unified_corpus_engine
+            _rag_hits = get_unified_corpus_engine().search_corpus(
+                f"{subject} {topic.get('title', '')}".strip(),
+                category="ALL",
+                limit=3,
+            ) or []
+            context_data["dynamic_grounding"] = "\n".join(
+                f"- [{h.get('category', '實務')}] {h.get('title', '')}: {str(h.get('holding', ''))[:240]}"
+                for h in _rag_hits
+                if isinstance(h, dict) and h.get("title")
+            )
         except Exception:
             context_data["dynamic_grounding"] = ""
 

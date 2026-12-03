@@ -288,13 +288,6 @@ def get_resources_dir() -> Optional[Path]:
 
 def sync_all_drive_notes_to_samsung_notes() -> int:
     """自動自 Google Drive「資源」目錄與 SamsungNotes 動態掃描並同步所有法學考科最新檔案（涵蓋 550+ 份講義筆記，整合 DriveFS lost_and_found）"""
-    # 優先執行 Google DriveFS lost_and_found 遺失修復整合
-    try:
-        from ingest_lost_and_found import run_lost_and_found_ingest
-        run_lost_and_found_ingest()
-    except Exception as _lafe:
-        pass
-
     drive_notes = get_google_drive_notes_list()
     manifest_paths = [
         Path(DATA_DIR) / "drive_notes_manifest.json",
