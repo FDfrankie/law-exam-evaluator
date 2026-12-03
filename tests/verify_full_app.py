@@ -1693,6 +1693,43 @@ def test_62_full_project_ast_undefined_names_and_imports():
     assert not undef_hits, f"Undefined names (potential NameError) detected: {undef_hits[:10]}"
 
 
+
+
+def test_63_master_patch_v24_deep_audit_p0_closure():
+    """Patch v24: 驗證 17k 深度總檢全量 P0 閉環（CORS/XSRF 安全、未停止適用防誤判、10級失能與繼承不崩潰、零嵌套 expander、權限鎖與引文 HTML 渲染）。"""
+    from views.six_codes_study_tools import annotate_precedent_evolution
+
+    # 1. .streamlit/config.toml does not disable CORS or XSRF and caps upload size
+    toml_p = CODE_DIR / ".streamlit" / "config.toml"
+    if toml_p.exists():
+        toml_txt = toml_p.read_text(encoding="utf-8")
+        assert "enableCORS = false" not in toml_txt and "enableXsrfProtection = false" not in toml_txt
+        assert "maxUploadSize = 5000" not in toml_txt
+
+    # 2. six_codes_study_tools does NOT misclassify 未停止適用 as superseded
+    ev = annotate_precedent_evolution([
+        {"case_id": "最高法院 108 年度台上大字第 1636 號", "status": "未停止適用", "holding": "有效見解"},
+        {"case_id": "最高法院 80 年台上字第 100 號判例", "status": "不再援用", "holding": "舊見解"},
+    ])
+    by_cid = {x["case_id"]: x for x in ev}
+    assert by_cid["最高法院 108 年度台上大字第 1636 號"]["evolution_level"] != "superseded"
+    assert by_cid["最高法院 80 年台上字第 100 號判例"]["evolution_level"] == "superseded"
+
+    # 3. app.py P0 regression locks
+    app_txt = (CODE_DIR / "app.py").read_text(encoding="utf-8")
+    assert 'if "0級" not in c_pi_dis_lvl' not in app_txt, "10級 contains 0級 bug regressed!"
+    assert "calc_i_order.split('：')[1]" not in app_txt, "Inheritance IndexError regressed!"
+    assert 'stage1_draft_answers' in app_txt, "Stage 1 hidden-answer persistence missing!"
+    assert 'with st.expander("📜 【判決理由與主文全文】"' not in app_txt, "Nested expander in judgment card regressed!"
+    assert 'with st.expander("🔍 檢視出題者提供之評分要點/參考答案")' not in app_txt
+    assert 'if is_developer() and st.button("🔄 一鍵刷新最新司律與專技考題"' in app_txt
+    assert 'if is_developer() and st.button(f"🌐 連線主管機關資料庫即時爬取' in app_txt
+    # All render_formatted_article_quote markdown calls include unsafe_allow_html=True
+    for line in app_txt.splitlines():
+        if "st.markdown(render_formatted_article_quote(" in line:
+            assert "unsafe_allow_html=True" in line, f"Missing unsafe_allow_html=True: {line}"
+
+
 def main() -> int:
     checks: List[Tuple[str, Callable[[], None]]] = [
         ("1. 全專案語法與 Import 完整性", test_1_syntax_and_imports),
@@ -1757,6 +1794,7 @@ def main() -> int:
         ("60. Master Patch v21 Mode 7 上傳解析統一與原子存檔", test_60_master_patch_v21_summarizer_upload_unification),
         ("61. Master Patch v22 P0 import re 與遺失模組引用清理", test_61_master_patch_v22_p0_re_and_no_missing_imports),
         ("62. 全專案 AST 未定義名稱與遺失模組永久閘門", test_62_full_project_ast_undefined_names_and_imports),
+        ("63. Master Patch v24 17k 深度總檢 P0 全量閉環", test_63_master_patch_v24_deep_audit_p0_closure),
     ]
 
     print("=" * 74)

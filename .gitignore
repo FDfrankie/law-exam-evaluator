@@ -38,3 +38,9 @@ data/judicial_1m_db/
 data/judicial_authority.db
 data/judicial_exam_core.db
 data/ingest_log.jsonl
+
+# Archives & local env variants
+*.rar
+*.7z
+.env.*
+!.env.example

@@ -251,7 +251,7 @@ def annotate_precedent_evolution(precedents: List[Dict[str, Any]]) -> List[Dict[
         yr = _extract_roc_year_from_precedent(item)
         item["roc_year"] = yr
 
-        if re.search(r"(不再援用|停止適用|宣告違憲|失其效力)", blob):
+        if re.search(r"(?<!未)(?<!並未)(?<!尚未)(?<!不)(不再援用|停止適用|宣告違憲|失其效力)", blob):
             item["evolution_badge"] = "⛔ 見解已停止適用／違憲（切勿誤引）"
             item["evolution_level"] = "superseded"
         elif re.search(r"(憲判字)", blob):
