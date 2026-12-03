@@ -1549,6 +1549,150 @@ def test_61_master_patch_v22_p0_re_and_no_missing_imports():
     assert "get_unified_corpus_engine" in tb_txt
 
 
+
+
+def test_62_full_project_ast_undefined_names_and_imports():
+    """Patch v23: 全專案 AST 靜態掃描所有 .py 檔（模組層級與函式作用域未定義名稱＋遺失本地模組），永久杜絕漏 import 引發 NameError。"""
+    import ast
+    import builtins
+    import sys
+
+    builtins_set = set(dir(builtins)) | {
+        "__file__", "__name__", "__doc__", "__package__", "__spec__",
+        "__annotations__", "__all__", "__builtins__", "self", "cls",
+    }
+    py_files = [
+        p for p in sorted(CODE_DIR.rglob("*.py"))
+        if "__pycache__" not in p.parts and "archive_legacy" not in p.parts
+    ]
+    assert len(py_files) >= 50, f"Unexpectedly few Python files scanned: {len(py_files)}"
+
+    local_mods = {"views", "ui", "tests"}
+    for fp in py_files:
+        rel = fp.relative_to(CODE_DIR)
+        if rel.name == "__init__.py":
+            local_mods.add(rel.parent.as_posix().replace("/", "."))
+        else:
+            local_mods.add(rel.with_suffix("").as_posix().replace("/", "."))
+            if len(rel.parts) == 1:
+                local_mods.add(rel.stem)
+
+    known_3p = {
+        "streamlit", "pandas", "openpyxl", "docx", "fitz", "pymupdf", "pdfplumber",
+        "pypdfium2", "PIL", "pydantic", "requests", "urllib3", "bs4", "dotenv",
+        "tqdm", "pptx", "rarfile", "py7zr", "google", "fastapi", "uvicorn",
+        "starlette", "Foundation", "yaml", "numpy", "lxml", "certifi",
+        "charset_normalizer", "opencc", "jieba",
+    }
+    stdlib_mods = set(sys.stdlib_module_names) | {"__future__"}
+
+    def _add_target(t, s):
+        if isinstance(t, ast.Name):
+            s.add(t.id)
+        elif isinstance(t, (ast.Tuple, ast.List)):
+            for e in t.elts:
+                _add_target(e, s)
+        elif isinstance(t, ast.Starred):
+            _add_target(t.value, s)
+
+    def _collect_shallow(stmts, s):
+        for st in stmts:
+            if isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                s.add(st.name)
+            elif isinstance(st, (ast.Import, ast.ImportFrom)):
+                for a in st.names:
+                    if a.name != "*":
+                        s.add(a.asname or a.name.split(".")[0])
+            elif isinstance(st, ast.Assign):
+                for t in st.targets:
+                    _add_target(t, s)
+            elif isinstance(st, (ast.AnnAssign, ast.AugAssign)):
+                _add_target(st.target, s)
+            elif isinstance(st, (ast.For, ast.AsyncFor)):
+                _add_target(st.target, s)
+                _collect_shallow(st.body, s)
+                _collect_shallow(st.orelse, s)
+            elif isinstance(st, (ast.With, ast.AsyncWith)):
+                for it in st.items:
+                    if it.optional_vars:
+                        _add_target(it.optional_vars, s)
+                _collect_shallow(st.body, s)
+            elif isinstance(st, (ast.If, ast.While)):
+                _collect_shallow(st.body, s)
+                _collect_shallow(st.orelse, s)
+            elif isinstance(st, ast.Try):
+                _collect_shallow(st.body, s)
+                for h in st.handlers:
+                    if h.name:
+                        s.add(h.name)
+                    _collect_shallow(h.body, s)
+                _collect_shallow(st.orelse, s)
+                _collect_shallow(st.finalbody, s)
+
+    undef_hits = []
+    missing_mod_hits = []
+
+    for fp in py_files:
+        rel_str = fp.relative_to(CODE_DIR).as_posix()
+        tree = ast.parse(fp.read_text(encoding="utf-8", errors="replace"))
+
+        # 1. Missing local module check
+        for node in ast.walk(tree):
+            mods = []
+            if isinstance(node, ast.Import):
+                mods = [a.name for a in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                mods = [node.module]
+            for m in mods:
+                top = m.split(".")[0]
+                if top in stdlib_mods or top in known_3p or top in local_mods or m in local_mods:
+                    continue
+                missing_mod_hits.append(f"{rel_str}:{node.lineno} -> {m}")
+
+        # 2. Function-scope undefined-name check (skip star-import files)
+        if any(isinstance(n, ast.ImportFrom) and any(a.name == "*" for a in n.names) for n in ast.walk(tree)):
+            continue
+        mod_bindings = set(builtins_set)
+        _collect_shallow(tree.body, mod_bindings)
+
+        def _check_fn(fn_node, parent_bindings):
+            local_defs = set(parent_bindings)
+            for sub in ast.walk(fn_node):
+                if isinstance(sub, ast.arg):
+                    local_defs.add(sub.arg)
+                elif isinstance(sub, (ast.Import, ast.ImportFrom)):
+                    for a in sub.names:
+                        if a.name != "*":
+                            local_defs.add(a.asname or a.name.split(".")[0])
+                elif isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    local_defs.add(sub.name)
+                elif isinstance(sub, ast.Name) and isinstance(sub.ctx, ast.Store):
+                    local_defs.add(sub.id)
+                elif isinstance(sub, ast.ExceptHandler) and sub.name:
+                    local_defs.add(sub.name)
+                elif isinstance(sub, ast.NamedExpr):
+                    local_defs.add(sub.target.id)
+            for sub in ast.walk(fn_node):
+                if isinstance(sub, ast.Name) and isinstance(sub.ctx, ast.Load):
+                    if sub.id not in local_defs:
+                        undef_hits.append(f"{rel_str}:{sub.lineno} ({fn_node.name}) -> {sub.id}")
+
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                _check_fn(node, mod_bindings)
+            elif isinstance(node, ast.ClassDef):
+                cls_defs = set(mod_bindings)
+                for item in node.body:
+                    if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                        cls_defs.add(item.name)
+                for item in node.body:
+                    if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                        _check_fn(item, cls_defs)
+
+    assert not missing_mod_hits, f"Missing module imports detected: {missing_mod_hits[:10]}"
+    assert not undef_hits, f"Undefined names (potential NameError) detected: {undef_hits[:10]}"
+
+
 def main() -> int:
     checks: List[Tuple[str, Callable[[], None]]] = [
         ("1. 全專案語法與 Import 完整性", test_1_syntax_and_imports),
@@ -1612,6 +1756,7 @@ def main() -> int:
         ("59. Master Patch v20 app.py 殘餘寫入權限與 PDF/串流加固", test_59_master_patch_v20_app_hardening),
         ("60. Master Patch v21 Mode 7 上傳解析統一與原子存檔", test_60_master_patch_v21_summarizer_upload_unification),
         ("61. Master Patch v22 P0 import re 與遺失模組引用清理", test_61_master_patch_v22_p0_re_and_no_missing_imports),
+        ("62. 全專案 AST 未定義名稱與遺失模組永久閘門", test_62_full_project_ast_undefined_names_and_imports),
     ]
 
     print("=" * 74)

@@ -56,6 +56,51 @@ jobs:
           print("PASS: Security hygiene gate clean.")
           EOF
 
+      - name: Gate 2b - Whole-Project AST Undefined Names & Missing Local Modules
+        run: |
+          python - << 'EOF'
+          import ast, builtins, glob, sys
+          from pathlib import Path
+          code_dir = Path(".")
+          py_files = [Path(p) for p in sorted(glob.glob("**/*.py", recursive=True)) if "archive_legacy/" not in p]
+          local_mods = {"views", "ui", "tests"}
+          for fp in py_files:
+              if fp.name == "__init__.py":
+                  local_mods.add(fp.parent.as_posix().replace("/", "."))
+              else:
+                  local_mods.add(fp.with_suffix("").as_posix().replace("/", "."))
+                  if len(fp.parts) == 1:
+                      local_mods.add(fp.stem)
+          known_3p = {"streamlit","pandas","openpyxl","docx","fitz","pymupdf","pdfplumber","pypdfium2","PIL","pydantic","requests","urllib3","bs4","dotenv","tqdm","pptx","rarfile","py7zr","google","fastapi","uvicorn","starlette","Foundation","yaml","numpy","lxml","certifi","charset_normalizer","opencc","jieba"}
+          stdlib_mods = set(sys.stdlib_module_names) | {"__future__"}
+          builtins_set = set(dir(builtins)) | {"__file__","__name__","__doc__","__package__","__spec__","__annotations__","__all__","__builtins__","self","cls"}
+          for fp in py_files:
+              tree = ast.parse(fp.read_text(encoding="utf-8", errors="replace"))
+              for n in ast.walk(tree):
+                  mods = [a.name for a in n.names] if isinstance(n, ast.Import) else ([n.module] if isinstance(n, ast.ImportFrom) and n.level == 0 and n.module else [])
+                  for m in mods:
+                      top = m.split(".")[0]
+                      assert top in stdlib_mods or top in known_3p or top in local_mods or m in local_mods, f"Missing module {m} in {fp}:{n.lineno}"
+              if any(isinstance(n, ast.ImportFrom) and any(a.name == "*" for a in n.names) for n in ast.walk(tree)):
+                  continue
+              all_defs = set(builtins_set)
+              for n in ast.walk(tree):
+                  if isinstance(n, (ast.Import, ast.ImportFrom)):
+                      all_defs.update(a.asname or a.name.split(".")[0] for a in n.names if a.name != "*")
+                  elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                      all_defs.add(n.name)
+                  elif isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store):
+                      all_defs.add(n.id)
+                  elif isinstance(n, ast.ExceptHandler) and n.name:
+                      all_defs.add(n.name)
+                  elif isinstance(n, ast.arg):
+                      all_defs.add(n.arg)
+              for n in ast.walk(tree):
+                  if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load):
+                      assert n.id in all_defs, f"Undefined name {n.id} in {fp}:{n.lineno}"
+          print(f"PASS: Whole-project AST gate clean across {len(py_files)} files.")
+          EOF
+
       - name: Gate 3 - Offline Core Engine Unit Assertions
         run: |
           python - << 'EOF'
