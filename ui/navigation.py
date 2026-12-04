@@ -42,8 +42,6 @@ def resolve_m5_sub_mode(raw_sub: Union[str, int, None]) -> str:
                 return item
         return M5_SUB_ADVANCED_SEARCH
     if isinstance(raw_sub, int) and not isinstance(raw_sub, bool):
-        if raw_sub in _LEGACY_M5_INT_MAP:
-            return _LEGACY_M5_INT_MAP[raw_sub]
         if 0 <= raw_sub < len(M5_SUB_MODES):
             return M5_SUB_MODES[raw_sub]
     return M5_SUB_ADVANCED_SEARCH

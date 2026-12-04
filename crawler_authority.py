@@ -1124,6 +1124,8 @@ def main():
     parser.add_argument("--pages", type=int, default=5, help="憲法法庭採集頁數（每字別頁數上限，預設 5 頁，設為 0 則不限頁數）")
     parser.add_argument("--delay", type=float, default=1.0, help="禮貌延遲秒數（預設 1.0 秒）")
     parser.add_argument("--status", action="store_true", help="顯示目前權威裁判庫最新分類統計")
+    parser.add_argument("--precedents", action="store_true", help="委派執行全量最高法院判例與決議採集 (crawl_all_precedents)")
+    parser.add_argument("--catalog", action="store_true", help="委派執行權威指標判解目錄編纂 (harvest_landmark_precedents)")
 
     args = parser.parse_args()
     crawler = AuthorityCrawler(delay_sec=args.delay)
@@ -1136,6 +1138,16 @@ def main():
         for k, v in st.items():
             print(f"• {k}: {v}")
         print("=" * 60)
+        return
+
+    if args.precedents:
+        from crawl_all_precedents import main as _crawl_prec_main
+        _crawl_prec_main()
+        return
+
+    if args.catalog:
+        from harvest_landmark_precedents import build_precedents_catalog
+        build_precedents_catalog()
         return
 
     if args.purge:

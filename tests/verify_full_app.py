@@ -1775,6 +1775,58 @@ def test_64_zero_nested_expanders_and_v25_p1_fixes():
     assert "雙方婚後淨財產相等，無剩餘財產差額可資分配" in app_txt
 
 
+
+
+def test_65_master_patch_v26_p1_closure():
+    """Patch v26: 驗證大小寫壓縮檔掃描、清除講義殘留、熱搜跳轉同步、QA 審計卡零引用不亮假綠燈、SFT 空白提取與錯誤不吞沒。"""
+    app_txt = (CODE_DIR / "app.py").read_text(encoding="utf-8")
+    assert 'f.suffix.lower() in (".rar", ".7z", ".zip", ".json", ".jsonl")' in app_txt
+    assert 'st.session_state["chosen_eval_lecture_full_text"] = ""' in app_txt
+    assert 'pending_widgets={"ai_query_text_area": active_q}' in app_txt
+    assert 'audit.get("has_unverified_case") or audit.get("has_unverified_statute")' in app_txt
+    assert "本回覆未包含待查核之具體裁判案號或條號引用" in app_txt
+    assert "未能自上傳檔案提取到有效文字" in app_txt
+    assert "模型生成逾時，請確認 API Key 與網路連線。" not in app_txt
+
+
+
+
+def test_66_master_patch_v27_consolidation():
+    """Patch v27: 驗證低風險架構整併（爭點分類樹合併＋相容 shim、app.get_db_path 去重、SFT 共用雜湊與統一 CLI、法規／權威爬蟲統一入口）。"""
+    import core_issues_taxonomy as core_t
+    import comprehensive_issues_taxonomy as comp_t
+    from merge_all_sft_datasets import compute_text_hash
+
+    assert core_t.get_available_domains is comp_t.get_available_domains
+    assert core_t.get_issues is comp_t.get_issues
+    assert len(compute_text_hash("民法第184條")) == 64
+
+    app_txt = (CODE_DIR / "app.py").read_text(encoding="utf-8")
+    assert "from core_issues_taxonomy import (" in app_txt
+    assert "from config import get_db_path as _config_get_db_path" in app_txt
+
+    for fn in ("ingest_exam_banks_to_sft.py", "ingest_academic_resources.py"):
+        assert "from merge_all_sft_datasets import compute_text_hash" in (CODE_DIR / fn).read_text(encoding="utf-8")
+    assert "--ingest-national" in (CODE_DIR / "six_codes_updater.py").read_text(encoding="utf-8")
+    assert "--precedents" in (CODE_DIR / "crawler_authority.py").read_text(encoding="utf-8")
+    assert "--catalog" in (CODE_DIR / "crawler_authority.py").read_text(encoding="utf-8")
+
+
+
+
+def test_67_master_patch_v28_nav_and_export_errors():
+    """Patch v28: 驗證 Mode 5 七子頁整數索引與字串完全對齊（不再誤跳舊 5 頁映射），以及摘要匯出失敗不再假稱產生中。"""
+    from ui.navigation import M5_SUB_MODES, resolve_m5_sub_mode
+
+    for idx, expected in enumerate(M5_SUB_MODES):
+        assert resolve_m5_sub_mode(idx) == expected, f"Index {idx} mapped to {resolve_m5_sub_mode(idx)} instead of {expected}"
+
+    app_txt = (CODE_DIR / "app.py").read_text(encoding="utf-8")
+    assert 'st.session_state["m5_sub_mode_idx"] = m5_active_tab' in app_txt
+    assert 'st.button("📄 Word 產生中"' not in app_txt
+    assert 'st.button("📕 PDF 產生中"' not in app_txt
+
+
 def main() -> int:
     checks: List[Tuple[str, Callable[[], None]]] = [
         ("1. 全專案語法與 Import 完整性", test_1_syntax_and_imports),
@@ -1841,6 +1893,9 @@ def main() -> int:
         ("62. 全專案 AST 未定義名稱與遺失模組永久閘門", test_62_full_project_ast_undefined_names_and_imports),
         ("63. Master Patch v24 17k 深度總檢 P0 全量閉環", test_63_master_patch_v24_deep_audit_p0_closure),
         ("64. 全專案 AST 零嵌套 Expander 與 v25 P1 邏輯加固", test_64_zero_nested_expanders_and_v25_p1_fixes),
+        ("65. Master Patch v26 剩餘 P1 狀態、審計與錯誤顯性化閉環", test_65_master_patch_v26_p1_closure),
+        ("66. Master Patch v27 低風險架構整併與統一 CLI 入口", test_66_master_patch_v27_consolidation),
+        ("67. Master Patch v28 Mode 5 七子頁導航修復與匯出狀態誠實化", test_67_master_patch_v28_nav_and_export_errors),
     ]
 
     print("=" * 74)

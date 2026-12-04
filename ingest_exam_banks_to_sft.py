@@ -41,8 +41,11 @@ MCQ_300_FILE = RAW_EXAMS_DIR / "admin_law_300_mcqs.json"
 EXAMS_CATALOG_FILE = RAW_EXAMS_DIR / "exams_catalog.json"
 OUT_SFT_FILE = TRAINING_DIR / "law_exam_exams_and_mcq_sft.jsonl"
 
-def compute_hash(text: str) -> str:
-    return hashlib.sha256(text.strip().encode("utf-8", errors="ignore")).hexdigest()
+try:
+    from merge_all_sft_datasets import compute_text_hash as compute_hash
+except Exception:
+    def compute_hash(text: str) -> str:
+        return hashlib.sha256(str(text or "").strip().encode("utf-8", errors="ignore")).hexdigest()
 
 def process_300_mcqs() -> List[Dict[str, Any]]:
     """將 300 題司律一試行政法全真試題轉化為選擇題與推理 SFT 樣本"""

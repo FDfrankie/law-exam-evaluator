@@ -384,3 +384,24 @@ def update_law_amendments(law_name: str, force_ai_crawl: bool = False) -> Dict[s
     history.insert(0, log_entry)
     save_amendments_history(history[:50])
     return log_entry
+
+
+def main() -> None:
+    """統一法規同步 CLI 入口（整合 ingest_national_laws 與單法差異比對更新）。"""
+    import argparse
+    parser = argparse.ArgumentParser(description="全國法規資料庫與智慧六法統一同步工具")
+    parser.add_argument("--ingest-national", action="store_true", help="執行全量全國法規資料庫下載入庫 (ingest_national_laws)")
+    parser.add_argument("--law", type=str, default="", help="指定單一法規名稱執行差異比對更新（例如：民法）")
+    args = parser.parse_args()
+    if args.ingest_national:
+        from ingest_national_laws import main as _ingest_nat_main
+        _ingest_nat_main()
+        return
+    if args.law:
+        print(update_law_amendments(args.law))
+        return
+    parser.print_help()
+
+
+if __name__ == "__main__":
+    main()

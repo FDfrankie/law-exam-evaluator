@@ -86,6 +86,11 @@ SYNTHETIC_DATASET_FILES = [
     ("1M Synthetic Template Reasoning SFT", TRAINING_DIR / "law_exam_1m_judicial_reasoning_sft.jsonl", "synthetic_template")
 ]
 
+def compute_text_hash(text: str) -> str:
+    """跨 SFT 管線共用之標準 SHA-256 文字雜湊函式（Patch v27 收斂去重）。"""
+    return hashlib.sha256(str(text or "").strip().encode("utf-8", errors="ignore")).hexdigest()
+
+
 def compute_hash(sample: dict) -> str:
     inst = str(sample.get("instruction") or "")
     inp = str(sample.get("input") or "")
@@ -286,7 +291,20 @@ def build_weighted_dataset(
     return len(final_samples)
 
 if __name__ == "__main__":
-    if "--weighted" in sys.argv:
+    if "--all" in sys.argv:
+        from ingest_exam_banks_to_sft import ingest_all_exams_and_mcqs
+        from ingest_academic_resources import ingest_all_resources
+        ingest_all_exams_and_mcqs()
+        ingest_all_resources()
+        merge_datasets()
+        build_weighted_dataset()
+    elif "--exams" in sys.argv:
+        from ingest_exam_banks_to_sft import ingest_all_exams_and_mcqs
+        ingest_all_exams_and_mcqs()
+    elif "--academic" in sys.argv:
+        from ingest_academic_resources import ingest_all_resources
+        ingest_all_resources()
+    elif "--weighted" in sys.argv:
         build_weighted_dataset()
     else:
         merge_datasets()

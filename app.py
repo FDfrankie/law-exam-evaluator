@@ -784,7 +784,7 @@ except Exception:
 
 try:
 
-    from comprehensive_issues_taxonomy import (
+    from core_issues_taxonomy import (
 
         get_available_domains,
 
@@ -3632,14 +3632,12 @@ def render_judgements_ingest_view():
         queued_files = []
 
         for t_dir in target_ingest_dirs:
-
-            for pattern in ("*.rar", "*.7z", "*.zip", "*.json", "*.jsonl"):
-
-                for f in t_dir.glob(pattern):
-
-                    if not f.name.startswith((".", "~")):
-
+            try:
+                for f in t_dir.iterdir():
+                    if f.is_file() and not f.name.startswith((".", "~")) and f.suffix.lower() in (".rar", ".7z", ".zip", ".json", ".jsonl"):
                         queued_files.append(f)
+            except OSError:
+                continue
 
 
 
@@ -4618,44 +4616,9 @@ def ensure_database_assets() -> bool:
 
 
 def get_db_path() -> str:
-
-    """獲取權威見解與判例資料庫之最優先實體路徑（優先 authority，若無則降級至 exam_core）"""
-
-    base_dir = Path(__file__).resolve().parent
-
-    cands = [
-
-        Path(DATA_DIR) / "judicial_authority.db",
-
-        base_dir / "data" / "judicial_authority.db",
-
-        base_dir.parent / "data" / "judicial_authority.db",
-
-        Path("data/judicial_authority.db"),
-
-        Path(DATA_DIR) / "judicial_exam_core.db",
-
-        base_dir / "data" / "judicial_exam_core.db",
-
-        base_dir.parent / "data" / "judicial_exam_core.db",
-
-        Path(tempfile.gettempdir()) / "judicial_exam_core.db",
-
-    ]
-
-    for c in cands:
-
-        if c.exists() and c.is_file() and c.stat().st_size > 4096:
-
-            return str(c)
-
-    return str(Path(DATA_DIR) / "judicial_authority.db")
-
-
-
-
-
-@st.cache_data(ttl=600)
+    """獲取權威見解與判例資料庫之最優先實體路徑（統一委派 config.get_db_path，消除重複實作）。"""
+    from config import get_db_path as _config_get_db_path
+    return str(_config_get_db_path())
 
 def get_realtime_database_stats() -> dict:
 
@@ -5257,6 +5220,7 @@ elif app_mode == MODE_EVAL or any(k in app_mode for k in ["試卷", "評分", "�
                     st.session_state.rubric_text_content = ""
 
                     st.session_state.imported_from_bank_label = ""
+                    st.session_state["chosen_eval_lecture_full_text"] = ""
 
                     st.rerun()
 
@@ -8996,7 +8960,7 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
         horizontal=True,
         key="m5_sub_module_radio",
     )
-    st.session_state["m5_sub_mode_idx"] = m5_sub_modes.index(m5_active_tab)
+    st.session_state["m5_sub_mode_idx"] = m5_active_tab
 
     st.write("")
 
@@ -10122,6 +10086,7 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                     navigate_to(
                         MODE_SEARCH,
                         sub_mode=M5_SUB_ISSUES,
+                        pending_widgets={"ai_query_text_area": active_q},
                         extra_state={"ai_query_input_text": active_q, "ai_query_auto_exec": True},
                     )
 
@@ -12639,12 +12604,11 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
 
             with c_aud3:
 
-                if audit.get("has_unverified_case"):
-
-                    st.warning("⚠️ 含有未收錄於本機庫之案號，系統已提供司法院官方檢索直連供您即時驗證！")
-
+                if audit.get("has_unverified_case") or audit.get("has_unverified_statute"):
+                    st.warning("⚠️ 含有未收錄於本機庫之裁判案號或法條引用，請透過官方檢索直連即時核對！")
+                elif tot_cases == 0 and tot_stats == 0:
+                    st.info("ℹ️ 本回覆未包含待查核之具體裁判案號或條號引用。")
                 else:
-
                     st.success("🛡️ 實時資料庫真實性核實通過：引用之法條與先例均已由司法院大庫比對無誤！")
 
 
@@ -13948,7 +13912,7 @@ elif app_mode == MODE_SUMMARIZER or any(k in app_mode for k in ["精鍊", "裁�
 
             else:
 
-                st.button("📄 Word 產生中", disabled=True, width="stretch")
+                st.button("📄 Word 暫無法匯出", disabled=True, width="stretch", help="無法建立 Word 檔案，請確認摘要內容非空或稍後重試")
 
         with s_act2_pdf:
 
@@ -13984,7 +13948,7 @@ elif app_mode == MODE_SUMMARIZER or any(k in app_mode for k in ["精鍊", "裁�
 
             else:
 
-                st.button("📕 PDF 產生中", disabled=True, width="stretch")
+                st.button("📕 PDF 暫無法匯出", disabled=True, width="stretch", help="無法建立 PDF 檔案，請確認摘要內容或字型環境")
 
         with s_act3:
 
@@ -15597,17 +15561,19 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
 
                             txt_res, imgs_res = parse_document(up_note_file.getvalue(), up_note_file.name, auto_ocr_handwriting=True)
 
+                            extracted_final = ""
                             if txt_res and len(txt_res.strip()) > 30:
-
-                                st.session_state["sft_extracted_text"] = txt_res.strip()
-
+                                extracted_final = txt_res.strip()
                             elif imgs_res:
+                                extracted_final = (ocr_handwritten_images(imgs_res[:10], prompt_hint="這是一份法學考試讀書筆記，請完整謄錄其體系大綱、法條、實務判決與爭點分析。") or "").strip()
+                            elif txt_res and txt_res.strip():
+                                extracted_final = txt_res.strip()
 
-                                extracted_ocr = ocr_handwritten_images(imgs_res[:10], prompt_hint="這是一份法學考試讀書筆記，請完整謄錄其體系大綱、法條、實務判決與爭點分析。")
-
-                                st.session_state["sft_extracted_text"] = extracted_ocr
-
-                            st.success("✅ 筆記文字提取成功！")
+                            if extracted_final:
+                                st.session_state["sft_extracted_text"] = extracted_final
+                                st.success(f"✅ 筆記文字提取成功（共 {len(extracted_final):,} 字）！")
+                            else:
+                                st.warning("⚠️ 未能自上傳檔案提取到有效文字，請確認檔案非空白掃描檔或改採手動貼上。")
 
                         except Exception as e_up:
 
@@ -15813,23 +15779,12 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
                     full_prompt = prompt_instructions + ("\n\n" + grounding_block if grounding_block else "") + "\n\n【筆記內容如下】：\n" + note_content_text
 
                     from llm_client import generate_content
-                    output_text = ""
-                    try:
-                        output_text = generate_content(full_prompt, temperature=0.2).strip()
-                    except Exception:
-                        output_text = ""
-
-                    
-
+                    output_text = (generate_content(full_prompt, temperature=0.2) or "").strip()
                     if not output_text:
-
-                        output_text = "【提示】：模型生成逾時，請確認 API Key 與網路連線。"
-
-
-
-                    st.session_state["sft_last_distill_result"] = output_text
-
-                    st.session_state["sft_last_distill_mode"] = distill_target_type
+                        st.error("⚠️ 模型未回傳有效提煉內容，請確認 API Key 配額與網路連線後重試。")
+                    else:
+                        st.session_state["sft_last_distill_result"] = output_text
+                        st.session_state["sft_last_distill_mode"] = distill_target_type
 
 
 

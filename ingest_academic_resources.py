@@ -96,8 +96,11 @@ LEGAL_SUBJECT_MAP = {
 # 嚴格排除非法律領域與系統檔案
 EXCLUDE_DIRS = {"近代物理", "DLCV", "training", ".git", ".idea"}
 
-def compute_hash(text: str) -> str:
-    return hashlib.sha256(text.strip().encode("utf-8", errors="ignore")).hexdigest()
+try:
+    from merge_all_sft_datasets import compute_text_hash as compute_hash
+except Exception:
+    def compute_hash(text: str) -> str:
+        return hashlib.sha256(str(text or "").strip().encode("utf-8", errors="ignore")).hexdigest()
 
 def extract_text_from_pdf(pdf_path: Path) -> str:
     """從 PDF 檔擷取完整純文字 (優先使用超高速 C++ pypdfium2，只有在 pdfium 異常時備援 pdfplumber)"""
