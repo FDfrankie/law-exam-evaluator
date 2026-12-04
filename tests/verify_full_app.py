@@ -290,8 +290,12 @@ def test_7_streamlit_apptest_headless():
             assert not any("裁判資料庫擴充與管理" in lbl for lbl in exp_labels)
 
         if mode_label == config.MODE_SFT:
+            adv_tgl = next((t for t in at.toggle if t.key == "tgl_sft_adv_panel"), None)
+            if adv_tgl is not None:
+                adv_tgl.set_value(True).run()
+                assert not at.exception, f"Exception toggling SFT advanced panel: {at.exception}"
             warn_txt = "\n".join(w.value for w in at.warning)
-            assert "鎖定" in warn_txt or "開發者" in warn_txt
+            assert "鎖定" in warn_txt or "開發者" in warn_txt, f"Expected SFT lock warning, got: {warn_txt!r}"
 
         if mode_label == config.MODE_QA:
             hot_btn = next((b for b in at.button if str(b.key or "").startswith("btn_hot_qa_")), None)
@@ -1730,6 +1734,47 @@ def test_63_master_patch_v24_deep_audit_p0_closure():
             assert "unsafe_allow_html=True" in line, f"Missing unsafe_allow_html=True: {line}"
 
 
+
+
+def test_64_zero_nested_expanders_and_v25_p1_fixes():
+    """Patch v25: 全專案 AST 永久鎖定零嵌套 st.expander，並驗證職災互斥、剩餘財產零差額文案、存證信函重生成版本遞增與錯題科目不污染。"""
+    import ast
+
+    def _is_exp(node):
+        for item in node.items:
+            ce = item.context_expr
+            if isinstance(ce, ast.Call) and isinstance(ce.func, ast.Attribute) and ce.func.attr == "expander":
+                return True
+        return False
+
+    nested = []
+    for fp in sorted(CODE_DIR.rglob("*.py")):
+        if "__pycache__" in fp.parts or "archive_legacy" in fp.parts or "tests" in fp.parts:
+            continue
+        tree = ast.parse(fp.read_text(encoding="utf-8", errors="replace"))
+        rel = fp.relative_to(CODE_DIR).as_posix()
+
+        def _walk(n, depth, outer_ln):
+            if isinstance(n, ast.With) and _is_exp(n):
+                if depth >= 1:
+                    nested.append(f"{rel}:L{outer_ln}->L{n.lineno}")
+                for ch in ast.iter_child_nodes(n):
+                    _walk(ch, depth + 1, outer_ln or n.lineno)
+            else:
+                for ch in ast.iter_child_nodes(n):
+                    _walk(ch, depth, outer_ln)
+
+        _walk(tree, 0, None)
+
+    assert not nested, f"Nested st.expander detected (StreamlitAPIException risk): {nested[:10]}"
+
+    app_txt = (CODE_DIR / "app.py").read_text(encoding="utf-8")
+    assert "disability_days=0 if c_occ_death else int(c_occ_dis_days)" in app_txt
+    assert 'st.session_state["qa_notice_rev"] = int(st.session_state.get("qa_notice_rev", 0)) + 1' in app_txt
+    assert 'subject=str(exam_data.get("subject") or q.get("category") or "法學綜合")' in app_txt
+    assert "雙方婚後淨財產相等，無剩餘財產差額可資分配" in app_txt
+
+
 def main() -> int:
     checks: List[Tuple[str, Callable[[], None]]] = [
         ("1. 全專案語法與 Import 完整性", test_1_syntax_and_imports),
@@ -1795,6 +1840,7 @@ def main() -> int:
         ("61. Master Patch v22 P0 import re 與遺失模組引用清理", test_61_master_patch_v22_p0_re_and_no_missing_imports),
         ("62. 全專案 AST 未定義名稱與遺失模組永久閘門", test_62_full_project_ast_undefined_names_and_imports),
         ("63. Master Patch v24 17k 深度總檢 P0 全量閉環", test_63_master_patch_v24_deep_audit_p0_closure),
+        ("64. 全專案 AST 零嵌套 Expander 與 v25 P1 邏輯加固", test_64_zero_nested_expanders_and_v25_p1_fixes),
     ]
 
     print("=" * 74)

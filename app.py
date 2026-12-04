@@ -5478,7 +5478,7 @@ elif app_mode == MODE_EVAL or any(k in app_mode for k in ["試卷", "評分", "�
 
                         st.caption(f"⚡ 本講義已就緒（收錄 **{n_peek['char_count']:,}** 字元法學精華要旨，點擊下方即可立即套用）")
 
-                        with st.expander("👁️ 預覽此講義已提取之爭點與精華摘要", expanded=False):
+                        if st.toggle("👁️ 預覽此講義已提取之爭點與精華摘要", value=False, key="tgl_eval_rubric_preview"):
 
                             st.text_area("講義摘要預覽：", value=n_peek["text"][:2000] + ("..." if len(n_peek["text"]) > 2000 else ""), height=120, disabled=True)
 
@@ -7603,7 +7603,7 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                                         q,
                                         str(u_ch or ""),
                                         str(c_ch),
-                                        subject=str(q.get("category") or exam_data.get("subject") or "法學綜合"),
+                                        subject=str(exam_data.get("subject") or q.get("category") or "法學綜合"),
                                     )
                                 except Exception as e_rec:
                                     logger.warning("Failed to record wrong MCQ: %s", e_rec)
@@ -8360,6 +8360,7 @@ elif app_mode == MODE_BANK or any(k in app_mode for k in ["真題", "題庫"]):
                                             count=3,
                                             notes_content=real_cw_text
                                         )
+                                        _clear_stage1_exam_answers()
                                         st.session_state["stage1_exam_data"] = mcq_res
                                         st.success("一試測驗題生成成功！可至「🎯 模擬命題」模式開始作答。")
                             with cwb3:
@@ -11691,7 +11692,7 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
 
     # 2. 原本那個功能也不錯可以保留 (保留在優雅收合的進階設定與專屬精算工具箱中)
 
-    with st.expander("⚙️ 保留原版進階設定與專用金錢精算工具箱 (領域自選・立場選擇・輸出規格・五大多功能試算機)", expanded=False):
+    if st.toggle("⚙️ 展開進階設定與專用金錢精算工具箱 (領域自選・立場選擇・輸出規格・五大多功能試算機)", value=False, key="tgl_qa_adv_calc_box"):
 
         st.markdown("##### 🎯 諮詢立場與報告規格設定：")
 
@@ -12167,7 +12168,7 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
 
                         monthly_wage=c_occ_wage,
 
-                        disability_days=int(c_occ_dis_days),
+                        disability_days=0 if c_occ_death else int(c_occ_dis_days),
 
                         is_death=c_occ_death,
 
@@ -12181,7 +12182,8 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
 
                 if st.button("📝 帶入上方搜尋欄進行 AI 深度剖析", width="stretch", key="btn_apply_occ_search"):
 
-                    _q_occ = f"勞基法第59條職業災害雇主補償責任案例：勞工原領月工資 NT${c_occ_wage:,.0f} 元，醫療不能工作 {c_occ_incap_m} 個月，醫療費 NT${c_occ_med:,.0f}，勞保失能給付標準 {c_occ_dis_days} 日，勞保局已理賠 NT${c_occ_ins:,.0f}。請依勞基法第59條第1款至第4款及但書抵充規定，精算雇主實質尚須給付之差額與勞資權利義務。"
+                    _occ_status_txt = "勞工不幸罹難死亡（請求喪葬費 5 個月及死亡補償 40 個月）" if c_occ_death else f"勞保失能給付標準 {c_occ_dis_days} 日"
+                    _q_occ = f"勞基法第59條職業災害雇主補償責任案例：勞工原領月工資 NT${c_occ_wage:,.0f} 元，醫療不能工作 {c_occ_incap_m} 個月，醫療費 NT${c_occ_med:,.0f}，{_occ_status_txt}，勞保局已理賠 NT${c_occ_ins:,.0f}。請依勞基法第59條第1款至第4款及但書抵充規定，精算雇主實質尚須給付之差額與勞資權利義務。"
                     st.session_state["current_qa_question_input"] = _q_occ
                     set_pending_widget_value("txt_unified_law_search", _q_occ)
 
@@ -12293,7 +12295,10 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
 
                 mm3.metric("雙方差額", f"NT${mr['difference']:,.0f}")
 
-                st.success(f"⚖️ 分配結論：由 **{mr['giver']}** 給付 **{mr['receiver']}** 剩餘財產差額半數 **NT${mr['transfer_amount']:,.0f}** 元！")
+                if float(mr.get("transfer_amount", 0) or 0) <= 0:
+                    st.info("⚖️ 分配結論：雙方婚後淨財產相等，無剩餘財產差額可資分配（NT$0 元）。")
+                else:
+                    st.success(f"⚖️ 分配結論：由 **{mr['giver']}** 給付 **{mr['receiver']}** 剩餘財產差額半數 **NT${mr['transfer_amount']:,.0f}** 元！")
 
 
 
@@ -12709,6 +12714,7 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
                     )
 
                     st.session_state["qa_generated_notice"] = notice_text
+                    st.session_state["qa_notice_rev"] = int(st.session_state.get("qa_notice_rev", 0)) + 1
 
 
 
@@ -14363,7 +14369,7 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
 
             exp_label = f"📖 【{lname} {ano_disp}】{badge_freq}{badge_amend}{badge_prec}{badge_orders_rulings}{badge_legis}{badge_materials}"
 
-            with st.expander(exp_label, expanded=bool(idx < 2 or art.get("is_latest_amendment"))):
+            if st.toggle(exp_label, value=bool(idx < 2 or art.get("is_latest_amendment")), key=f"tgl_six_art_card_{lname}_{clean_ano_num}_{idx}"):
 
                 if art.get("is_latest_amendment"):
 
@@ -15939,7 +15945,7 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
 
     # 百萬筆 SFT 資料庫與微調管線（摺疊收納至底部）
 
-    with st.expander("🛠️ 進階：法學專業結構化資料調閱與匯出", expanded=False):
+    if st.toggle("🛠️ 進階：法學專業結構化資料調閱與匯出", value=False, key="tgl_sft_adv_panel"):
 
     
 
