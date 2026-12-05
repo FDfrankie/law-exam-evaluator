@@ -198,8 +198,13 @@ def build_corpus():
     print(f"  [完成] 核心司律考科條文庫已儲存: {core_corpus_path} ({len(core_exam_articles)} 條)")
     return len(core_exam_articles)
 
-if __name__ == "__main__":
+def main() -> int:
+    """執行全國法規資料庫下載、解壓、索引建置與司律核心條文庫編譯。"""
     download_and_extract(CH_LAW_URL, "ChLaw")
     download_and_extract(CH_ORDER_URL, "ChOrder")
     inspect_and_index()
-    build_corpus()
+    return build_corpus()
+
+
+if __name__ == "__main__":
+    main()

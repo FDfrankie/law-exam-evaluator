@@ -1827,6 +1827,185 @@ def test_67_master_patch_v28_nav_and_export_errors():
     assert 'st.button("📕 PDF 產生中"' not in app_txt
 
 
+
+def test_68_v29_cross_module_contracts_and_ui_wiring():
+    """驗證 v29 全專案跨模組 import 符號/函式簽章一致性、判決矩陣審級判定與 UI 清除/跳轉接線。"""
+    import ast
+    import sys
+
+    code_root = Path(__file__).resolve().parent.parent
+    py_files = sorted(code_root.rglob("*.py"))
+
+    mod_exports = {}
+    mod_funcs = {}
+    for pf in py_files:
+        rel = pf.relative_to(code_root)
+        if str(rel).startswith("tests"):
+            continue
+        mod_name = ".".join(rel.with_suffix("").parts)
+        tree = ast.parse(pf.read_text(encoding="utf-8", errors="replace"), filename=str(rel))
+        exports = set()
+        funcs = {}
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                exports.add(node.name)
+                args = node.args
+                pos_args = [a.arg for a in args.posonlyargs] + [a.arg for a in args.args]
+                all_kw = set(a.arg for a in args.args) | set(a.arg for a in args.kwonlyargs)
+                funcs[node.name] = (len(pos_args), all_kw, args.vararg is not None, args.kwarg is not None)
+            elif isinstance(node, ast.ClassDef):
+                exports.add(node.name)
+            elif isinstance(node, ast.Assign):
+                for t in node.targets:
+                    if isinstance(t, ast.Name):
+                        exports.add(t.id)
+            elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                exports.add(node.target.id)
+            elif isinstance(node, ast.Import):
+                for a in node.names:
+                    exports.add(a.asname or a.name.split(".")[0])
+            elif isinstance(node, ast.ImportFrom):
+                for a in node.names:
+                    exports.add("*" if a.name == "*" else (a.asname or a.name))
+            elif isinstance(node, (ast.Try, ast.If)):
+                for sub in ast.walk(node):
+                    if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                        exports.add(sub.name)
+                    elif isinstance(sub, ast.Assign):
+                        for t in sub.targets:
+                            if isinstance(t, ast.Name):
+                                exports.add(t.id)
+                    elif isinstance(sub, ast.ImportFrom):
+                        for a in sub.names:
+                            exports.add("*" if a.name == "*" else (a.asname or a.name))
+        mod_exports[mod_name] = exports
+        mod_exports[rel.stem] = exports
+        mod_funcs[mod_name] = funcs
+        mod_funcs[rel.stem] = funcs
+
+    missing_syms = []
+    sig_errors = []
+    for pf in py_files:
+        rel = str(pf.relative_to(code_root))
+        if rel.startswith("tests"):
+            continue
+        tree = ast.parse(pf.read_text(encoding="utf-8", errors="replace"), filename=rel)
+        imp_funcs = {}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module in mod_exports:
+                ex = mod_exports[node.module]
+                for a in node.names:
+                    if a.name != "*":
+                        if "*" not in ex and a.name not in ex:
+                            missing_syms.append(f"{rel}:{node.lineno} from {node.module} import {a.name}")
+                        imp_funcs[a.asname or a.name] = (node.module, a.name)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in imp_funcs:
+                m, fn = imp_funcs[node.func.id]
+                if fn in mod_funcs.get(m, {}):
+                    max_pos, all_kw, has_varargs, has_varkw = mod_funcs[m][fn]
+                    if any(isinstance(a, ast.Starred) for a in node.args) or any(kw.arg is None for kw in node.keywords):
+                        continue
+                    if not has_varargs and len(node.args) > max_pos:
+                        sig_errors.append(f"{rel}:{node.lineno} {m}.{fn} too many pos args ({len(node.args)} > {max_pos})")
+                    if not has_varkw:
+                        for kw in node.keywords:
+                            if kw.arg not in all_kw:
+                                sig_errors.append(f"{rel}:{node.lineno} {m}.{fn} unexpected kwarg '{kw.arg}'")
+
+    assert not missing_syms, f"跨模組 import 不存在符號: {missing_syms}"
+    assert not sig_errors, f"跨模組函式呼叫簽章不符: {sig_errors}"
+
+    if str(code_root) not in sys.path:
+        sys.path.insert(0, str(code_root))
+    import ingest_national_laws
+    assert callable(getattr(ingest_national_laws, "main", None)), "ingest_national_laws.main 必須存在且可呼叫"
+
+    jm_src = (code_root / "views" / "judgment_matrix.py").read_text(encoding="utf-8")
+    assert "infer_disposition_intelligence(raw_body)" in jm_src
+    assert 'disp_info.get("badge")' in jm_src
+    from judicial_appeal_chain import infer_disposition_intelligence
+    disp = infer_disposition_intelligence("最高法院認原判決違背法令，原判決廢棄發回臺灣高等法院更審。")
+    assert disp.get("is_reversal") is True and "廢棄發回" in (disp.get("badge") or "")
+
+    app_src = (code_root / "app.py").read_text(encoding="utf-8")
+    assert 'st.session_state.pop("gen_from_statute_topic"' in app_src
+    for wkey in [
+        'set_pending_widget_value("lb_filter_no_issue_cb", True)',
+        'set_pending_widget_value("cb_lp_filter_no_issue", True)',
+        'set_pending_widget_value("ai_query_text_area", "")',
+        'set_pending_widget_value("txt_input_issue_doctrine_topic", "")',
+    ]:
+        assert wkey in app_src, f"缺少清除 widget key 呼叫: {wkey}"
+
+
+def test_69_v30_all_sqlite_connects_have_timeout():
+    """驗證全專案所有非測試模組之 sqlite3.connect() 皆已顯式設定 timeout，防止併發鎖庫。"""
+    import ast
+
+    code_root = Path(__file__).resolve().parent.parent
+    missing_timeout = []
+    for pf in sorted(code_root.rglob("*.py")):
+        rel = str(pf.relative_to(code_root))
+        if rel.startswith("tests"):
+            continue
+        tree = ast.parse(pf.read_text(encoding="utf-8", errors="replace"), filename=rel)
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "connect"
+                and isinstance(node.func.value, ast.Name)
+                and node.func.value.id == "sqlite3"
+            ):
+                if not any(kw.arg == "timeout" for kw in node.keywords):
+                    missing_timeout.append(f"{rel}:{node.lineno}")
+    assert not missing_timeout, f"發現未設 timeout 的 sqlite3.connect(): {missing_timeout}"
+
+
+
+def test_70_p29_multi_tenant_perf_and_wiring():
+    """驗證 P29 雲端多租戶隔離、N+1 全文快取、行政命令/擬答狀態持久化、子庫參數接線與雜湊統一。"""
+    import inspect
+    import sys
+
+    code_root = Path(__file__).resolve().parent.parent
+    if str(code_root) not in sys.path:
+        sys.path.insert(0, str(code_root))
+
+    # 1. exam_bank_crawler.ocr_exam_by_id 支援 persist=False 隔離
+    from exam_bank_crawler import LawExamBankCrawler
+    sig_ocr = inspect.signature(LawExamBankCrawler.ocr_exam_by_id)
+    assert "persist" in sig_ocr.parameters and sig_ocr.parameters["persist"].default is True
+
+    # 2. export_exam_core_database 支援 filter_substantive_issue / prioritize_high_courts
+    from export_exam_core_db import export_exam_core_database
+    sig_exp = inspect.signature(export_exam_core_database)
+    assert "filter_substantive_issue" in sig_exp.parameters
+    assert "prioritize_high_courts" in sig_exp.parameters
+
+    # 3. ingest_user_notes_to_sft.compute_hash 與 merge_all_sft_datasets.compute_text_hash 一致
+    from ingest_user_notes_to_sft import compute_hash
+    from merge_all_sft_datasets import compute_text_hash
+    assert compute_hash("  民法第184條  ") == compute_text_hash("  民法第184條  ")
+
+    # 4. app.py 多租戶、快取、狀態持久化與接線檢查
+    app_src = (code_root / "app.py").read_text(encoding="utf-8")
+    for needle in [
+        "def _cached_get_full_text(",
+        "def _cached_get_order_details(",
+        "_max_q_cap = 100 if is_developer() else 15",
+        '"guest_wrong_mcqs"',
+        "crawler.ocr_exam_by_id(e_id, persist=is_developer())",
+        "bank_tab1_model_ans_",
+        "bank_tab3_model_ans_",
+        '"ao_last_results"',
+        "filter_substantive_issue=opt_filter_issue",
+        "prioritize_high_courts=opt_include_high",
+    ]:
+        assert needle in app_src, f"app.py 缺少 P29 必備修補標記: {needle}"
+
+
 def main() -> int:
     checks: List[Tuple[str, Callable[[], None]]] = [
         ("1. 全專案語法與 Import 完整性", test_1_syntax_and_imports),
@@ -1896,6 +2075,9 @@ def main() -> int:
         ("65. Master Patch v26 剩餘 P1 狀態、審計與錯誤顯性化閉環", test_65_master_patch_v26_p1_closure),
         ("66. Master Patch v27 低風險架構整併與統一 CLI 入口", test_66_master_patch_v27_consolidation),
         ("67. Master Patch v28 Mode 5 七子頁導航修復與匯出狀態誠實化", test_67_master_patch_v28_nav_and_export_errors),
+        ("68. Master Patch v29 跨模組符號與簽章靜態閘門、判決矩陣與 UI 接線", test_68_v29_cross_module_contracts_and_ui_wiring),
+        ("69. Master Patch v30 全專案 SQLite 連線逾時防護閘門", test_69_v30_all_sqlite_connects_have_timeout),
+        ("70. Master Patch P29 雲端多租戶隔離、熱路徑快取與 UI 持久化全閉環", test_70_p29_multi_tenant_perf_and_wiring),
     ]
 
     print("=" * 74)

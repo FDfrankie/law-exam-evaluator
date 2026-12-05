@@ -943,6 +943,29 @@ from import_judicial_opendata import (
 
 # 全局 SQLite 百萬大庫單例（嚴格由 @st.cache_resource 管理，清除快取後即重新初始化）
 @st.cache_resource
+@st.cache_data(ttl=300, show_spinner=False)
+def _cached_get_full_text(case_id: str, shard_key: str = "") -> str:
+    """快取單一裁判全文查詢，避免 MODE_SEARCH 單次 rerun 重複觸發 N+1 SQLite 讀取。"""
+    if not case_id:
+        return ""
+    try:
+        return get_million_db_engine().get_full_text(case_id, shard_key) or ""
+    except Exception:
+        return ""
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def _cached_get_order_details(order_name: str) -> dict:
+    """快取行政法規命令全文詳情，避免分頁與篩選互動時重複查詢 20 筆命令。"""
+    if not order_name:
+        return {}
+    try:
+        res = get_cross_reference_engine().get_order_details(order_name)
+        return res if isinstance(res, dict) else {}
+    except Exception:
+        return {}
+
+
 def get_million_db_engine():
     try:
         return MillionJudgmentsSQLiteEngine()
@@ -2500,7 +2523,7 @@ def render_lawsource_judgment_card(case_info: dict, key_prefix: str = "ljc"):
 
         try:
 
-            full_txt_stream = get_million_db_engine().get_full_text(case_id, case_info.get("shard_key", ""))
+            full_txt_stream = _cached_get_full_text(case_id, case_info.get("shard_key", ""))
 
             if full_txt_stream:
 
@@ -4428,7 +4451,11 @@ def render_judgements_ingest_view():
 
                         verbose=False,
 
-                        gzip_output=True
+                        gzip_output=True,
+
+                        filter_substantive_issue=opt_filter_issue,
+
+                        prioritize_high_courts=opt_include_high,
 
                     )
 
@@ -6011,6 +6038,16 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
 
 
 
+                    _pending_statute_topic = str(st.session_state.pop("gen_from_statute_topic", "") or "").strip()
+                    if _pending_statute_topic:
+                        st.session_state[f"txt_custom_scope_{subject}"] = _pending_statute_topic
+                        _adhoc_key = f"adhoc_topics_list_{subject}"
+                        _adhoc_cur = list(st.session_state.get(_adhoc_key, []))
+                        if _pending_statute_topic not in _adhoc_cur:
+                            _adhoc_cur.append(_pending_statute_topic)
+                        st.session_state[_adhoc_key] = _adhoc_cur
+                        st.info(f"📌 已從智慧六法帶入命題法條焦點：**{_pending_statute_topic}**（已自動加入自訂考點與客製化範圍）")
+
                     custom_scope_input = st.text_input(
 
                         "指定客製化範圍明細：",
@@ -6799,7 +6836,10 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
 
                     if q_count_option == "自訂題數":
 
-                        q_count = st.number_input("請輸入自訂題數 (1~100 題)：", min_value=1, max_value=100, value=10, key="ai_custom_q_count")
+                        _max_q_cap = 100 if is_developer() else 15
+                        q_count = st.number_input(f"請輸入自訂題數 (1~{_max_q_cap} 題)：", min_value=1, max_value=_max_q_cap, value=min(10, _max_q_cap), key="ai_custom_q_count")
+                        if not is_developer():
+                            st.caption("ℹ️ 雲端訪客模式單次上限 15 題；開發者模式開放最高 100 題。")
 
                     else:
 
@@ -7562,15 +7602,19 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                         elif c_ch:
                             cat_stats[c]["missed"].append(q.get("question_no"))
                             if should_record_wrongs:
-                                try:
-                                    record_wrong_mcq(
-                                        q,
-                                        str(u_ch or ""),
-                                        str(c_ch),
-                                        subject=str(exam_data.get("subject") or q.get("category") or "法學綜合"),
-                                    )
-                                except Exception as e_rec:
-                                    logger.warning("Failed to record wrong MCQ: %s", e_rec)
+                                if is_developer():
+                                    try:
+                                        record_wrong_mcq(
+                                            q,
+                                            str(u_ch or ""),
+                                            str(c_ch),
+                                            subject=str(exam_data.get("subject") or q.get("category") or "法學綜合"),
+                                        )
+                                    except Exception as e_rec:
+                                        logger.warning("Failed to record wrong MCQ: %s", e_rec)
+                                else:
+                                    _gw = st.session_state.setdefault("guest_wrong_mcqs", [])
+                                    _gw.append({"question": q, "user_choice": str(u_ch or ""), "correct": str(c_ch)})
                     if should_record_wrongs:
                         st.session_state["stage1_wrong_recorded_sig"] = exam_sig
 
@@ -8137,7 +8181,7 @@ elif app_mode == MODE_BANK or any(k in app_mode for k in ["真題", "題庫"]):
 
                             with st.spinner("正在使用 Gemini 多模態模型進行試卷高精確辨識..."):
 
-                                ocr_res = crawler.ocr_exam_by_id(e_id)
+                                ocr_res = crawler.ocr_exam_by_id(e_id, persist=is_developer())
 
                                 if ocr_res:
 
@@ -8156,7 +8200,7 @@ elif app_mode == MODE_BANK or any(k in app_mode for k in ["真題", "題庫"]):
                             final_q = text
                             if "[試題掃描檔" in final_q or len(final_q.strip()) < 100:
                                 with st.spinner("正在自動轉錄試卷完整題目文字..."):
-                                    ocr_text = crawler.ocr_exam_by_id(e_id)
+                                    ocr_text = crawler.ocr_exam_by_id(e_id, persist=is_developer())
                                     if ocr_text:
                                         final_q = ocr_text
 
@@ -8174,11 +8218,13 @@ elif app_mode == MODE_BANK or any(k in app_mode for k in ["真題", "題庫"]):
 
                                 gen = LawExamGenerator()
 
-                                model_ans = gen.generate_model_answer(question=text, subject=subj)
+                                st.session_state[f"bank_tab1_model_ans_{e_id}"] = gen.generate_model_answer(question=text, subject=subj)
 
-                                st.markdown("### 🏆 示範擬答全文：")
+                        if st.session_state.get(f"bank_tab1_model_ans_{e_id}"):
 
-                                st.markdown(model_ans)
+                            st.markdown("### 🏆 示範擬答全文：")
+
+                            st.markdown(st.session_state[f"bank_tab1_model_ans_{e_id}"])
 
 
 
@@ -8407,9 +8453,10 @@ elif app_mode == MODE_BANK or any(k in app_mode for k in ["真題", "題庫"]):
                             with st.spinner("正在讀取試題並生成二試高分 IRAC 示範擬答..."):
                                 q_txt = read_note_text(m3_q["path"], max_pages=10, auto_ocr=True)
                                 gen = LawExamGenerator()
-                                model_ans = gen.generate_model_answer(question=q_txt or m3_q_fn, subject=m3_q["subject"])
-                                st.markdown("##### 🏆 閱卷高分示範擬答：")
-                                st.markdown(model_ans)
+                                st.session_state[f"bank_tab3_model_ans_{m3_q_idx}"] = gen.generate_model_answer(question=q_txt or m3_q_fn, subject=m3_q["subject"])
+                        if st.session_state.get(f"bank_tab3_model_ans_{m3_q_idx}"):
+                            st.markdown("##### 🏆 閱卷高分示範擬答：")
+                            st.markdown(st.session_state[f"bank_tab3_model_ans_{m3_q_idx}"])
 
                     with c_m3_b3:
                         if st.button(f"🔍 帶入法學檢索樞紐剖析爭點", key=f"btn_m3_query_{m3_q_idx}", width="stretch"):
@@ -9122,7 +9169,8 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
 
             if st.button("✖️ 清除檢索條件", width="stretch", key="btn_clear_lb_all"):
 
-                for k in ["lb_court_system", "lb_input_year", "lb_sel_jword", "lb_input_word", "lb_input_num", "lb_input_cause", "lb_input_opinion", "lb_input_arg", "lb_input_statute", "lb_select_time_filter", "lb_time_filter", "adv_prec_search_results", "lb_did_search", "lb_filter_no_issue"]:
+                set_pending_widget_value("lb_filter_no_issue_cb", True)
+                for k in ["lb_court_system", "lb_input_year", "lb_sel_jword", "lb_input_word", "lb_input_num", "lb_input_cause", "lb_input_opinion", "lb_input_arg", "lb_input_statute", "lb_select_time_filter", "lb_time_filter", "adv_prec_search_results", "lb_did_search", "lb_filter_no_issue", "lb_filter_no_issue_cb"]:
 
                     st.session_state.pop(k, None)
 
@@ -9389,7 +9437,7 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
 
                                 try:
 
-                                    full_txt = get_million_db_engine().get_full_text(c_id, r.get("shard_key", ""))
+                                    full_txt = _cached_get_full_text(c_id, r.get("shard_key", ""))
 
                                 except Exception:
 
@@ -9783,6 +9831,8 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                 st.session_state.pop("lp_select_time_filter", None)
                 st.session_state.pop("lp_time_filter", None)
                 st.session_state.pop("lp_filter_no_issue", None)
+                st.session_state.pop("cb_lp_filter_no_issue", None)
+                set_pending_widget_value("cb_lp_filter_no_issue", True)
                 st.rerun()
 
 
@@ -9979,7 +10029,7 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
 
                                 try:
 
-                                    full_txt = get_million_db_engine().get_full_text(c_id, mc.get("shard_key", ""))
+                                    full_txt = _cached_get_full_text(c_id, mc.get("shard_key", ""))
 
                                 except Exception:
 
@@ -10574,7 +10624,7 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
 
 
 
-        if btn_ao_search or ao_kw.strip():
+        if btn_ao_search or (ao_kw.strip() and st.session_state.get("_ao_last_query_sig") != (ao_kw.strip(), sel_ao_min)):
 
             filter_cat = "" if sel_ao_min == "全部機關" else sel_ao_min
 
@@ -10584,7 +10634,7 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
 
                     cre_engine = get_cross_reference_engine()
 
-                    ao_results = cre_engine.search_administrative_orders(
+                    _ao_fetched = cre_engine.search_administrative_orders(
 
                         query=ao_kw.strip() or "準則",
 
@@ -10594,11 +10644,19 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
 
                     )
 
+                    st.session_state["ao_last_results"] = _ao_fetched
+
+                    st.session_state["_ao_last_query_sig"] = (ao_kw.strip(), sel_ao_min)
+
                 except Exception as aoe:
 
                     st.error(f"行政法規檢索失敗: {aoe}")
 
-                    ao_results = []
+                    st.session_state["ao_last_results"] = []
+
+        if "ao_last_results" in st.session_state:
+
+            ao_results = st.session_state["ao_last_results"]
 
 
 
@@ -10622,7 +10680,7 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
 
                             st.link_button("🌐 全國法規資料庫官方條文正本", ao['url'])
 
-                        full_order = cre_engine.get_order_details(ao['name'])
+                        full_order = _cached_get_order_details(ao['name'])
 
                         if full_order and full_order.get("LawArticles"):
 
@@ -10816,6 +10874,7 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
             if st.button("✖️ 清除爭點條件", width="stretch", key="btn_clear_ai_query"):
 
                 st.session_state["ai_query_input_text"] = ""
+                set_pending_widget_value("ai_query_text_area", "")
 
                 st.session_state.pop("ai_query_result", None)
 
@@ -11181,6 +11240,7 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                     st.session_state.pop("issue_doctrine_analysis_res", None)
 
                     st.session_state["distinguish_issue_topic"] = ""
+                    set_pending_widget_value("txt_input_issue_doctrine_topic", "")
 
                     st.rerun()
 

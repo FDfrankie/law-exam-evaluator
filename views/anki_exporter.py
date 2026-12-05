@@ -152,7 +152,7 @@ def build_anki_apkg(
 
     with tempfile.TemporaryDirectory() as td:
         db_path = Path(td) / "collection.anki2"
-        conn = sqlite3.connect(str(db_path))
+        conn = sqlite3.connect(str(db_path), timeout=30.0)
         try:
             conn.executescript(
                 """

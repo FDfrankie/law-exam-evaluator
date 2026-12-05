@@ -83,8 +83,8 @@ class JudgmentSummarizer:
                 self.cache_db_path.parent.mkdir(parents=True, exist_ok=True)
             except (FileExistsError, OSError):
                 pass
-            conn = sqlite3.connect(str(self.cache_db_path), timeout=15.0)
-            conn.execute('PRAGMA busy_timeout=15000')
+            conn = sqlite3.connect(str(self.cache_db_path), timeout=30.0)
+            conn.execute("PRAGMA busy_timeout=30000")
             self._ensure_cache_schema(conn)
             conn.commit()
         except Exception as exc:
@@ -102,8 +102,8 @@ class JudgmentSummarizer:
         conn = None
         try:
             uri = f"{self.cache_db_path.resolve().as_uri()}?mode=ro"
-            conn = sqlite3.connect(uri, uri=True, timeout=15.0)
-            conn.execute('PRAGMA busy_timeout=15000')
+            conn = sqlite3.connect(uri, uri=True, timeout=30.0)
+            conn.execute("PRAGMA busy_timeout=30000")
             conn.row_factory = sqlite3.Row
             row = conn.execute(
                 "SELECT summary_json FROM judgment_summaries WHERE hash_key = ?",
@@ -138,8 +138,8 @@ class JudgmentSummarizer:
                 if k not in ("docx_bytes", "pdf_bytes")
             }
             payload = json.dumps(cacheable, ensure_ascii=False)
-            conn = sqlite3.connect(str(self.cache_db_path), timeout=15.0)
-            conn.execute('PRAGMA busy_timeout=15000')
+            conn = sqlite3.connect(str(self.cache_db_path), timeout=30.0)
+            conn.execute("PRAGMA busy_timeout=30000")
             self._ensure_cache_schema(conn)
             conn.execute(
                 "INSERT OR REPLACE INTO judgment_summaries (hash_key, case_id, court, date, summary_json) VALUES (?, ?, ?, ?, ?)",

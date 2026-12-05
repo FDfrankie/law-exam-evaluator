@@ -296,6 +296,8 @@ def export_exam_core_database(
     dry_run: bool = False,
     verbose: bool = True,
     gzip_output: bool = False,
+    filter_substantive_issue: bool = True,
+    prioritize_high_courts: bool = True,
 ) -> Path:
     base_data = Path(DATA_DIR)
     total_db = _resolve_total_db(total_db_path)
@@ -321,6 +323,7 @@ def export_exam_core_database(
             print(f"[*] 權威判例母庫   : {auth_db} ({auth_db.stat().st_size / (1024*1024):.1f} MB)")
         print(f"[*] 輸出目標子庫   : {output_path}")
         print(f"[*] 裁判精萃上限   : {target_cap:,} 筆 (含全量釋字、憲判、大法庭與經典判例)")
+        print(f"[*] 實質爭點過濾   : {filter_substantive_issue} ｜ 高院/最高院優先: {prioritize_high_courts}")
         if dry_run:
             print("[*] 模式           : 【乾跑統計 (Dry Run)，不實際寫入磁碟】")
         print("=================================================================\n")

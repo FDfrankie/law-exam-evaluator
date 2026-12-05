@@ -120,7 +120,7 @@ class LawExamBankCrawler:
             return extracted
         return "[試題掃描檔，支援在線以 AI 視覺模型即時轉錄解析]"
 
-    def ocr_exam_by_id(self, exam_id: str) -> Optional[str]:
+    def ocr_exam_by_id(self, exam_id: str, persist: bool = True) -> Optional[str]:
         """依據 exam_id 透過統一 doc_parser 對該試題 PDF 進行高精確多模態辨識"""
         item = next((x for x in self.catalog if x.get("exam_id") == exam_id), None)
         if not item:
@@ -138,9 +138,10 @@ class LawExamBankCrawler:
                 text, _ = parse_document(pdf_bytes, pdf_path.name, auto_ocr_handwriting=True)
                 clean_text = (text or "").strip()
                 if clean_text and not clean_text.startswith("[提示]"):
-                    item["exam_text"] = clean_text
-                    self._save_catalog()
-                    return item["exam_text"]
+                    if persist:
+                        item["exam_text"] = clean_text
+                        self._save_catalog()
+                    return clean_text
                 return clean_text or item.get("exam_text", "")
             except Exception as e:
                 print(f"  [警示] 試題 doc_parser OCR 失敗: {e}")
@@ -158,9 +159,11 @@ class LawExamBankCrawler:
                     return item.get("exam_text", "")
                 res_txt = ocr_handwritten_images(images, prompt_hint=f"試題：{item.get('subject', '')}")
                 if res_txt and not res_txt.startswith("["):
-                    item["exam_text"] = res_txt.strip()
-                    self._save_catalog()
-                    return item["exam_text"]
+                    cleaned_ocr = res_txt.strip()
+                    if persist:
+                        item["exam_text"] = cleaned_ocr
+                        self._save_catalog()
+                    return cleaned_ocr
             except Exception as e:
                 print(f"  [警示] 試題 OCR 失敗: {e}")
         return None

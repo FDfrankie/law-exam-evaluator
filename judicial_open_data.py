@@ -71,7 +71,7 @@ def _safe_replace(src: Path, dst: Path) -> None:
 
 def open_manifest() -> sqlite3.Connection:
     _safe_mkdir(RAW_DATA_DIR)
-    connection = sqlite3.connect(MANIFEST_PATH)
+    connection = sqlite3.connect(MANIFEST_PATH, timeout=30.0)
     connection.execute(
         """
         CREATE TABLE IF NOT EXISTS resources (

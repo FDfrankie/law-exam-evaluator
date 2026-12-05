@@ -81,11 +81,7 @@ def build_judgment_matrix_df(judgments: List[Dict[str, Any]], use_llm: bool = Fa
         disp_info = {}
         if infer_disposition_intelligence is not None:
             try:
-                disp_info = infer_disposition_intelligence(
-                    str(j.get("case_type") or ""),
-                    raw_body[:300],
-                    raw_body,
-                ) or {}
+                disp_info = infer_disposition_intelligence(raw_body) or {}
             except Exception:
                 disp_info = {}
 
@@ -94,7 +90,13 @@ def build_judgment_matrix_df(judgments: List[Dict[str, Any]], use_llm: bool = Fa
         laws = _format_laws(j.get("laws_cited") or j.get("cited_laws"))
         stance = _clean_text(llm_row.get("stance") or raw_body[:150] or "—", 160)
         result_col = _clean_text(
-            disp_info.get("conclusion_label") or disp_info.get("outcome") or j.get("ruling") or j.get("status") or "參見裁判主文",
+            disp_info.get("badge")
+            or disp_info.get("disposition")
+            or disp_info.get("conclusion_label")
+            or disp_info.get("outcome")
+            or j.get("ruling")
+            or j.get("status")
+            or "參見裁判主文",
             100,
         )
         exam_tip = _clean_text(

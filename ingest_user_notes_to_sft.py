@@ -129,7 +129,12 @@ def get_chapter_sort_key(file_path: Path) -> tuple:
     return (2, 999, name)
 
 def compute_hash(text: str) -> str:
-    return hashlib.sha256(text.strip().encode("utf-8", errors="ignore")).hexdigest()
+    """委派至 merge_all_sft_datasets.compute_text_hash 確保全專案雜湊演算法單一真源。"""
+    try:
+        from merge_all_sft_datasets import compute_text_hash
+        return compute_text_hash(text)
+    except Exception:
+        return hashlib.sha256(str(text or "").strip().encode("utf-8", errors="ignore")).hexdigest()
 
 def classify_resource_file(full_path: Path, resources_dir: Path):
     """
