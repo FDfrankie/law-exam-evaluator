@@ -1,209 +1,253 @@
-"""Global CSS theme & reading ergonomics helpers for Streamlit UI."""
+"""Global CSS theme & reading ergonomics helpers for Streamlit UI.
+
+Design System: Editorial Legal Research Platform (Lawsnote / Westlaw / Archival Print).
+Strictly flat surfaces, serif headings, restrained judicial navy (#1B365D) and burgundy seal (#8B2635).
+No gradients, no neon shadows, no hover-bounce animations.
+"""
 
 from typing import Optional
 import streamlit as st
 
 _GLOBAL_CSS = """
 <style>
-/* Modern Judicial / Scholarly Theme */
+@import url('https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;600;700&family=Noto+Serif+TC:wght@600;700&display=swap');
+
+:root {
+    --paper-bg: #FAF9F6;
+    --surface-bg: #FFFFFF;
+    --subtle-bg: #F2EFE9;
+    --ink-primary: #1C1F24;
+    --ink-secondary: #5A6270;
+    --ink-muted: #7B828E;
+    --navy-accent: #1B365D;
+    --navy-hover: #132847;
+    --seal-accent: #8B2635;
+    --hairline: #E4E0D8;
+    --border-strong: #CFC9BE;
+}
+
+/* Base Typography & Paper Canvas */
 html, body, [class*="css"] {
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans TC", "PingFang SC", "Microsoft JhengHei", Roboto, sans-serif;
-    color: var(--text-color, #1e293b);
+    font-family: "Noto Sans TC", -apple-system, BlinkMacSystemFont, "Microsoft JhengHei", sans-serif;
+    color: var(--ink-primary);
+    -webkit-font-smoothing: antialiased;
 }
 
-/* Page container breathing room */
+h1, h2, h3, .editorial-serif {
+    font-family: "Noto Serif TC", Georgia, "PMingLiU", serif !important;
+    color: var(--ink-primary) !important;
+    letter-spacing: 0.01em;
+}
+
+/* Page Container Breathing Room */
 .block-container {
-    padding-top: 2rem !important;
+    padding-top: 1.75rem !important;
     padding-bottom: 3.5rem !important;
-    max-width: 1400px;
+    max-width: 1320px;
 }
 
-/* Metrics & Stat Cards */
+/* Flat Archival Metric Cards */
 div[data-testid="stMetric"] {
-    background: #ffffff;
-    border: 1px solid #e2e8f0;
-    border-radius: 12px;
-    padding: 14px 18px;
-    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.05);
-    transition: transform 0.15s ease, box-shadow 0.15s ease;
-}
-div[data-testid="stMetric"]:hover {
-    transform: translateY(-2px);
-    box-shadow: 0 6px 18px rgba(15, 23, 42, 0.08);
-    border-color: #cbd5e1;
+    background: var(--surface-bg);
+    border: 1px solid var(--hairline);
+    border-top: 2px solid var(--navy-accent);
+    border-radius: 4px;
+    padding: 14px 16px;
+    box-shadow: none;
 }
 div[data-testid="stMetricLabel"] {
-    font-size: 0.90rem !important;
-    color: #475569 !important;
-    font-weight: 600 !important;
+    font-size: 0.84rem !important;
+    color: var(--ink-secondary) !important;
+    font-weight: 500 !important;
+    letter-spacing: 0.02em;
 }
 div[data-testid="stMetricValue"] {
-    font-size: 1.6rem !important;
-    color: #1e3a8a !important;
+    font-size: 1.55rem !important;
+    color: var(--ink-primary) !important;
     font-weight: 700 !important;
+    font-variant-numeric: tabular-nums;
 }
 
-/* Modern Tabs */
+/* Editorial Underline Tabs */
 .stTabs [data-baseweb="tab-list"] {
-    gap: 10px;
-    border-bottom: 2px solid #e2e8f0;
-    padding-bottom: 4px;
+    gap: 4px;
+    border-bottom: 1px solid var(--hairline);
+    padding-bottom: 0;
 }
 .stTabs [data-baseweb="tab"] {
-    border-radius: 8px 8px 0 0;
-    padding: 10px 20px;
-    font-size: 1.0rem;
-    font-weight: 600;
-    color: #64748b;
+    border-radius: 0;
+    padding: 9px 16px;
+    font-size: 0.94rem;
+    font-weight: 500;
+    color: var(--ink-secondary);
     background-color: transparent;
-    transition: all 0.2s ease;
+    border-bottom: 2px solid transparent;
+}
+.stTabs [data-baseweb="tab"]:hover {
+    color: var(--ink-primary);
 }
 .stTabs [aria-selected="true"] {
-    color: #1d4ed8 !important;
-    border-bottom: 3px solid #1d4ed8 !important;
-    background-color: rgba(29, 78, 216, 0.05) !important;
+    color: var(--navy-accent) !important;
+    font-weight: 600 !important;
+    border-bottom: 2px solid var(--navy-accent) !important;
+    background-color: transparent !important;
 }
 
-/* Expanders */
+/* Clean Hairline Expanders */
 .streamlit-expanderHeader {
     font-weight: 600 !important;
-    font-size: 0.98rem !important;
-    border-radius: 8px !important;
+    font-size: 0.94rem !important;
+    color: var(--ink-primary) !important;
+    border-radius: 4px !important;
 }
 div[data-testid="stExpander"] {
-    border: 1px solid #e2e8f0 !important;
-    border-radius: 10px !important;
-    box-shadow: 0 1px 3px rgba(0,0,0,0.03);
-    margin-bottom: 12px;
+    background: var(--surface-bg);
+    border: 1px solid var(--hairline) !important;
+    border-radius: 4px !important;
+    box-shadow: none !important;
+    margin-bottom: 10px;
 }
 
-/* Buttons */
+/* Tactile Flat Buttons */
 .stButton > button {
-    border-radius: 8px;
-    font-weight: 600;
-    padding: 0.5rem 1.2rem;
-    transition: all 0.15s ease-in-out;
+    border-radius: 4px !important;
+    font-weight: 500 !important;
+    padding: 0.46rem 1.05rem !important;
+    box-shadow: none !important;
+    transition: background-color 0.12s ease, border-color 0.12s ease !important;
 }
 .stButton > button[kind="primary"] {
-    background: linear-gradient(135deg, #1e3a8a 0%, #2563eb 100%) !important;
-    border: none !important;
-    box-shadow: 0 2px 4px rgba(37, 99, 235, 0.25);
+    background-color: var(--navy-accent) !important;
+    color: #FFFFFF !important;
+    border: 1px solid var(--navy-accent) !important;
 }
 .stButton > button[kind="primary"]:hover {
-    box-shadow: 0 4px 12px rgba(37, 99, 235, 0.4);
-    transform: translateY(-1px);
+    background-color: var(--navy-hover) !important;
+    border-color: var(--navy-hover) !important;
+}
+.stButton > button[kind="secondary"] {
+    background-color: var(--surface-bg) !important;
+    color: var(--ink-primary) !important;
+    border: 1px solid var(--border-strong) !important;
+}
+.stButton > button[kind="secondary"]:hover {
+    background-color: var(--subtle-bg) !important;
+    border-color: var(--navy-accent) !important;
 }
 
-/* Sidebar Nav Slots / Fields (一個欄位一個欄位設計，徹底杜絕 ● 圓點) */
+/* Sidebar Editorial Rail Navigation (Left Accent Bar, Zero Gradients) */
+section[data-testid="stSidebar"] {
+    background-color: var(--subtle-bg) !important;
+    border-right: 1px solid var(--hairline) !important;
+}
 div[data-testid="stSidebar"] div.stButton > button {
     text-align: left !important;
     justify-content: flex-start !important;
-    border-radius: 9px !important;
-    padding: 8px 13px !important;
-    font-size: 0.94rem !important;
-    font-weight: 550 !important;
-    transition: all 0.16s ease-in-out !important;
-    margin-bottom: 4px !important;
+    border-radius: 3px !important;
+    padding: 7px 11px !important;
+    font-size: 0.90rem !important;
+    font-weight: 500 !important;
+    margin-bottom: 2px !important;
     width: 100% !important;
-}
-div[data-testid="stSidebar"] div.stButton > button:hover {
-    transform: translateX(3px) !important;
-    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08) !important;
+    box-shadow: none !important;
 }
 div[data-testid="stSidebar"] div.stButton > button[kind="primary"],
 div[data-testid="stSidebar"] div.stButton > button[data-testid="baseButton-primary"] {
-    background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 60%, #2563eb 100%) !important;
-    color: #ffffff !important;
-    border: 1px solid #3b82f6 !important;
+    background-color: #E7E2D8 !important;
+    color: var(--navy-accent) !important;
+    border: 1px solid var(--hairline) !important;
+    border-left: 3px solid var(--navy-accent) !important;
     font-weight: 700 !important;
-    box-shadow: 0 4px 12px rgba(30, 58, 138, 0.28) !important;
 }
 div[data-testid="stSidebar"] div.stButton > button[kind="secondary"],
 div[data-testid="stSidebar"] div.stButton > button[data-testid="baseButton-secondary"] {
-    background: #ffffff !important;
-    border: 1px solid #e2e8f0 !important;
-    color: #334155 !important;
+    background-color: transparent !important;
+    border: 1px solid transparent !important;
+    color: var(--ink-primary) !important;
 }
 div[data-testid="stSidebar"] div.stButton > button[kind="secondary"]:hover,
 div[data-testid="stSidebar"] div.stButton > button[data-testid="baseButton-secondary"]:hover {
-    background: #f1f5f9 !important;
-    border-color: #cbd5e1 !important;
-    color: #0f172a !important;
+    background-color: rgba(27, 54, 93, 0.06) !important;
+    color: var(--navy-accent) !important;
 }
 
-/* Horizontal Radio Button Pills (去圓點膠囊化) */
+/* Horizontal Segmented Radio (Sharp Archival Control) */
 div[data-testid="stRadio"] > div[role="radiogroup"][aria-orientation="horizontal"] > label > div:first-child {
     display: none !important;
 }
 div[data-testid="stRadio"] > div[role="radiogroup"][aria-orientation="horizontal"] > label {
-    background: #f1f5f9;
+    background: var(--surface-bg);
     padding: 4px 12px !important;
-    border-radius: 9999px !important;
-    border: 1px solid #cbd5e1 !important;
+    border-radius: 4px !important;
+    border: 1px solid var(--border-strong) !important;
     margin-right: 6px !important;
     cursor: pointer;
-    transition: all 0.15s ease;
 }
 div[data-testid="stRadio"] > div[role="radiogroup"][aria-orientation="horizontal"] > label:hover {
-    background: #e2e8f0;
+    background: var(--subtle-bg);
 }
 div[data-testid="stRadio"] > div[role="radiogroup"][aria-orientation="horizontal"] > label:has(input:checked) {
-    background: #2563eb !important;
-    color: white !important;
-    border-color: #1d4ed8 !important;
+    background: var(--navy-accent) !important;
+    color: #FFFFFF !important;
+    border-color: var(--navy-accent) !important;
 }
 div[data-testid="stRadio"] > div[role="radiogroup"][aria-orientation="horizontal"] > label:has(input:checked) p {
-    color: white !important;
+    color: #FFFFFF !important;
     font-weight: 600;
 }
 
-/* Alerts */
+/* Quiet Hairline Alerts & Containers */
 div[data-testid="stAlert"] {
-    border-radius: 10px !important;
-    box-shadow: 0 1px 3px rgba(0,0,0,0.04);
+    border-radius: 4px !important;
+    box-shadow: none !important;
+}
+div[data-testid="stVerticalBlockBorderWrapper"] {
+    border-radius: 4px !important;
+    border-color: var(--hairline) !important;
+    background-color: var(--surface-bg);
 }
 
-/* Reading Ergonomics & Line Spacing (LawyerMan / LawBank) */
+/* Long-form Legal Reading Ergonomics */
 p, div[data-testid="stMarkdownContainer"] p, div[data-testid="stMarkdownContainer"] li, textarea, .stTextArea textarea {
-    line-height: 1.68 !important;
+    line-height: 1.75 !important;
 }
 
-/* Lexpand-style Source Inspector & Pill Badges */
+/* Archival Source Inspector & Monochrome Citation Tags */
 .source-inspector-card {
-    background: #ffffff;
-    border: 1px solid #cbd5e1;
-    border-radius: 10px;
+    background: var(--surface-bg);
+    border: 1px solid var(--hairline);
+    border-left: 3px solid var(--navy-accent);
+    border-radius: 4px;
     padding: 14px 16px;
-    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.05);
 }
 .source-pill-statute {
     display: inline-block;
-    background: #eff6ff;
-    color: #1d4ed8;
-    border: 1px solid #93c5fd;
-    border-radius: 999px;
-    padding: 2px 10px;
-    font-size: 0.80rem;
+    background: #F4F6F9;
+    color: #1B365D;
+    border: 1px solid #C5D1E0;
+    border-radius: 3px;
+    padding: 1px 8px;
+    font-size: 0.78rem;
     font-weight: 600;
 }
 .source-pill-case {
     display: inline-block;
-    background: #f0fdf4;
-    color: #15803d;
-    border: 1px solid #86efac;
-    border-radius: 999px;
-    padding: 2px 10px;
-    font-size: 0.80rem;
+    background: #F9F5F5;
+    color: #8B2635;
+    border: 1px solid #DEC4C8;
+    border-radius: 3px;
+    padding: 1px 8px;
+    font-size: 0.78rem;
     font-weight: 600;
 }
 .source-pill-note {
     display: inline-block;
-    background: #faf5ff;
-    color: #7e22ce;
-    border: 1px solid #d8b4fe;
-    border-radius: 999px;
-    padding: 2px 10px;
-    font-size: 0.80rem;
+    background: #F5F3EE;
+    color: #4A463D;
+    border: 1px solid #D6D0C4;
+    border-radius: 3px;
+    padding: 1px 8px;
+    font-size: 0.78rem;
     font-weight: 600;
 }
 </style>
@@ -211,7 +255,7 @@ p, div[data-testid="stMarkdownContainer"] p, div[data-testid="stMarkdownContaine
 
 
 def inject_global_styles() -> None:
-    """Inject global scholarly CSS styling once per Streamlit render."""
+    """Inject global editorial legal CSS styling once per Streamlit render."""
     st.markdown(_GLOBAL_CSS, unsafe_allow_html=True)
 
 

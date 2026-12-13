@@ -50,16 +50,17 @@ def render_study_timer_widget(
   * {{ box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans TC", sans-serif; }}
   body {{ margin: 0; padding: 0; background: transparent; color: #0f172a; }}
   .card {{
-    background: linear-gradient(135deg, #f8fafc 0%, #eff6ff 100%);
-    border: 1px solid #bfdbfe;
-    border-radius: 10px;
+    background: #FFFFFF;
+    border: 1px solid #E4E0D8;
+    border-top: 2px solid #1B365D;
+    border-radius: 4px;
     padding: 9px 10px;
   }}
   .row {{ display: flex; align-items: center; justify-content: space-between; gap: 6px; }}
-  .title {{ font-size: 11.5px; font-weight: 700; color: #1e3a8a; }}
+  .title {{ font-size: 11.5px; font-weight: 700; color: #1B365D; }}
   .days-pill {{
-    background: #1d4ed8; color: #fff; font-size: 11.5px; font-weight: 700;
-    padding: 2px 8px; border-radius: 999px; white-space: nowrap;
+    background: #1B365D; color: #fff; font-size: 11.5px; font-weight: 700;
+    padding: 2px 8px; border-radius: 3px; white-space: nowrap;
   }}
   .date-row {{ margin-top: 5px; display: flex; align-items: center; justify-content: space-between; gap: 6px; }}
   .date-row label {{ font-size: 11px; color: #475569; }}
@@ -67,20 +68,20 @@ def render_study_timer_widget(
     font-size: 11px; padding: 2px 5px; border: 1px solid #cbd5e1;
     border-radius: 6px; background: #fff; color: #1e293b;
   }}
-  .divider {{ height: 1px; background: #dbeafe; margin: 7px 0; }}
+  .divider {{ height: 1px; background: #E4E0D8; margin: 7px 0; }}
   .pomo-display {{
     font-size: 20px; font-weight: 800; color: #0f172a; letter-spacing: 0.5px;
     font-variant-numeric: tabular-nums;
   }}
-  .phase {{ font-size: 11px; font-weight: 600; color: #2563eb; }}
+  .phase {{ font-size: 11px; font-weight: 600; color: #8B2635; }}
   .btn-group {{ display: flex; gap: 4px; margin-top: 6px; }}
   button {{
     flex: 1; font-size: 11px; font-weight: 600; padding: 4px 5px; border-radius: 6px;
     border: 1px solid #cbd5e1; background: #fff; color: #1e293b; cursor: pointer;
   }}
   button:hover {{ background: #f1f5f9; }}
-  button.primary {{ background: #2563eb; color: #fff; border-color: #1d4ed8; }}
-  button.primary:hover {{ background: #1d4ed8; }}
+  button.primary {{ background: #1B365D; color: #fff; border-color: #1B365D; }}
+  button.primary:hover {{ background: #1B365D; }}
 </style>
 </head>
 <body>
@@ -222,11 +223,11 @@ def render_exam_pacing_timer(
   body {{ margin: 0; padding: 0; background: transparent; }}
   .bar {{
     display: flex; align-items: center; justify-content: space-between; gap: 10px;
-    background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 10px;
+    background: #FFFFFF; border: 1px solid #E4E0D8; border-left: 3px solid #1B365D; border-radius: 4px;
     padding: 8px 12px;
   }}
   .meta {{ font-size: 12px; color: #334155; }}
-  .meta strong {{ color: #1e3a8a; }}
+  .meta strong {{ color: #1B365D; }}
   .clock {{ font-size: 20px; font-weight: 800; color: #0f172a; font-variant-numeric: tabular-nums; }}
   .clock.warn {{ color: #dc2626; }}
   .btns {{ display: flex; gap: 6px; }}
@@ -234,7 +235,7 @@ def render_exam_pacing_timer(
     font-size: 12px; font-weight: 600; padding: 5px 10px; border-radius: 6px;
     border: 1px solid #cbd5e1; background: #fff; color: #1e293b; cursor: pointer;
   }}
-  button.primary {{ background: #1d4ed8; color: #fff; border-color: #1e40af; }}
+  button.primary {{ background: #1B365D; color: #fff; border-color: #1B365D; }}
 </style>
 </head>
 <body>
@@ -566,15 +567,15 @@ def render_stage2_mock_arena_panel(key_prefix: str = "m1_s2") -> None:
         total_sec = plan["allocated_mins"] * 60
         safe_preset = _html.escape(str(preset_name), quote=True)
         html_timer = f"""
-        <div style="font-family:system-ui,-apple-system,sans-serif;background:#0f172a;color:#f8fafc;border-radius:10px;padding:12px 16px;display:flex;align-items:center;justify-content:space-between;">
+        <div style="font-family:system-ui,-apple-system,sans-serif;background:#FFFFFF;color:#1C1F24;border:1px solid #E4E0D8;border-left:4px solid #1B365D;border-radius:4px;padding:12px 16px;display:flex;align-items:center;justify-content:space-between;">
           <div>
-            <div style="font-size:12px;color:#94a3b8;">二試限時模擬倒數（{safe_preset}）</div>
+            <div style="font-size:12px;color:#5A6270;">二試限時模擬倒數（{safe_preset}）</div>
             <div id="s2_disp" style="font-size:28px;font-weight:700;letter-spacing:1px;">{plan['allocated_mins']:02d}:00</div>
           </div>
           <div style="display:flex;gap:8px;">
-            <button onclick="s2Start()" style="background:#2563eb;color:#fff;border:none;border-radius:6px;padding:6px 14px;cursor:pointer;font-weight:600;">開始</button>
-            <button onclick="s2Pause()" style="background:#475569;color:#fff;border:none;border-radius:6px;padding:6px 14px;cursor:pointer;font-weight:600;">暫停</button>
-            <button onclick="s2Reset()" style="background:#334155;color:#fff;border:none;border-radius:6px;padding:6px 14px;cursor:pointer;">重設</button>
+            <button onclick="s2Start()" style="background:#1B365D;color:#FFFFFF;border:1px solid #1B365D;border-radius:4px;padding:6px 14px;cursor:pointer;font-weight:600;">開始</button>
+            <button onclick="s2Pause()" style="background:#FAF9F6;color:#1C1F24;border:1px solid #CFC9BE;border-radius:4px;padding:6px 14px;cursor:pointer;font-weight:600;">暫停</button>
+            <button onclick="s2Reset()" style="background:#FAF9F6;color:#5A6270;border:1px solid #CFC9BE;border-radius:4px;padding:6px 14px;cursor:pointer;">重設</button>
           </div>
         </div>
         <script>
@@ -583,7 +584,7 @@ def render_stage2_mock_arena_panel(key_prefix: str = "m1_s2") -> None:
             const m = Math.floor(s2Rem/60), s = s2Rem%60;
             const el = document.getElementById('s2_disp');
             el.textContent = String(m).padStart(2,'0') + ':' + String(s).padStart(2,'0');
-            el.style.color = s2Rem <= 300 ? '#f87171' : '#f8fafc';
+            el.style.color = s2Rem <= 300 ? '#8B2635' : '#1C1F24';
           }}
           function s2Start(){{ if(s2Tid) return; s2Tid = setInterval(()=>{{ if(s2Rem>0){{ s2Rem--; s2Render(); }} else {{ clearInterval(s2Tid); s2Tid=null; }} }}, 1000); }}
           function s2Pause(){{ if(s2Tid){{ clearInterval(s2Tid); s2Tid=null; }} }}

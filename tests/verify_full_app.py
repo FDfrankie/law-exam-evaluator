@@ -2006,6 +2006,34 @@ def test_70_p29_multi_tenant_perf_and_wiring():
         assert needle in app_src, f"app.py 缺少 P29 必備修補標記: {needle}"
 
 
+
+def test_71_p31_editorial_ui_and_skill_md():
+    """驗證 P31 去 AI 感編輯室法律 UI 規範、零 balloons/gradient、職災喪葬費與 SKILL.md/AGENTS.md 存在。"""
+    code_root = Path(__file__).resolve().parent.parent
+
+    # 1. SKILL.md & AGENTS.md 必須存在且具備核心契約
+    skill_path = code_root / "SKILL.md"
+    agents_path = code_root / "AGENTS.md"
+    assert skill_path.exists(), "缺少 code/SKILL.md"
+    assert agents_path.exists(), "缺少 code/AGENTS.md"
+    skill_txt = skill_path.read_text(encoding="utf-8")
+    assert "name: lawexamdata-platform" in skill_txt and "#1B365D" in skill_txt
+
+    # 2. 視覺去 AI 感：禁止 st.balloons 與 linear-gradient
+    styles_txt = (code_root / "ui" / "styles.py").read_text(encoding="utf-8")
+    comp_txt = (code_root / "ui" / "components.py").read_text(encoding="utf-8")
+    app_txt = (code_root / "app.py").read_text(encoding="utf-8")
+    cfg_txt = (code_root / ".streamlit" / "config.toml").read_text(encoding="utf-8")
+
+    assert "linear-gradient" not in styles_txt, "ui/styles.py 不可含 linear-gradient"
+    assert "linear-gradient" not in comp_txt, "ui/components.py 不可含 linear-gradient"
+    assert "linear-gradient" not in app_txt, "app.py 不可含 linear-gradient"
+    assert "st.balloons(" not in app_txt, "app.py 不可含 st.balloons()"
+    assert "#1B365D" in styles_txt and "Noto Serif TC" in styles_txt
+    assert "#FAF9F6" in cfg_txt and "#1B365D" in cfg_txt
+    assert "occr.get('funeral_compensation', 0.0)" in app_txt
+
+
 def main() -> int:
     checks: List[Tuple[str, Callable[[], None]]] = [
         ("1. 全專案語法與 Import 完整性", test_1_syntax_and_imports),
@@ -2078,6 +2106,7 @@ def main() -> int:
         ("68. Master Patch v29 跨模組符號與簽章靜態閘門、判決矩陣與 UI 接線", test_68_v29_cross_module_contracts_and_ui_wiring),
         ("69. Master Patch v30 全專案 SQLite 連線逾時防護閘門", test_69_v30_all_sqlite_connects_have_timeout),
         ("70. Master Patch P29 雲端多租戶隔離、熱路徑快取與 UI 持久化全閉環", test_70_p29_multi_tenant_perf_and_wiring),
+        ("71. Master Patch P31 去 AI 感法律編輯室 UI、SKILL.md 與 AGENTS.md 閘門", test_71_p31_editorial_ui_and_skill_md),
     ]
 
     print("=" * 74)

@@ -29,7 +29,6 @@ import tempfile
 from pathlib import Path
 
 
-
 # 確保當前目錄與專案目錄位於 sys.path 最優先順位，防止 Streamlit Cloud 模組解析遺失
 
 _cur_dir = Path(__file__).resolve().parent
@@ -39,7 +38,6 @@ for _p in [str(_cur_dir), str(_cur_dir / "code")]:
     if _p not in sys.path:
 
         sys.path.insert(0, _p)
-
 
 
 # 設定頁面配置（必須為全域首個執行的 Streamlit 指令）
@@ -55,11 +53,7 @@ st.set_page_config(
 )
 
 
-
 # 全域主題 CSS 與閱讀字級樣式已模組化至 code/ui/styles.py（於下方載入套件後立即注入）
-
-
-
 
 
 import hashlib
@@ -149,7 +143,6 @@ from legal_query_engine import (
     JUDICIAL_TIME_RANGES
 
 )
-
 
 
 _six_codes_load_error = None
@@ -322,7 +315,6 @@ except Exception as _err:
     def parse_article_query(*args, **kwargs): return ("", None, False, "", False)
 
 
-
 try:
     from question_bank_engine import (
         save_questions_to_pool, render_shared_question_pool_ui,
@@ -361,7 +353,6 @@ except ImportError:
         def export_wrong_mcqs_csv(*a, **k): return ""
 
 
-
 try:
 
     from community_archive_engine import (
@@ -389,7 +380,6 @@ except Exception:
     def load_community_notes(*args, **kwargs): return []
 
     def search_community_questions(*args, **kwargs): return []
-
 
 
 try:
@@ -425,7 +415,6 @@ except Exception:
     def get_chorder_regulations_map(*args, **kwargs): return {}
 
 
-
 try:
 
     from legal_summarizer_engine import (
@@ -443,7 +432,6 @@ except Exception:
         def __init__(self, *args, **kwargs): pass
 
     def find_legal_doc_by_citation(*args, **kwargs): return None
-
 
 
 try:
@@ -509,7 +497,6 @@ except Exception:
     def calculate_excessive_interest_and_penalty(*args, **kwargs): return {}
 
 
-
 try:
 
     from document_exporter import (
@@ -571,7 +558,6 @@ except Exception:
     def export_litigation_advice_pdf(*args, **kwargs): return b""
 
 
-
 try:
 
     from judicial_appeal_chain import get_appeal_chain_engine as _raw_get_appeal_chain_engine
@@ -583,13 +569,11 @@ try:
     from unified_legal_corpus import get_unified_corpus_engine as _raw_get_unified_corpus_engine
 
 
-
     @st.cache_resource
 
     def get_appeal_chain_engine():
 
         return _raw_get_appeal_chain_engine()
-
 
 
     @st.cache_resource
@@ -599,13 +583,11 @@ try:
         return _raw_get_cross_reference_engine()
 
 
-
     @st.cache_resource
 
     def get_judgment_summarizer():
 
         return _raw_get_judgment_summarizer()
-
 
 
     @st.cache_resource
@@ -623,7 +605,6 @@ except Exception as _e_lawsuite:
     def get_judgment_summarizer(): return None
 
     def get_unified_corpus_engine(): return None
-
 
 
 def render_citation_quick_cards(citations: list, key_prefix: str = "cit_cards"):
@@ -665,7 +646,6 @@ def render_citation_quick_cards(citations: list, key_prefix: str = "cit_cards"):
         std_ref = f"{court} {case_id}" if not case_id.startswith(court) else case_id
 
 
-
         with st.container(border=True):
 
             head_col1, head_col2 = st.columns([3, 1.2])
@@ -693,7 +673,6 @@ def render_citation_quick_cards(citations: list, key_prefix: str = "cit_cards"):
                 st.link_button("🔗 司法院正本檢索", official_url, width="stretch")
 
 
-
             if holding and holding not in ["權威裁判", "權威指標判旨"]:
 
                 if len(holding) > 160:
@@ -707,7 +686,6 @@ def render_citation_quick_cards(citations: list, key_prefix: str = "cit_cards"):
                 else:
 
                     st.caption(f"📜 **判旨要點**：{holding}")
-
 
 
             # 跨模組直通導航與引註複製列 (Lawsnote 級互聯網絡)
@@ -735,7 +713,6 @@ def render_citation_quick_cards(citations: list, key_prefix: str = "cit_cards"):
                     )
             with act_c3:
                 st.code(std_ref, language="text")
-
 
 
 try:
@@ -779,7 +756,6 @@ except Exception:
     def get_cached_chapter(cid): return None
 
     def get_all_cached_chapter_ids(): return set()
-
 
 
 try:
@@ -827,7 +803,6 @@ except Exception:
     def get_sections(d, s, c): return []
 
     def get_issues(d, s, c, sec=""): return []
-
 
 
 try:
@@ -900,7 +875,6 @@ except Exception:
             return ""
 
 
-
 from mcq_bank_manager import (
 
     get_mcq_bank_manager,
@@ -926,7 +900,6 @@ from mcq_bank_manager import (
 )
 
 
-
 from import_judicial_opendata import (
 
     parse_official_opendata_record,
@@ -938,7 +911,6 @@ from import_judicial_opendata import (
     JudicialOpenDataClient
 
 )
-
 
 
 # 全局 SQLite 百萬大庫單例（嚴格由 @st.cache_resource 管理，清除快取後即重新初始化）
@@ -987,9 +959,6 @@ def get_million_db_engine():
         return DummyEngine()
 
 
-
-
-
 class JudicialBatchMonthCrawler:
 
     """
@@ -1010,7 +979,6 @@ class JudicialBatchMonthCrawler:
 
     CATEGORIES_URL = "https://opendata.judicial.gov.tw/data/api/rest/categories"
 
-    
 
     def __init__(self, account: str = "", password: str = ""):
 
@@ -1019,7 +987,6 @@ class JudicialBatchMonthCrawler:
         self.password = password.strip()
 
         self.token = ""
-
 
 
     def login(self, account: str = None, password: str = None):
@@ -1034,7 +1001,6 @@ class JudicialBatchMonthCrawler:
 
             return {"success": False, "error": "帳號或密碼不可為空"}
 
-        
 
         headers = {"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"}
 
@@ -1067,7 +1033,6 @@ class JudicialBatchMonthCrawler:
             return {"success": False, "error": f"連線至開放平臺登入失敗: {e}"}
 
 
-
     def fetch_available_month_datasets(self, token: str = None):
 
         """爬取所有可用之月份裁判資料集清單"""
@@ -1080,7 +1045,6 @@ class JudicialBatchMonthCrawler:
 
             headers["Authorization"] = f"Bearer {tk}"
 
-            
 
         try:
 
@@ -1145,7 +1109,6 @@ class JudicialBatchMonthCrawler:
             return {"success": False, "error": str(e), "datasets": []}
 
 
-
     def download_and_ingest_dataset(self, file_set_id: int, title: str = "", token: str = None, progress_cb = None):
 
         """自動下載指定月份壓縮包並解壓匯入大庫（具備 Magic Bytes 自動偵測、Token 錯誤識別與大小寫副檔名相容）"""
@@ -1160,7 +1123,6 @@ class JudicialBatchMonthCrawler:
 
             headers["Authorization"] = f"Bearer {tk}"
 
-            
 
         url = f"https://opendata.judicial.gov.tw/api/FilesetLists/{file_set_id}/file"
 
@@ -1174,7 +1136,6 @@ class JudicialBatchMonthCrawler:
 
                 return {"success": False, "error": f"司法院檔案下載端點回應錯誤 (HTTP {resp.status_code})，可能 Token 已過期或資料集無權限"}
 
-            
 
             chunk_iter = resp.iter_content(chunk_size=1024*1024)
 
@@ -1186,7 +1147,6 @@ class JudicialBatchMonthCrawler:
 
                 return {"success": False, "error": "司法院伺服器回傳空內容 (0 bytes)"}
 
-            
 
             # 1. 檢測是否為 JSON 錯誤訊息 (如 Token 失效/伺服器錯誤)
 
@@ -1206,14 +1166,12 @@ class JudicialBatchMonthCrawler:
 
                     pass
 
-            
 
             # 2. 檢測是否為 HTML 網頁
 
             if first_trimmed.startswith(b"<!") or first_trimmed.startswith(b"<html") or first_trimmed.startswith(b"<HTML"):
 
                 return {"success": False, "error": "司法院伺服器回傳 HTML 網頁而非檔案，可能為 API 存取權限受限或需重新登入會員"}
-
 
 
             # 3. 依據 Magic Bytes 與 Content-Disposition 自動識別真實壓縮格式
@@ -1242,7 +1200,6 @@ class JudicialBatchMonthCrawler:
 
                 elif ".7z" in cd.lower(): real_ext = ".7z"
 
-                
 
             td_obj = tempfile.TemporaryDirectory()
 
@@ -1272,7 +1229,6 @@ class JudicialBatchMonthCrawler:
 
                             progress_cb(downloaded)
 
-                            
 
             # 採用超低記憶體串流寫入 SQLite 大庫 (杜絕 OOM 崩潰)
 
@@ -1283,7 +1239,6 @@ class JudicialBatchMonthCrawler:
             if not ingest_res.get("success"):
 
                 return {"success": False, "error": ingest_res.get("error", "串流解壓入庫失敗")}
-
 
 
             added = ingest_res.get("added", 0)
@@ -1403,9 +1358,6 @@ def get_cached_user_sft_samples(path_str: str):
     return samples
 
 
-
-
-
 class _LazyDriveNotes(list):
 
     """
@@ -1421,11 +1373,9 @@ class _LazyDriveNotes(list):
         return load_all_drive_notes()
 
 
-
     def __iter__(self):
 
         return iter(self._get_data())
-
 
 
     def __len__(self):
@@ -1433,11 +1383,9 @@ class _LazyDriveNotes(list):
         return len(self._get_data())
 
 
-
     def __getitem__(self, idx):
 
         return self._get_data()[idx]
-
 
 
     def __bool__(self):
@@ -1445,11 +1393,9 @@ class _LazyDriveNotes(list):
         return len(self._get_data()) > 0
 
 
-
     def __contains__(self, item):
 
         return item in self._get_data()
-
 
 
     def index(self, value, *args):
@@ -1457,11 +1403,9 @@ class _LazyDriveNotes(list):
         return self._get_data().index(value, *args)
 
 
-
     def count(self, value):
 
         return self._get_data().count(value)
-
 
 
     def __reversed__(self):
@@ -1469,11 +1413,9 @@ class _LazyDriveNotes(list):
         return reversed(self._get_data())
 
 
-
     def copy(self):
 
         return list(self._get_data())
-
 
 
     def clear(self):
@@ -1481,11 +1423,7 @@ class _LazyDriveNotes(list):
         load_all_drive_notes.clear()
 
 
-
 drive_notes = _LazyDriveNotes()
-
-
-
 
 
 # 司律考科學門體系完整分類表（涵蓋一試、二試、法研所、司法特考全領域 38+ 考科）
@@ -1691,7 +1629,6 @@ LAW_DOMAIN_TAXONOMY = {
     ]
 
 }
-
 
 
 # 司律高頻核心爭點與熱門考點分類表
@@ -1969,7 +1906,6 @@ CORE_ISSUES_TAXONOMY = {
 }
 
 
-
 def get_subject_topics_taxonomy(subject_name: str) -> dict:
 
     if "全部" in subject_name:
@@ -1983,7 +1919,6 @@ def get_subject_topics_taxonomy(subject_name: str) -> dict:
                 all_topics[f"[{sub}] {t_k}"] = t_v
 
         return all_topics
-
 
 
     # 依鍵長度由長到短匹配（精確優先），避免「憲法訴訟法」被「憲法」截胡成為死碼
@@ -2064,7 +1999,6 @@ def get_subject_topics_taxonomy(subject_name: str) -> dict:
         return CORE_ISSUES_TAXONOMY.get("國民法官法", {})
 
 
-
     try:
 
         raw_issues = get_curated_issues_by_chapter("全部體系章節", subject_name)
@@ -2078,7 +2012,6 @@ def get_subject_topics_taxonomy(subject_name: str) -> dict:
         pass
 
 
-
     return {
 
         "【核心法理】實體法構成要件該當性與法律效果分析": "核心法條構成要件之法律涵攝、阻卻違法與阻卻責任事由",
@@ -2088,9 +2021,6 @@ def get_subject_topics_taxonomy(subject_name: str) -> dict:
         "【程序救濟】法定救濟途徑、當事人適格與訴訟類型選定": "原告適格、管轄權歸屬、救濟期間與權利保護必要性"
 
     }
-
-
-
 
 
 def is_developer() -> bool:
@@ -2106,9 +2036,6 @@ def is_developer() -> bool:
         return False
     current_pwd = str(st.session_state.get("inp_developer_pwd", "")).strip()
     return verify_developer_password(current_pwd)
-
-
-
 
 
 def render_developer_pdf_action_bar(file_item_or_path: Any, unique_key: str = "pdf_bar"):
@@ -2130,7 +2057,6 @@ def render_developer_pdf_action_bar(file_item_or_path: Any, unique_key: str = "p
         return
 
 
-
     resolved_path = None
 
     fname = ""
@@ -2150,7 +2076,6 @@ def render_developer_pdf_action_bar(file_item_or_path: Any, unique_key: str = "p
         resolved_path = Path(file_item_or_path)
 
         fname = resolved_path.name
-
 
 
     if not resolved_path or not resolved_path.exists():
@@ -2196,13 +2121,11 @@ def render_developer_pdf_action_bar(file_item_or_path: Any, unique_key: str = "p
                 break
 
 
-
     if not resolved_path or not resolved_path.exists():
 
         st.caption(f"📁 雲端檔案識別碼：`{fname}`")
 
         return
-
 
 
     st.markdown(f"**🔗 Google Drive 實體路徑**：`{resolved_path}`")
@@ -2248,13 +2171,6 @@ def render_developer_pdf_action_bar(file_item_or_path: Any, unique_key: str = "p
                     st.warning(f"在線 PDF 檢視提示: {pe}")
 
 
-
-
-
-
-
-
-
 def get_semantic_file_name(filename: str, subject: str = "", topic_hint: str = "") -> str:
 
     """依內容與考科進行智慧語義化命名（標註具體章節與核心法學爭點）"""
@@ -2263,7 +2179,6 @@ def get_semantic_file_name(filename: str, subject: str = "", topic_hint: str = "
 
     ext = Path(filename).suffix
 
-    
 
     semantic_map = {
 
@@ -2328,9 +2243,6 @@ def get_semantic_file_name(filename: str, subject: str = "", topic_hint: str = "
     return f"{prefix}{base}{ext}"
 
 
-
-
-
 def extract_legal_entities(text: str) -> dict:
 
     """正則表達式識別文字中的法規條文與判決字號"""
@@ -2339,7 +2251,6 @@ def extract_legal_entities(text: str) -> dict:
 
         return {"laws": [], "cases": []}
 
-    
 
     # 識別法規條文 (如：民法第184條、公司法第185條之1、行政訴訟法第4條、銀行法第125條)
 
@@ -2349,7 +2260,6 @@ def extract_legal_entities(text: str) -> dict:
 
     )
 
-    
 
     # 識別裁判字號 (如：108台抗大897、112台上315、110年度上字第15號、40台上86例、111憲判16、院字2949)
 
@@ -2359,7 +2269,6 @@ def extract_legal_entities(text: str) -> dict:
 
     )
 
-    
 
     laws = []
 
@@ -2379,7 +2288,6 @@ def extract_legal_entities(text: str) -> dict:
 
             laws.append({"full": law_str, "law_name": law_name, "article_no": art_no})
 
-            
 
     cases = []
 
@@ -2395,12 +2303,8 @@ def extract_legal_entities(text: str) -> dict:
 
             cases.append(case_id)
 
-            
 
     return {"laws": laws, "cases": cases}
-
-
-
 
 
 def render_clickable_legal_entities(text: str, key_prefix: str = "le"):
@@ -2413,17 +2317,14 @@ def render_clickable_legal_entities(text: str, key_prefix: str = "le"):
 
     cases = entities["cases"][:6]
 
-    
 
     if not laws and not cases:
 
         return
 
-        
 
     st.markdown("##### 🔗 一鍵跳轉法學實體網絡 (點擊即查)：")
 
-    
 
     if laws:
 
@@ -2458,7 +2359,6 @@ def render_clickable_legal_entities(text: str, key_prefix: str = "le"):
                     st.rerun()
 
 
-
     if cases:
 
         cols_c = st.columns(min(len(cases), 4))
@@ -2486,9 +2386,6 @@ def render_clickable_legal_entities(text: str, key_prefix: str = "le"):
                     st.session_state["nav_sidebar_radio_mode"] = MODE_SUMMARIZER
 
                     st.rerun()
-
-
-
 
 
 def render_lawsource_judgment_card(case_info: dict, key_prefix: str = "ljc"):
@@ -2537,7 +2434,6 @@ def render_lawsource_judgment_card(case_info: dict, key_prefix: str = "ljc"):
 
         full_text = holding or "無裁判理由全文"
 
-    
 
     laws = case_info.get("laws_cited", [])
 
@@ -2549,7 +2445,6 @@ def render_lawsource_judgment_card(case_info: dict, key_prefix: str = "ljc"):
 
         laws_list = list(laws)
 
-        
 
     hist = case_info.get("extracted_history_instances", []) or case_info.get("history_instances", [])
 
@@ -2580,7 +2475,6 @@ def render_lawsource_judgment_card(case_info: dict, key_prefix: str = "ljc"):
 </div>
 </div>""", unsafe_allow_html=True)
 
-    
 
     # 2. 上方工具列
 
@@ -2610,7 +2504,6 @@ def render_lawsource_judgment_card(case_info: dict, key_prefix: str = "ljc"):
 
             st.session_state[f"{key_prefix}_cite_mode"] = "print"
 
-            
 
     active_cite = st.session_state.get(f"{key_prefix}_cite_mode")
 
@@ -2637,7 +2530,6 @@ def render_lawsource_judgment_card(case_info: dict, key_prefix: str = "ljc"):
         st.info("💡 友善列印模式：請使用瀏覽器快捷鍵 Ctrl+P / Cmd+P 即可進行乾淨雙面列印。")
 
 
-
     # 3. 關聯數據橫條（僅顯示實有數據；無資料則顯示「—」，絕不偽造）
 
     hist_cnt = len(hist_list)
@@ -2650,7 +2542,6 @@ def render_lawsource_judgment_card(case_info: dict, key_prefix: str = "ljc"):
 
     cited_cnt = case_info.get("cited_count")
 
-    
 
     p_c1, p_c2, p_c3, p_c4, p_c5 = st.columns(5)
 
@@ -2664,13 +2555,11 @@ def render_lawsource_judgment_card(case_info: dict, key_prefix: str = "ljc"):
 
     p_c5.metric("📌 被引用數", f"{cited_cnt} 次" if cited_cnt is not None else "—", "實務引用紀錄")
 
-    
 
     # 4. 裁判內文區
 
     st.markdown("---")
 
-    
 
     # 法院心證起始行定位（未偵測到真實行號時顯示「—」）
 
@@ -2686,11 +2575,9 @@ def render_lawsource_judgment_card(case_info: dict, key_prefix: str = "ljc"):
 
             break
 
-            
 
     st.markdown(f"**🎯 【法院心證起始行標籤】：** :blue-background[`{opinion_marker}`]")
 
-    
 
     if holding:
 
@@ -2698,17 +2585,12 @@ def render_lawsource_judgment_card(case_info: dict, key_prefix: str = "ljc"):
 
         st.info(holding)
 
-        
 
     st.markdown("#### 📜 【判決理由與主文全文】")
     st.text_area("裁判全文內容：", value=full_text, height=360, key=f"{key_prefix}_full_text_area", disabled=True)
 
-        
 
     render_clickable_legal_entities(holding + "\n" + full_text[:1000], key_prefix=f"{key_prefix}_card_ents")
-
-
-
 
 
 # (全域導航模式常數已統一自 config.py 匯入)
@@ -2747,7 +2629,6 @@ with st.sidebar:
     except Exception:
         st.caption("⚖️ 法學資料庫已連線")
     st.divider()
-
 
 
     # 1. 僅在 app_mode 未初始化，或遭非標準別名字串設定時，才進行名稱正規化；在正常分頁點擊時絕不覆寫！
@@ -2817,7 +2698,6 @@ with st.sidebar:
             st.session_state["app_mode"] = MODE_HOME
 
 
-
     # 2. 雙向導航精準同步機制
     last_rendered_mode = st.session_state.get("_last_rendered_mode", None)
 
@@ -2830,9 +2710,8 @@ with st.sidebar:
         cur_mode = mode_options[0]
         st.session_state["app_mode"] = cur_mode
 
-    st.markdown("""<div style="font-size: 0.90rem; font-weight: 700; color: #475569; margin: 6px 0 10px 2px; text-transform: uppercase; letter-spacing: 0.05em; display: flex; align-items: center; justify-content: space-between;">
-<span>🧭 功能目錄</span>
-<span style="font-size: 0.74rem; font-weight: 600; color: #2563eb; background: rgba(37,99,235,0.08); padding: 1px 7px; border-radius: 9999px;">單擊切換</span>
+    st.markdown("""<div style="font-size: 0.76rem; font-weight: 600; color: #5A6270; margin: 8px 0 10px 2px; padding-bottom: 6px; border-bottom: 1px solid #DDD8CE; letter-spacing: 0.08em;">
+功能目錄
 </div>""", unsafe_allow_html=True)
 
     # 以獨立欄位方框呈現功能目錄（徹底取代 ● 圓點單選鈕，保留 sidebar_nav_slot_* Key 並分 4 大分組降噪）
@@ -2968,7 +2847,6 @@ with st.sidebar:
             st.caption("🔒 訪客模式（受著作權保護，未解鎖教材與筆記）")
 
 
-
     # 在 st.sidebar 底部明確加入資料庫維護與同步
 
     if is_developer():
@@ -2978,9 +2856,6 @@ with st.sidebar:
                 st.cache_resource.clear()
                 st.success("快取已清除，已重新掛載最新資料！")
                 st.rerun()
-
-
-
 
 
 # ==============================================================================
@@ -2994,7 +2869,6 @@ def render_textbook_learning_view():
     st.header("📖 體系導引式法學教科書研析")
 
     st.write("拋棄死板的法條背誦，改採「法學體系導引（Syllabus Tree）」循序漸進研讀各科核心講次專題。由 AI 權威法學大模型為您量身撰寫深具教科書深度的專注教材、要件拆解、學說實務爭鳴與 IRAC 實戰擬答。")
-
 
 
     progress_file = Path(DATA_DIR) / "textbook_progress.json"
@@ -3018,9 +2892,7 @@ def render_textbook_learning_view():
         st.session_state["textbook_completed_topics"] = completed
 
 
-
     completed_set = st.session_state["textbook_completed_topics"]
-
 
 
     def _save_progress(c_set):
@@ -3046,7 +2918,6 @@ def render_textbook_learning_view():
             pass
 
 
-
     subjects = get_available_subjects()
 
     if not subjects:
@@ -3054,7 +2925,6 @@ def render_textbook_learning_view():
         st.warning("⚠️ 目前體系課表載入中或未收錄科目。")
 
         return
-
 
 
     # 三階聯動選擇介面
@@ -3068,11 +2938,9 @@ def render_textbook_learning_view():
         sel_subject = st.selectbox("1. 選擇學習科目：", subjects, key="sel_tb_subject")
 
 
-
     syllabus_map = get_subject_syllabus(sel_subject)
 
     chapters = list(syllabus_map.keys())
-
 
 
     with col_tb2:
@@ -3082,9 +2950,7 @@ def render_textbook_learning_view():
         sel_chapter = st.selectbox("2. 選擇體系單元：", chapters, key=f"sel_tb_chapter_{sel_subject}")
 
 
-
     topics = syllabus_map.get(sel_chapter, [])
-
 
 
     # 科目研讀進度條
@@ -3100,7 +2966,6 @@ def render_textbook_learning_view():
     st.progress(ratio, text=f"📊 【{sel_subject}】體系學習進度：已研讀 {sub_done} / {total_sub} 講 ({int(ratio * 100)}%)")
 
 
-
     st.markdown("##### 🧭 第三層：選擇循序講次專題")
 
     if not topics:
@@ -3110,11 +2975,9 @@ def render_textbook_learning_view():
         return
 
 
-
     # 全域固化快取狀態掃描
 
     cached_chapter_ids = get_all_cached_chapter_ids()
-
 
 
     def _fmt_topic(t):
@@ -3132,7 +2995,6 @@ def render_textbook_learning_view():
         return f"{done_icon} {t.get('title', '')}  {cache_badge}"
 
 
-
     sel_topic = st.radio(
 
         "3. 選擇循序講次專題：",
@@ -3146,15 +3008,12 @@ def render_textbook_learning_view():
     )
 
 
-
     if not sel_topic:
 
         return
 
 
-
     is_topic_cached = sel_topic["id"] in cached_chapter_ids
-
 
 
     # 即時資訊卡
@@ -3167,19 +3026,16 @@ def render_textbook_learning_view():
 
         st.subheader(sel_topic["title"])
 
-        
 
         c_tags = " ".join([f":blue-background[`{c}`]" for c in sel_topic.get("core_concepts", [])])
 
         st.markdown(f"🎯 **核心概念標籤：** {c_tags}")
 
-        
 
         a_tags = " ".join([f":green-background[`{a}`]" for a in sel_topic.get("articles", [])])
 
         st.markdown(f"📜 **關聯法條清單：** {a_tags}")
 
-    
 
     with col_card2:
 
@@ -3212,7 +3068,6 @@ def render_textbook_learning_view():
                 st.rerun()
 
 
-
     # 自動預覽關聯條文與司法權威判例要旨
 
     with st.expander("🔍 預覽本講關聯法條全文與司法權威判例要旨（即時聯動六法大庫）", expanded=False):
@@ -3221,7 +3076,6 @@ def render_textbook_learning_view():
 
             ctx_preview = fetch_topic_context(sel_topic)
 
-        
 
         st.markdown("#### 📜 【法定條文與立法意旨】")
 
@@ -3236,7 +3090,6 @@ def render_textbook_learning_view():
             if art_item.get("legislative_reason"):
 
                 st.caption(f"💡 立法理由：{art_item.get('legislative_reason')}")
-
 
 
         st.markdown("#### 🏛️ 【最高法院經典判例與裁判要旨】")
@@ -3254,7 +3107,6 @@ def render_textbook_learning_view():
         else:
 
             st.caption("本講關聯條文之深度判例與大法庭見解將於 AI 生成章節時完整融入。")
-
 
 
     # 按鈕行為分流與強制重生保護開關
@@ -3294,7 +3146,6 @@ def render_textbook_learning_view():
             )
 
 
-
     with col_btn2:
 
         with st.popover("⚙️ 開發者設定", width="stretch"):
@@ -3320,7 +3171,6 @@ def render_textbook_learning_view():
                 force_regen = False
 
                 st.caption("🔒 強制重新生成僅供開發者模式除錯使用。")
-
 
 
     if start_study_btn:
@@ -3380,7 +3230,6 @@ def render_textbook_learning_view():
             st.error(f"教材載入/生成失敗: {e_gen}")
 
 
-
     # 渲染教材（支援已固化章節直接展開）
 
     rendered_text = st.session_state.get(content_key, "")
@@ -3404,7 +3253,6 @@ def render_textbook_learning_view():
                 "token_cost": 0
 
             }
-
 
 
     if rendered_text:
@@ -3432,7 +3280,6 @@ def render_textbook_learning_view():
         st.markdown(rendered_text)
 
 
-
         # 司法字號防偽核驗與權威判解互動卡片（零字號幻覺把關）
 
         try:
@@ -3450,7 +3297,6 @@ def render_textbook_learning_view():
         except Exception:
 
             pass
-
 
 
         st.divider()
@@ -3542,9 +3388,6 @@ def render_textbook_learning_view():
                     st.rerun()
 
 
-
-
-
 def _clear_stage1_exam_answers():
     """頂層共用：清除一試模擬卷批改狀態、作答選項與報錯輸入快取（供首頁、命題、真題庫與講義共用）。"""
     st.session_state.pop("stage1_graded", None)
@@ -3571,7 +3414,6 @@ def render_judgements_ingest_view():
     st.write("免開終端機、免本機打指令！只要將司法院裁判壓縮檔（`.rar`、`.7z`、`.zip`、`.json`）放入 `data/judgements`，點選按鈕即可全自動低記憶體串流解壓、完成法學實質爭點分析與 IRAC 萃取，並在入庫後自動刪除原始壓縮包以釋放雲端硬碟空間！")
 
 
-
     op_tab_folder, op_tab_zip, op_tab_api, op_tab_core = st.tabs([
 
         "📂 方式一：【一鍵極速入庫】雲端硬碟 data/judgements 資料夾自動掃描 ➔ 爭點分析 ➔ 自動刪除 RAR",
@@ -3583,7 +3425,6 @@ def render_judgements_ingest_view():
         "⚡ 方式四：【母子庫架構】一鍵自百萬母庫萃取 60MB 司律精華子庫 (export_exam_core_db)"
 
     ])
-
 
 
     with op_tab_folder:
@@ -3599,13 +3440,11 @@ def render_judgements_ingest_view():
         from config import JUDGEMENTS_DIR, OPENDATA_INBOX_DIR, DATA_DIR, DEFAULT_WINDOWS_JUDGEMENTS_DIR
 
 
-
         # 監控目錄路徑（支援自訂覆寫，預設為 config.JUDGEMENTS_DIR）
 
         custom_input_path = st.session_state.get("custom_judgements_path", "")
 
         active_monitored_dir = Path(custom_input_path) if custom_input_path else JUDGEMENTS_DIR
-
 
 
         # 確保本地監控目錄實體存在（若在 Linux / Streamlit Cloud 自動於專案建立 data/judgements）
@@ -3617,7 +3456,6 @@ def render_judgements_ingest_view():
         except Exception:
 
             pass
-
 
 
         # 彙整所有可行的實體磁碟掃描候選目錄
@@ -3645,9 +3483,7 @@ def render_judgements_ingest_view():
                 candidate_scan_dirs.append(extra_p)
 
 
-
         target_ingest_dirs = [d for d in candidate_scan_dirs if d.exists()]
-
 
 
         # 彙整待處理之壓縮檔案
@@ -3661,7 +3497,6 @@ def render_judgements_ingest_view():
                         queued_files.append(f)
             except OSError:
                 continue
-
 
 
         # 去除重複檔案
@@ -3681,7 +3516,6 @@ def render_judgements_ingest_view():
                 unique_queued.append(qf)
 
 
-
         if unique_queued:
 
             st.info(f"📁 **當前鎖定目錄**：`{active_monitored_dir}`（偵測到 **{len(unique_queued)} 個** 待處理裁判打包檔）")
@@ -3691,13 +3525,11 @@ def render_judgements_ingest_view():
             st.caption(f"📦 待入庫總容量：`{tot_mb:.2f} MB` ｜ 格式支援：.rar, .7z, .zip, .json")
 
 
-
             for qf in unique_queued:
 
                 sz_mb = qf.stat().st_size / (1024 * 1024) if qf.exists() else 0
 
                 st.markdown(f"- 📄 **`{qf.name}`** ｜ 大小：`{sz_mb:.1f} MB` ｜ 格式：`{qf.suffix.upper()}` ｜ 狀態：⏳ **待解壓分析入庫**")
-
 
 
             col_del_opt, col_batch_opt = st.columns([2, 1])
@@ -3721,7 +3553,6 @@ def render_judgements_ingest_view():
                 batch_sz_val = st.select_slider("寫入批次大小：", options=[100, 200, 500, 1000, 2000], value=500, key="sel_batch_sz_folder")
 
 
-
             if st.button("🚀 一鍵啟動：低記憶體解壓入庫 ➔ 爭點智能分析 ➔ 刪除原檔釋放空間", type="primary", width="stretch", key="btn_run_folder_ingest"):
 
                 with st.spinner("正在啟動零拷貝串流解壓與爭點分析引擎..."):
@@ -3731,11 +3562,9 @@ def render_judgements_ingest_view():
                     from ingest_opendata_lowmem import low_memory_ingest
 
 
-
                     prog_bar = st.progress(0.0)
 
                     prog_txt = st.empty()
-
 
 
                     grand_added = 0
@@ -3745,17 +3574,14 @@ def render_judgements_ingest_view():
                     grand_freed_bytes = 0
 
 
-
                     for idx_f, target_f in enumerate(unique_queued, 1):
 
                         prog_txt.info(f"⚡ [檔案 {idx_f}/{len(unique_queued)}] 正在解析與實質爭點檢定：**{target_f.name}**...")
 
 
-
                         def _folder_prog_cb(n_curr, cur_doc_title, skipped=0):
 
                             prog_txt.info(f"⚡ [檔案 {idx_f}/{len(unique_queued)}] 已寫入 SQLite: **{grand_added + n_curr:,}** 筆（略過 {skipped:,}）｜ 分析中：`{cur_doc_title[:30]}`")
-
 
 
                         res_ingest = low_memory_ingest(
@@ -3771,7 +3597,6 @@ def render_judgements_ingest_view():
                         )
 
 
-
                         if res_ingest.get("success"):
 
                             grand_added += res_ingest.get("added", 0)
@@ -3785,9 +3610,7 @@ def render_judgements_ingest_view():
                             st.warning(f"處理檔案 {target_f.name} 時回報：{res_ingest.get('error')}")
 
 
-
                         prog_bar.progress(idx_f / len(unique_queued))
-
 
 
                     prog_bar.progress(1.0)
@@ -3797,8 +3620,7 @@ def render_judgements_ingest_view():
                     gc.collect()
 
 
-
-                    st.balloons()
+                    pass  # editorial UI: no balloons
 
                     freed_mb = grand_freed_bytes / (1024 * 1024)
 
@@ -3813,7 +3635,6 @@ def render_judgements_ingest_view():
         else:
 
             st.info(f"📁 **當前監控目錄**：`{active_monitored_dir}`")
-
 
 
             # 若處於遠端 Linux 雲端伺服器 (Streamlit Cloud)，提醒雲端伺服器無法直接穿透存取本地 Windows G 槽
@@ -3845,7 +3666,6 @@ def render_judgements_ingest_view():
                 st.caption(f"💡 **使用說明**：您可以在司法院資料開放平臺下載歷年月份裁判書（如 `.rar`、`.7z`、`.zip`），並直接複製到監控資料夾 `{active_monitored_dir}` 中，或利用下方上傳框直接上傳。回到本頁面點擊按鈕，系統將全自動串流解壓、完成法學實質爭點分析，並自動刪除原始壓縮包以釋放雲端硬碟空間！")
 
 
-
                 st.markdown("##### 📥 或直接在此將裁判壓縮包上傳至監控資料夾：")
 
                 quick_up = st.file_uploader("選取欲放入監控目錄之裁判壓縮檔 (.rar, .7z, .zip, .json, .jsonl)：", type=["rar", "7z", "zip", "json", "jsonl"], key="quick_uploader_to_judgements")
@@ -3866,11 +3686,9 @@ def render_judgements_ingest_view():
                             st.rerun()
 
 
-
             if st.button("🔄 重新掃描裁判資料夾", key="btn_rescan_judgements_empty"):
 
                 st.rerun()
-
 
 
         with st.expander("⚙️ 自訂或切換監控目錄路徑", expanded=False):
@@ -3892,7 +3710,6 @@ def render_judgements_ingest_view():
                     st.session_state["custom_judgements_path"] = new_input_dir.strip()
 
                     st.rerun()
-
 
 
     with op_tab_zip:
@@ -3920,7 +3737,6 @@ def render_judgements_ingest_view():
                     from ingest_opendata_lowmem import low_memory_ingest
 
 
-
                     with tempfile.NamedTemporaryFile(delete=False, suffix=Path(uploaded_op_file.name).suffix) as tmp_f:
 
                         uploaded_op_file.seek(0)
@@ -3938,17 +3754,14 @@ def render_judgements_ingest_view():
                         tmp_path = Path(tmp_f.name)
 
 
-
                     p_bar = st.progress(0.0)
 
                     p_text = st.empty()
 
 
-
                     def _stream_cb(added_count, cur_file, skipped=0):
 
                         p_text.info(f"⚡ 已串流寫入 SQLite 資料庫: {added_count:,} 筆（略過 {skipped:,}，目前檔案: {cur_file[:25]}...）")
-
 
 
                     try:
@@ -3961,7 +3774,7 @@ def render_judgements_ingest_view():
 
                         if res.get("success"):
 
-                            st.balloons()
+                            pass  # editorial UI: no balloons
 
                             st.success(f"🎉 串流匯入成功！本次成功寫入 {res.get('added', 0):,} 筆裁判至 SQLite 大庫，總計已達 {res.get('total_in_db', 0):,} 筆！全程記憶體維持在低負載安全區間。")
 
@@ -3982,7 +3795,6 @@ def render_judgements_ingest_view():
                         tmp_path.unlink(missing_ok=True)
 
                         gc.collect()
-
 
 
     with op_tab_api:
@@ -4014,7 +3826,6 @@ def render_judgements_ingest_view():
             api_pwd_in = st.text_input("司法院開放平臺密碼 (password)：", type="password", key="api_judicial_pwd")
 
 
-
         col_api_btn1, col_api_btn2 = st.columns([2, 1])
 
         with col_api_btn1:
@@ -4031,7 +3842,6 @@ def render_judgements_ingest_view():
                 st.session_state.pop("opendata_platform_token", None)
 
                 st.rerun()
-
 
 
         if btn_test_auth:
@@ -4069,7 +3879,6 @@ def render_judgements_ingest_view():
                         st.error(f"❌ 司法院驗證失敗：{auth_res.get('error')}")
 
 
-
         cur_token = st.session_state.get("judicial_api_token", "")
         cur_opendata_token = st.session_state.get("opendata_platform_token", "") or cur_token
 
@@ -4077,7 +3886,6 @@ def render_judgements_ingest_view():
 
             st.info(f"✅ **目前授權狀態**：已取得司法院官方通行 Token (`{(cur_token or cur_opendata_token)[:10]}...`)")
 
-            
 
             crawler_mode_tab1, crawler_mode_tab2, crawler_mode_tab3 = st.tabs([
 
@@ -4090,14 +3898,12 @@ def render_judgements_ingest_view():
             ])
 
 
-
             with crawler_mode_tab1:
 
                 st.markdown("##### 🚀 司法院開放平臺全月份裁判打包檔自動爬取與入庫")
 
                 st.caption("登入成功後，爬蟲會自動連線司法院開放平臺資料目錄，自動抓取官方打包好的各月份裁判檔（每個月份約數萬至十餘萬筆判決），直接串流下載並自動解壓入庫！")
 
-                
 
                 if st.button("🔍 步驟一：自動爬取官方可用之月份裁判清單", width="stretch", key="btn_crawl_month_datasets"):
 
@@ -4116,7 +3922,6 @@ def render_judgements_ingest_view():
                         else:
 
                             st.error(f"爬取資料集清單失敗: {res_ds.get('error')}")
-
 
 
                 crawled_datasets = st.session_state.get("crawled_month_datasets", [])
@@ -4141,7 +3946,6 @@ def render_judgements_ingest_view():
 
                     st.write(f"**資料描述**：{chosen_ds.get('desc', '月份裁判全文打包檔')}")
 
-                    
 
                     if st.button(f"📥 步驟二：自動下載並入庫【{chosen_ds['title']}】", type="primary", width="stretch", key="btn_download_month_dataset"):
 
@@ -4157,7 +3961,6 @@ def render_judgements_ingest_view():
 
                             stat_dl.info(f"已下載: {mb:.1f} MB (背景解壓縮與解析中)...")
 
-                        
 
                         month_crawler = JudicialBatchMonthCrawler(account=api_user_in, password=api_pwd_in)
 
@@ -4177,14 +3980,13 @@ def render_judgements_ingest_view():
 
                         if ingest_res.get("success"):
 
-                            st.balloons()
+                            pass  # editorial UI: no balloons
 
                             st.success(f"🎉 成功下載並解壓入庫！本次新增 {ingest_res['added']:,} 筆裁判，本機大庫總計已達 {ingest_res['total']:,} 筆！")
 
                         else:
 
                             st.error(f"下載入庫失敗: {ingest_res.get('error')}")
-
 
 
             with crawler_mode_tab2:
@@ -4218,7 +4020,6 @@ def render_judgements_ingest_view():
                         else:
 
                             st.error(f"拉取清單失敗：{jlist_res.get('error')}（提示：官方 API 僅於每日凌晨 00:00～06:00 開放）")
-
 
 
                 cached_jlist = st.session_state.get("cached_jlist", [])
@@ -4281,7 +4082,6 @@ def render_judgements_ingest_view():
                         st.success(f"🎉 批次同步完成！成功抓取並入庫 {added_count} 筆裁判全文！")
 
 
-
             with crawler_mode_tab3:
 
                 st.markdown("##### 🚀 依指定裁判 JID 單筆抓取入庫：")
@@ -4303,7 +4103,6 @@ def render_judgements_ingest_view():
                 with col_jid_act:
 
                     btn_fetch_jdoc = st.button("📥 線上抓取入庫", type="primary", width="stretch", key="btn_fetch_api_jdoc")
-
 
 
                 if btn_fetch_jdoc and inp_api_jid.strip():
@@ -4351,7 +4150,6 @@ def render_judgements_ingest_view():
                             st.error(f"調閱失敗：{doc_res.get('error')}（提示：官方 API 開放時段為每日凌晨 0 時至 6 時）")
 
 
-
     with op_tab_core:
 
         st.markdown("""
@@ -4389,7 +4187,6 @@ def render_judgements_ingest_view():
         core_sz_mb = (core_path.stat().st_size / (1024 * 1024)) if core_exists else 0
 
 
-
         c_col1, c_col2 = st.columns(2)
 
         with c_col1:
@@ -4411,7 +4208,6 @@ def render_judgements_ingest_view():
                 st.warning("- **子庫檔案**：尚未萃取\n- **預期容量**：約 20 ~ 60 MB (.db.gz < 25 MB)\n- **狀態**：⏳ 點選下方按鈕即可一鍵淬鍊提煉")
 
 
-
         st.markdown("##### ⚙️ 精華子庫萃取設定：")
 
         col_opt1, col_opt2 = st.columns([2, 1])
@@ -4430,7 +4226,6 @@ def render_judgements_ingest_view():
                 format_func=lambda x: "旗艦預設上限 (100,000 筆)" if x == 0 else (f"前 {x:,} 筆 (雲端推薦)" if x == 35000 else f"前 {x:,} 筆"),
                 key="sel_core_max_jud"
             )
-
 
 
         if st.button("🚀 立即啟動一鍵萃取：提煉司律精華子庫 + GZIP (export_exam_core_db)", type="primary", width="stretch", key="btn_run_core_export"):
@@ -4459,7 +4254,7 @@ def render_judgements_ingest_view():
 
                     )
 
-                    st.balloons()
+                    pass  # editorial UI: no balloons
 
                     new_sz = out_p.stat().st_size / (1024 * 1024)
 
@@ -4478,7 +4273,6 @@ def render_judgements_ingest_view():
                     st.error(f"萃取作業失敗: {ce}")
 
 
-
 # GitHub Release 實體資料庫直連網址與標籤頁
 
 RELEASE_DB_VERSION = "v1.0.1-11991"
@@ -4488,7 +4282,6 @@ RELEASE_DB_URL = "https://github.com/FDfrankie/law-exam-evaluator/releases/downl
 RELEASE_TAG_URL = "https://github.com/FDfrankie/law-exam-evaluator/releases/tag/v1.0.1-11991"
 
 MIN_VALID_DB_SIZE = 120 * 1024 * 1024  # 120MB 閥值（全量釋字813+憲判+萬則判例為 147MB+，小於 120MB 為舊版或殘檔）
-
 
 
 _DB_ASSETS_INITIALIZED = False
@@ -4639,9 +4432,6 @@ def ensure_database_assets() -> bool:
         return False
 
 
-
-
-
 def get_db_path() -> str:
     """獲取權威見解與判例資料庫之最優先實體路徑（統一委派 config.get_db_path，消除重複實作）。"""
     from config import get_db_path as _config_get_db_path
@@ -4739,9 +4529,7 @@ def get_realtime_database_stats() -> dict:
         pass
 
 
-
     stats["total_authority"] = stats["total_precedents"] + stats["total_constitutional"]
-
 
 
     # 兼容舊有鍵名與別名
@@ -4753,9 +4541,6 @@ def get_realtime_database_stats() -> dict:
     stats["total"] = stats["total_authority"]
 
     return stats
-
-
-
 
 
 @st.cache_data(ttl=1800, show_spinner=False)
@@ -4804,24 +4589,23 @@ if app_mode == MODE_HOME:
         _hero_status_badge = "⚖️ 權威判例與憲判大庫就緒"
         _hero_db_chip = f"🏛️ {db_stats.get('total_authority', 0):,} 筆釋字憲判與判例要旨"
 
-    hero_html = f"""<div style="padding: 26px 32px; border-radius: 16px; background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 50%, #2563eb 100%); color: white; margin-bottom: 24px; box-shadow: 0 10px 25px -5px rgba(30, 58, 138, 0.25), 0 8px 10px -6px rgba(30, 58, 138, 0.2); border: 1px solid rgba(255, 255, 255, 0.12);">
-    <div style="display: inline-flex; align-items: center; gap: 8px; background: rgba(255, 255, 255, 0.14); backdrop-filter: blur(8px); padding: 4px 14px; border-radius: 9999px; font-size: 0.84rem; font-weight: 600; color: #bfdbfe; margin-bottom: 12px; border: 1px solid rgba(255, 255, 255, 0.18);">
-        <span>⚖️ 司律法學研析平台</span>
-        <span style="opacity: 0.4;">•</span>
-        <span style="color: #6ee7b7;">{_hero_status_badge}</span>
+    hero_html = f"""<div style="padding: 22px 28px; border-radius: 4px; background: #FFFFFF; color: #1C1F24; margin-bottom: 20px; border: 1px solid #E4E0D8; border-left: 4px solid #1B365D;">
+    <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding-bottom: 10px; margin-bottom: 12px; border-bottom: 1px solid #EAE6DE; font-size: 0.78rem; letter-spacing: 0.08em; color: #5A6270;">
+        <span style="font-weight: 600; color: #1B365D;">JUDICIAL RESEARCH &amp; BAR EXAM WORKSPACE</span>
+        <span style="color: #8B2635; font-weight: 600;">{_hero_status_badge}</span>
     </div>
-    <h1 style="color: #ffffff; margin: 0 0 10px 0; font-size: 2.15rem; font-weight: 800; letter-spacing: -0.02em; line-height: 1.25;">
+    <h1 class="editorial-serif" style="color: #1C1F24; margin: 0 0 8px 0; font-size: 1.85rem; font-weight: 700; line-height: 1.3;">
         司律考試批改、命題、判解檢索與六法研析平台
     </h1>
-    <p style="color: #cbd5e1; font-size: 1.02rem; line-height: 1.65; margin: 0 0 16px 0; max-width: 980px;">
-        整合手寫試卷批改、司律一二試模擬命題、歷屆真題庫、判例／決議／大法庭／憲判字統一檢索、智慧六法與個人筆記整理的一站式研習工具。
+    <p style="color: #5A6270; font-size: 0.96rem; line-height: 1.7; margin: 0 0 14px 0; max-width: 920px;">
+        整合手寫試卷批閱、司律一二試模擬命題、歷屆真題、判例／決議／大法庭／憲判字統一檢索、全國六法與個人筆記檢索之法學研究工作台。
     </p>
-    <div style="display: flex; flex-wrap: wrap; gap: 8px;">
-        <span style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); padding: 3px 10px; border-radius: 6px; font-size: 0.82rem; color: #e2e8f0;">{_hero_db_chip}</span>
-        <span style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); padding: 3px 10px; border-radius: 6px; font-size: 0.82rem; color: #e2e8f0;">📜 全國六法法規 & 中央行政命令</span>
-        <span style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); padding: 3px 10px; border-radius: 6px; font-size: 0.82rem; color: #e2e8f0;">📝 手寫試卷掃描批閱</span>
-        <span style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); padding: 3px 10px; border-radius: 6px; font-size: 0.82rem; color: #e2e8f0;">✍️ IRAC 參考擬答</span>
-        <span style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); padding: 3px 10px; border-radius: 6px; font-size: 0.82rem; color: #e2e8f0;">🛡️ 案號真實性核對</span>
+    <div style="display: flex; flex-wrap: wrap; gap: 8px; font-size: 0.80rem; color: #4A5260;">
+        <span style="background: #FAF9F6; border: 1px solid #E4E0D8; padding: 2px 9px; border-radius: 3px;">{_hero_db_chip}</span>
+        <span style="background: #FAF9F6; border: 1px solid #E4E0D8; padding: 2px 9px; border-radius: 3px;">全國六法與中央行政命令</span>
+        <span style="background: #FAF9F6; border: 1px solid #E4E0D8; padding: 2px 9px; border-radius: 3px;">手寫試卷掃描批閱</span>
+        <span style="background: #FAF9F6; border: 1px solid #E4E0D8; padding: 2px 9px; border-radius: 3px;">IRAC 參考擬答</span>
+        <span style="background: #FAF9F6; border: 1px solid #E4E0D8; padding: 2px 9px; border-radius: 3px;">案號真實性核對</span>
     </div>
 </div>"""
     st.markdown(hero_html, unsafe_allow_html=True)
@@ -5067,7 +4851,6 @@ if app_mode == MODE_HOME:
         """)
 
 
-
     elif home_section == "📜 著作權與合理使用":
 
         st.subheader("📜 著作權與學術合理使用政策")
@@ -5093,7 +4876,6 @@ if app_mode == MODE_HOME:
 2. **補習班講義與私人筆記保護**：嚴禁將未經授權之受著作權保護講義作為商業販售使用。若有爭議題目，著作權人可隨時申請下架。
 
         """)
-
 
 
     elif home_section == "⚖️ 法律聲明與條款":
@@ -5123,7 +4905,6 @@ if app_mode == MODE_HOME:
 2. **官方正本雙軌直連**：經比對無誤之實體裁判均自動附加司法院裁判書官方檢索連結；若查無實體裁判文書，系統將主動以醒目警示標註，防範考生或實務工作者誤信不實字號。
 
         """)
-
 
 
     elif home_section == "📩 權益回報與移除申請":
@@ -5169,7 +4950,6 @@ if app_mode == MODE_HOME:
             fb_submit = st.form_submit_button("📤 立即向作者提交回報", type="primary")
 
 
-
             if fb_submit:
 
                 if not fb_desc.strip():
@@ -5189,11 +4969,9 @@ if app_mode == MODE_HOME:
                         st.error(f"提交失敗: {efb}")
 
 
-
 elif app_mode == MODE_TEXTBOOK or any(k in str(app_mode) for k in ["教科書", "體系教科書", "專題教科書", "自學"]):
 
     render_textbook_learning_view()
-
 
 
 elif app_mode == MODE_EVAL or any(k in app_mode for k in ["試卷", "評分", "批改", "手寫"]):
@@ -5211,9 +4989,7 @@ elif app_mode == MODE_EVAL or any(k in app_mode for k in ["試卷", "評分", "�
         pass
 
 
-
     col1, col2 = st.columns([1, 1])
-
 
 
     with col1:
@@ -5227,7 +5003,6 @@ elif app_mode == MODE_EVAL or any(k in app_mode for k in ["試卷", "評分", "�
         if "rubric_text_content" not in st.session_state:
 
             st.session_state.rubric_text_content = ""
-
 
 
         if st.session_state.get("imported_from_bank_label"):
@@ -5252,7 +5027,6 @@ elif app_mode == MODE_EVAL or any(k in app_mode for k in ["試卷", "評分", "�
                     st.rerun()
 
 
-
         q_input_mode = st.radio(
 
             "題目提供方式：",
@@ -5262,7 +5036,6 @@ elif app_mode == MODE_EVAL or any(k in app_mode for k in ["試卷", "評分", "�
             horizontal=True
 
         )
-
 
 
         new_extracted_q = None
@@ -5295,7 +5068,6 @@ elif app_mode == MODE_EVAL or any(k in app_mode for k in ["試卷", "評分", "�
 
                         sel_dq_idx = st.selectbox("選擇實戰試題或百題檔案：", range(len(filtered_dqs)), format_func=lambda i: q_labels[i], key="sel_drive_q_file")
 
-                    
 
                     chosen_dq = filtered_dqs[sel_dq_idx]
 
@@ -5314,7 +5086,6 @@ elif app_mode == MODE_EVAL or any(k in app_mode for k in ["試卷", "評分", "�
                 else:
 
                     st.info("💡 目前雲端硬碟中暫未偵測到實戰試題或百題檔案。")
-
 
 
         elif q_input_mode == "👥 從社群考生共享題庫挑選題目":
@@ -5342,7 +5113,6 @@ elif app_mode == MODE_EVAL or any(k in app_mode for k in ["試卷", "評分", "�
             else:
 
                 st.info("💡 目前社群共享庫中暫無試題，您所輸入或上傳之試題評分後將自動典藏共享！")
-
 
 
         elif q_input_mode == "📷 拍照 / 圖片上傳試題 (AI 自動 OCR)":
@@ -5412,7 +5182,6 @@ elif app_mode == MODE_EVAL or any(k in app_mode for k in ["試卷", "評分", "�
                         st.error(f"試題檔案解析失敗: {qfe}")
 
 
-
             if new_extracted_q:
 
                 if new_extracted_q != st.session_state.get("last_extracted_q"):
@@ -5422,7 +5191,6 @@ elif app_mode == MODE_EVAL or any(k in app_mode for k in ["試卷", "評分", "�
                     st.session_state.last_extracted_q = new_extracted_q
 
                     st.success("✅ 題目已成功辨識！內容已自動填入下方，您可直接檢視或微調：")
-
 
 
         question_text = st.text_area(
@@ -5438,7 +5206,6 @@ elif app_mode == MODE_EVAL or any(k in app_mode for k in ["試卷", "評分", "�
         )
 
         st.session_state.question_text_content = question_text
-
 
 
         # 開發者專屬：自 Google Drive 講義庫選取評分標準 (真傳講義給 AI 閱卷)
@@ -5478,7 +5245,6 @@ elif app_mode == MODE_EVAL or any(k in app_mode for k in ["試卷", "評分", "�
                         st.caption("ℹ️ 本講義為手寫或掃描原稿，點擊下方將自動調用 Gemini 多模態視覺 OCR 進行高解析辨識並建立快取。")
 
 
-
                     if st.button("📥 一鍵將此講義全文帶入評分標準", key="btn_apply_eval_note"):
 
                         with st.spinner(f"正在自 Google Drive 提取《{chosen_eval_note['filename']}》全文..."):
@@ -5496,7 +5262,6 @@ elif app_mode == MODE_EVAL or any(k in app_mode for k in ["試卷", "評分", "�
                                 st.rerun()
 
 
-
         rubric_text = st.text_area(
 
             "評分標準 / 參考擬答 (選填，留空則由 AI 自律法學知識庫推導)：",
@@ -5510,7 +5275,6 @@ elif app_mode == MODE_EVAL or any(k in app_mode for k in ["試卷", "評分", "�
         )
 
         st.session_state.rubric_text_content = rubric_text
-
 
 
     with col2:
@@ -5528,11 +5292,9 @@ elif app_mode == MODE_EVAL or any(k in app_mode for k in ["試卷", "評分", "�
         )
 
 
-
         all_images = []
 
         all_texts = []
-
 
 
         if uploaded_files:
@@ -5548,7 +5310,6 @@ elif app_mode == MODE_EVAL or any(k in app_mode for k in ["試卷", "評分", "�
                 if imgs:
 
                     all_images.extend(imgs)
-
 
 
             total_extracted_chars = sum(len(t) for t in all_texts if not t.startswith("["))
@@ -5572,9 +5333,7 @@ elif app_mode == MODE_EVAL or any(k in app_mode for k in ["試卷", "評分", "�
                     st.image(all_images[0], width="stretch")
 
 
-
     start_eval = st.button("🚀 開始評閱試卷", type="primary", width="stretch")
-
 
 
     if start_eval:
@@ -5616,7 +5375,6 @@ elif app_mode == MODE_EVAL or any(k in app_mode for k in ["試卷", "評分", "�
                 pass
 
 
-
             with st.spinner("⚖️ 正在運用 Gemini 視覺OCR 文字辨識進行手寫辨識、三段論法邏輯檢驗與爭點比對..."):
 
                 try:
@@ -5644,7 +5402,7 @@ elif app_mode == MODE_EVAL or any(k in app_mode for k in ["試卷", "評分", "�
                     st.session_state["last_eval_result"] = result
                     st.session_state["last_eval_question"] = question_text
 
-                    st.balloons()
+                    pass  # editorial UI: no balloons
 
                     st.success("評閱完成！診斷報告已即時同步至 Google Drive！")
 
@@ -5660,7 +5418,6 @@ elif app_mode == MODE_EVAL or any(k in app_mode for k in ["試卷", "評分", "�
 
                         eval_md_rep += f"**【漏論爭點】**：{', '.join(result.get('missed_issues', []))}"
 
-                        
 
                         uploaded_fnames = [f.name for f in uploaded_files] if uploaded_files else []
 
@@ -5815,7 +5572,6 @@ elif app_mode == MODE_EVAL or any(k in app_mode for k in ["試卷", "評分", "�
             )
 
 
-
     # 3. 若為開發者本人，展示作答與評閱深度調閱室（一般訪客不可見）
 
     if is_developer():
@@ -5823,7 +5579,6 @@ elif app_mode == MODE_EVAL or any(k in app_mode for k in ["試卷", "評分", "�
         st.divider()
 
         render_developer_submission_viewer_ui()
-
 
 
 # ----------------- 模式 2: 模擬命題 -----------------
@@ -5835,7 +5590,6 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
     st.write("可放入個人手寫/打字讀書筆記、指定考科與考點，由法學大模型為您量身打造司律一試選擇題或二試實例申論題。")
 
 
-
     tab_ai_gen, tab_shared_pool = st.tabs(["🎲 AI 即時命題", "📚 共享題庫隨選刷題"])
 
     with tab_shared_pool:
@@ -5843,13 +5597,10 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
         render_shared_question_pool_ui()
 
 
-
     with tab_ai_gen:
 
 
-
         stage = st.radio("選擇考試階段：", ["一試 (選擇題 / 單選題)", "二試 (申論實例題)"], horizontal=True)
-
 
 
         col_sub1, col_sub2 = st.columns([1, 1])
@@ -5903,7 +5654,6 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                 subject = subject_choice.split(" ")[0]
 
 
-
         with col_sub2:
 
             st.markdown("##### 🎯 第二步：設定編章節與核心考點爭點")
@@ -5915,11 +5665,9 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                 raw_chapters = get_taxonomy_chapters_for_subject(subject)
 
 
-
             chapter_options = ["🌟 全編章通用 / 跨章節綜合考點"] + raw_chapters if raw_chapters else ["🌟 全編章通用 / 跨章節綜合考點"]
 
             chapter_choice = st.selectbox("體系編章/專題：", chapter_options, key=f"sel_chapter_{domain_choice}_{subject}")
-
 
 
             is_all_ch = "全編章" in chapter_choice
@@ -5931,7 +5679,6 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                 raw_sections = get_sections(domain_choice, subject, chapter_choice)
 
 
-
             if raw_sections and len(raw_sections) > 1:
 
                 sec_options = ["🌟 本單元全部節次/條文"] + raw_sections
@@ -5941,7 +5688,6 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
             else:
 
                 section_choice = raw_sections[0] if raw_sections else ""
-
 
 
             # 抓取該節/章之具體千級考點爭點清單
@@ -5963,13 +5709,11 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                 cur_issues = get_issues(domain_choice, subject, chapter_choice, sec_param)
 
 
-
             if not cur_issues:
 
                 fallback_map = get_subject_topics_taxonomy(subject)
 
                 cur_issues = list(fallback_map.keys())
-
 
 
             # 支援多選高頻核心考點爭點 (multiselect)
@@ -5987,7 +5731,6 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                 key=f"msel_topics_{domain_choice}_{subject}_{chapter_choice}_{section_choice}"
 
             )
-
 
 
             # 2. 加入客製化出題範圍與新增自訂爭點工具區
@@ -6037,7 +5780,6 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                         scope_placeholder = "例如：近五年最高法院民事大法庭裁定專題、111-113年憲判字重要判決..."
 
 
-
                     _pending_statute_topic = str(st.session_state.pop("gen_from_statute_topic", "") or "").strip()
                     if _pending_statute_topic:
                         st.session_state[f"txt_custom_scope_{subject}"] = _pending_statute_topic
@@ -6057,7 +5799,6 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                         key=f"txt_custom_scope_{subject}"
 
                     )
-
 
 
                 # 自訂新增爭點考點
@@ -6095,7 +5836,6 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                             st.rerun()
 
 
-
                 adhoc_list = st.session_state.get(f"adhoc_topics_list_{subject}", [])
 
                 if adhoc_list:
@@ -6111,11 +5851,9 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                         st.rerun()
 
 
-
             # 3. 自動合成組合提示文字 (Combines multiselect + custom scope + adhoc topics + selected drive notes)
 
             assembled_parts = []
-
 
 
             # (1) 勾選的高頻爭點
@@ -6129,7 +5867,6 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                 assembled_parts.append(f"【命題體系編章】：{subject} - {chapter_choice}" + (f" ({section_choice})" if section_choice and "全部" not in section_choice else ""))
 
 
-
             # (2) 自訂新增考點
 
             adhoc_list = st.session_state.get(f"adhoc_topics_list_{subject}", [])
@@ -6137,7 +5874,6 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
             if adhoc_list:
 
                 assembled_parts.append("【額外自訂考點】：\n" + "\n".join([f"- {a}" for a in adhoc_list]))
-
 
 
             # (3) 勾選個人筆記核心範圍（出題案例素材）
@@ -6153,7 +5889,6 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                     assembled_parts.append("【勾選個人筆記核心範圍（出題案例素材）】：\n" + "\n".join([f"- {name}" for name in note_titles]))
 
 
-
             # (4) 客製化範圍
 
             custom_scope_val = st.session_state.get(f"txt_custom_scope_{subject}", "").strip()
@@ -6167,9 +5902,7 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                 assembled_parts.append(f"【指定命題類型】：{scope_mode}")
 
 
-
             auto_assembled_text = "\n\n".join(assembled_parts)
-
 
 
             # 追蹤上一次的自動合成內容，判斷使用者是否有手動編輯
@@ -6179,7 +5912,6 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
             topic_content_key = f"exam_topic_content_{subject}"
 
 
-
             if auto_assembled_text != st.session_state.get(last_auto_key):
 
                 st.session_state[topic_content_key] = auto_assembled_text
@@ -6187,9 +5919,7 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                 st.session_state[last_auto_key] = auto_assembled_text
 
 
-
             current_topic_val = st.session_state.get(topic_content_key, auto_assembled_text)
-
 
 
             # 顯示整合後的出題核心考點文字區
@@ -6207,7 +5937,6 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
             )
 
             st.session_state[topic_content_key] = topic
-
 
 
             total_selected_count = len(sel_preset_topics) + len(adhoc_list)
@@ -6231,11 +5960,7 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                 st.caption(f"💡 目前已設定 {' ｜ '.join(badges)}，AI 將依此精準命題！")
 
 
-
-
-
         st.markdown("#### 📚 放入我的個人筆記 / 爭點講義（支援手寫 PDF 與圖片）")
-
 
 
         # 預先讀取雲端筆記清單，確保標籤與計數精確（經 @st.cache_data 快取）
@@ -6270,7 +5995,6 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                         st.caption(f"⚡ 已自您的 Google Drive「資源」與筆記庫自動偵測並收錄 **{len(drive_notes)} 份** 個人手寫與打字法學筆記（免下載免上傳，點選即讀！）：")
 
 
-
                         # 科目分類群組與統計
 
                         CIVIL_GROUP = ["民總", "債總", "債各", "物權", "身分法", "民法", "民法考古題"]
@@ -6284,7 +6008,6 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                         IP_GROUP = ["專利法", "商標法", "著作權法", "智慧財產權法"]
 
 
-
                         civil_count = sum(1 for n in drive_notes if n["subject"] in CIVIL_GROUP)
 
                         crim_count = sum(1 for n in drive_notes if n["subject"] in CRIM_GROUP)
@@ -6296,13 +6019,11 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                         ip_count = sum(1 for n in drive_notes if n["subject"] in IP_GROUP)
 
 
-
                         sub_counts = {}
 
                         for n in drive_notes:
 
                             sub_counts[n["subject"]] = sub_counts.get(n["subject"], 0) + 1
-
 
 
                         cat_options = [
@@ -6324,7 +6045,6 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                         for s, c in sorted(sub_counts.items(), key=lambda x: -x[1]):
 
                             cat_options.append(f"【{s}】(共 {c} 份)")
-
 
 
                         # 智能預設選中匹配當前考科
@@ -6352,7 +6072,6 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                             elif any(k in subject for k in ["智財", "智慧財產", "專利", "商標", "著作"]):
 
                                 default_cat_idx = 5
-
 
 
                         col_sel1, col_sel_nat = st.columns([1.1, 1.1])
@@ -6384,7 +6103,6 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                                 key="sel_note_nature_filter"
 
                             )
-
 
 
                         # 依分類篩選筆記
@@ -6434,7 +6152,6 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                             cat_display = target_sub
 
 
-
                         # 依性質二次過濾，徹底排除題目混入筆記
 
                         if "個人讀書筆記" in sel_doc_nature:
@@ -6454,11 +6171,9 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                             filtered_notes = base_notes
 
 
-
                         st.markdown("##### 📑 勾選欲作為本次命題核心範圍的個人筆記（勾選之筆記即為本次爭點與案例素材）：")
 
                         st.caption(f"💡 目前【{cat_display}】共篩選出 **{len(filtered_notes)} 份** 雲端筆記。支援多選，勾選後系統自動擷取其內容彙整為命題材料，並將標題注入出題提示詞！")
-
 
 
                         c_act1, c_act2, c_act3 = st.columns([1.2, 1.2, 2.6])
@@ -6516,11 +6231,9 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                         )
 
 
-
                         if selected_drive_notes:
 
                             uncached_count = sum(1 for n in selected_drive_notes if not st.session_state.get(f"cached_note_text_{n['filename']}"))
-
 
 
                             col_load1, col_load2 = st.columns([2, 1])
@@ -6548,7 +6261,6 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                                         key="btn_refresh_selected_notes"
 
                                     )
-
 
 
                             if load_sel_btn:
@@ -6584,7 +6296,6 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                                 status_txt.text("✅ 所選筆記提取完成！")
 
                                 st.rerun()
-
 
 
                             # 彙整所有已讀取之筆記文字
@@ -6626,13 +6337,11 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                                         pass
 
 
-
                             if all_selected_texts:
 
                                 notes_from_drive = "\n\n---\n\n".join(all_selected_texts)
 
                                 st.success(f"🎉 成功鎖定 **{len(valid_selected_notes)} / {len(selected_drive_notes)} 份** 雲端筆記，累計取得 **{len(notes_from_drive):,}** 字元！已自動帶入命題引擎。")
-
 
 
                                 with st.expander(f"🔍 檢視已鎖定之 {len(valid_selected_notes)} 份筆記全文重點與考點爭點", expanded=False):
@@ -6672,7 +6381,6 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                     st.error(f"讀取 Google Drive 筆記失敗: {e_drive}")
 
 
-
         notes_from_file = ""
 
         with note_tab_upload:
@@ -6708,7 +6416,6 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                     st.error(f"檔案解析失敗: {pe}")
 
 
-
         notes_from_text = ""
 
         with note_tab_text:
@@ -6728,7 +6435,6 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
             )
 
 
-
         notes_from_coursework = ""
 
         with note_tab_cw:
@@ -6744,7 +6450,6 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                     if not cw_sub_list:
 
                         cw_sub_list = cw_list
-
 
 
                     all_cw_label = f"🌟 【全部分析】引用此考科所有名師講義重點 (共 {len(cw_sub_list)} 份)"
@@ -6784,13 +6489,11 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                 st.info("💡 講義索引檔案載入中（若尚未生成完畢，稍候將自動呈現）。")
 
 
-
         final_notes = (notes_from_text if notes_from_text else (notes_from_drive if notes_from_drive else (notes_from_file if notes_from_file else notes_from_coursework))).strip()
 
         if final_notes:
 
             st.info(f"💡 目前已載入個人筆記重點（共 {len(final_notes):,} 字），命題引擎將嚴密結合您的筆記重點進行客製化命題！")
-
 
 
         # _clear_stage1_exam_answers() 已提升至模組頂層共用
@@ -6803,7 +6506,6 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                 "📋 試題疑義報錯審查日誌與修正清單",
                 "📌 錯題複習特訓 & 弱點分析"
             ])
-
 
 
             with stage1_tab_ai:
@@ -6846,9 +6548,7 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                         q_count = int(q_count_option.split(" ")[0])
 
 
-
                 q_difficulty = st.slider("🎯 題目難度設定：", min_value=1, max_value=10, value=10, help="10分滿分即為考選部司律一試全真難度；新手練習可調至1~5分", key="stage1_difficulty_slider")
-
 
 
                 if st.button("🎲 開始生成一試全真模擬測驗題卷", type="primary", width="stretch"):
@@ -6876,7 +6576,6 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                             final_notes = "\n\n---\n\n".join(auto_texts)
 
 
-
                     progress_bar = st.progress(0)
 
                     status_text = st.empty()
@@ -6884,13 +6583,11 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                     status_text.text(f"正在以司律一試命題規格（難度 {q_difficulty}/10）批次生成 {q_count} 題，每批 5 題穩定出題中...")
 
 
-
                     def update_progress(curr, tot):
 
                         progress_bar.progress(min(1.0, curr / tot))
 
                         status_text.text(f"已完成 {curr} / {tot} 題...")
-
 
 
                     try:
@@ -6918,7 +6615,6 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                         progress_bar.progress(1.0)
 
 
-
                         # 自動將 AI 題目、解答、詳解加入雲端題庫供全體考生隨選抽考
 
                         bank_mgr = get_mcq_bank_manager()
@@ -6934,7 +6630,6 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                         )
 
                         _clear_stage1_exam_answers()
-
 
 
                         try:
@@ -6974,7 +6669,6 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                             pass
 
 
-
                         status_text.success(f"🎉 成功生成【{subject}】共 {len(exam_res.get('questions', []))} 題司律一試測驗卷！")
 
                         if added_cnt > 0:
@@ -6984,17 +6678,14 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                         st.session_state["stage1_exam_data"] = exam_res
 
 
-
                     except Exception as e:
 
                         st.error(f"出題失敗: {e}")
 
 
-
             with stage1_tab_bank:
 
                 bank_mgr = get_mcq_bank_manager()
-
 
 
                 sel_bank_sub = st.selectbox(
@@ -7012,7 +6703,6 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                 norm_sub = normalize_subject_key(sel_bank_sub)
 
 
-
                 if norm_sub == SUBJECT_ADMIN_LAW:
 
                     st.markdown("#### 📖 司律一試行政法 300 題全真模擬題庫（精選範本試卷）")
@@ -7024,7 +6714,6 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                     st.markdown(f"#### 📖 司律一試【{norm_sub}】全真模擬題庫實戰（精選範本試卷）")
 
                     st.write(f"已完整解析收錄《司律一試{norm_sub}全真模擬試題大庫》，支援自選篇章大類、考點分類專題與抽考題數，包含標準答案速查表、逐題解析與實務裁判字號！")
-
 
 
                 c300_col1, c300_col2, c300_col3 = st.columns([1, 1, 1])
@@ -7078,7 +6767,6 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                         take_count = int(count_300_choice.split(" ")[0])
 
 
-
                 btn_label = "🚀 從 300 題庫抽取試題開始測驗" if norm_sub == SUBJECT_ADMIN_LAW else f"🚀 從【{norm_sub}】題庫抽取試題開始測驗"
 
                 if st.button(btn_label, type="primary", width="stretch", key=f"btn_draw_{norm_sub}"):
@@ -7110,13 +6798,11 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                         st.rerun()
 
 
-
             with stage1_tab_upload:
 
                 st.markdown("#### 📥 選擇題考題 PDF / Word 試卷解析入庫")
 
                 st.write("支援上傳考選部一試真題 PDF、補習班模擬考卷或個人彙整試卷，系統將自動解析題幹、選項 (A)(B)(C)(D)、答案與解析，並自動收錄至雲端共享題庫供全體考生抽考！")
-
 
 
                 up_col1, up_col2 = st.columns([1, 1])
@@ -7146,7 +6832,6 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                     )
 
 
-
                 manual_mcq_input = st.text_area(
 
                     "或直接貼上試卷純文字內容（支援題號 1. 2. 與 (A)(B)(C)(D) 選項）：",
@@ -7158,7 +6843,6 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                     key="manual_mcq_paste_area"
 
                 )
-
 
 
                 if st.button("🚀 開始結構化解析並入庫", type="primary", width="stretch", key="btn_run_pdf_import"):
@@ -7193,7 +6877,6 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                         raw_content = manual_mcq_input.strip()
 
 
-
                     if not raw_content:
 
                         st.warning("請先上傳試卷檔案或貼上試卷內容！")
@@ -7205,7 +6888,6 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                             bank_mgr = get_mcq_bank_manager()
 
                             added, extracted = bank_mgr.import_mcqs_from_pdf_text(raw_content, filename=fname, default_subject=pdf_sub)
-
 
 
                         if not extracted:
@@ -7269,7 +6951,6 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                             st.divider()
 
 
-
             with stage1_tab_reports:
 
                 st.markdown("#### 📋 司律一試試題疑義報錯、下架與 AI 審查紀錄")
@@ -7277,11 +6958,9 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                 st.write("貫徹【先撤下保護】原則：試題一經報錯立即移出抽考題池；附具體理由者，經 AI 權威審查判定修正或釋疑後重新上架！")
 
 
-
                 bank_mgr = get_mcq_bank_manager()
 
                 reports = bank_mgr.reports_log
-
 
 
                 if not reports:
@@ -7299,7 +6978,6 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                         unique_reports[rep_id] = v
 
 
-
                     total_rep = len(unique_reports)
 
                     under_rev = sum(1 for v in unique_reports.values() if v.get("status") == "under_review")
@@ -7307,7 +6985,6 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                     corrected = sum(1 for v in unique_reports.values() if v.get("status") == "verified_corrected")
 
                     kept = sum(1 for v in unique_reports.values() if v.get("status") == "verified_original")
-
 
 
                     mcol1, mcol2, mcol3, mcol4 = st.columns(4)
@@ -7319,7 +6996,6 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                     mcol3.metric("✅ 審查確認修正", f"{corrected} 題", delta="題幹解答已更新")
 
                     mcol4.metric("💡 理由釋疑完畢", f"{kept} 題", delta="增補詳解重新上架")
-
 
 
                     st.divider()
@@ -7341,7 +7017,6 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                             status_badge = "💡 【原題合法・已增補釋疑重新上架】"
 
 
-
                         with st.expander(f"{status_badge} [{rdata.get('subject', '法學')}] {rdata.get('original_question', '')[:35]}..."):
 
                             st.markdown(f"**原試題題幹**：\n{rdata.get('original_question')}")
@@ -7355,7 +7030,6 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                             if rdata.get("corrected_answer"):
 
                                 st.success(f"**修正後正確答案**：`({rdata.get('corrected_answer')})`")
-
 
 
             with stage1_tab_wrong:
@@ -7394,7 +7068,6 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                     render_exam_pacing_timer(len(questions))
 
 
-
                 col_sec_head, col_sec_cat = st.columns([2, 1])
 
                 with col_sec_head:
@@ -7422,7 +7095,6 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                         view_cat_filter = "🌟 顯示全卷考點試題"
 
 
-
                 draft_answers = st.session_state.setdefault("stage1_draft_answers", {})
                 user_answers = dict(draft_answers)
 
@@ -7433,7 +7105,6 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                     cat = q.get("category", "")
 
                     cat_display = f" `{cat}`" if cat else ""
-
 
 
                     # 若有選定分類過濾，且不符合當前分類，則跳過顯示
@@ -7447,7 +7118,6 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                             continue
 
 
-
                     st.markdown(f"#### 第 {q_no} 題{cat_display}")
 
                     if q.get("case_facts"):
@@ -7455,9 +7125,7 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                         st.info(f"**【題組共通案件事實】**：\n\n{q.get('case_facts')}")
 
 
-
                     st.write(q.get("question"))
-
 
 
                     opts = q.get("options", {})
@@ -7469,7 +7137,6 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                         if k in opts:
 
                             choice_options.append(f"({k}) {opts[k]}")
-
 
 
                     user_ans = st.radio(
@@ -7490,9 +7157,7 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                         draft_answers[str(q_no)] = user_ans[1]
 
 
-
                     st.write("")
-
 
 
                 col_submit, col_export_md, col_export_doc, col_export_pdf, col_export_blank_pdf, col_reset = st.columns([1.2, 0.9, 1.0, 1.0, 1.0, 0.8])
@@ -7578,7 +7243,7 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                             score += 1
                     total_q = len(questions)
                     pct = int(score / total_q * 100) if total_q > 0 else 0
-                    st.balloons()
+                    pass  # editorial UI: no balloons
                     st.success(f"🎉 測驗批改完成！總成績：{score} / {total_q} 題（得分率：{pct}%）")
 
                     exam_sig = f"{exam_data.get('subject', '')}|{exam_data.get('topic', '')}|{len(questions)}|{sorted((u_answers or {}).items())}"
@@ -7619,7 +7284,6 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                         st.session_state["stage1_wrong_recorded_sig"] = exam_sig
 
 
-
                     diag_cols = st.columns(min(len(cat_stats), 4) if cat_stats else 1)
 
                     for idx_c, (c_name, stats) in enumerate(cat_stats.items()):
@@ -7655,13 +7319,11 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                                 st.caption(f"錯題題號：第 {', '.join(map(str, stats['missed']))} 題")
 
 
-
                 # 第二部分：標準答案速查表 (置於試題區與線上批改評分之後，避免提前洩題)
 
                 st.divider()
 
                 st.subheader(f"📋 【第二部分：標準答案速查表】(共 {len(questions)} 題)")
-
 
 
                 u_answers_map = st.session_state.get("stage1_user_answers", user_answers) if is_graded else {}
@@ -7710,11 +7372,9 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                                     st.info(f"**第 {q_num} 題**：{ans_badge}")
 
 
-
                 st.divider()
 
                 st.subheader("💡 【第三部分：逐題詳細解析與實務裁判出處】")
-
 
 
                 # 錯題專屬過濾檢視 (錯題本)
@@ -7763,7 +7423,6 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                     err_view_mode = "🌟 全卷解析"
 
 
-
                 for q in questions:
 
                     q_no = q.get("question_no")
@@ -7793,7 +7452,6 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                             st.warning("⚠️ **【撤下保護中】**：本題目前正在進行疑義覆審，已暫時移出題庫抽題池。")
 
 
-
                         if q.get("core_issue"):
 
                             st.markdown(f"**【核心爭點】**：:blue[{q.get('core_issue')}]")
@@ -7805,7 +7463,6 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                         st.markdown("**【逐項解析與盲點辨析】**：")
 
                         st.write(q.get("explanation", ""))
-
 
 
                         # 試題疑義報錯 / AI 審查表單
@@ -7837,7 +7494,6 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                                     rep_res = bank_mgr.report_and_adjudicate_question(q, user_rep_reason)
 
                                     st.session_state[f"rep_res_{q_no}"] = rep_res
-
 
 
                             if f"rep_res_{q_no}" in st.session_state:
@@ -7887,7 +7543,6 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                                     q["explanation"] = rep_res.get("new_explanation", q.get("explanation"))
 
                                     q["status"] = "verified_original"
-
 
 
         else:
@@ -7955,7 +7610,6 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                         st.error(f"出題失敗: {e}")
 
 
-
             if "stage2_exam_data" in st.session_state:
 
                 res = st.session_state["stage2_exam_data"]
@@ -7969,13 +7623,11 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                 st.write(res.get("question_facts", ""))
 
 
-
                 st.markdown("#### ❓ 請回答下列問題：")
 
                 for sub in res.get("sub_questions", []):
 
                     st.write(f"- **{sub}**")
-
 
 
                 with st.expander("🔍 查看命題核心爭點與評分指標"):
@@ -7987,9 +7639,7 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                     st.info(f"**命題要點與得分關鍵：**\n{res.get('scoring_criteria', '')}")
 
 
-
                 full_q_text = f"【案例事實】：\n{res.get('question_facts', '')}\n\n【問題】：\n" + "\n".join(res.get("sub_questions", []))
-
 
 
                 cq_col1, cq_col2 = st.columns(2)
@@ -8028,7 +7678,6 @@ elif app_mode == MODE_GEN or any(k in app_mode for k in ["模擬", "命題", "�
                         mime="text/markdown",
                         key="dl_stage2_model_answer_md",
                     )
-
 
 
 # ----------------- 模式 3: 歷年真題 -----------------
@@ -8082,13 +7731,11 @@ elif app_mode == MODE_BANK or any(k in app_mode for k in ["真題", "題庫"]):
             scol1, scol2, scol3, scol4 = st.columns(4)
 
 
-
             all_categories = ["全部類別"] + sorted(list(set(x.get("category", "") for x in catalog if x.get("category"))))
 
             all_schools = ["全部學校/機構"] + sorted(list(set(x.get("school", "") for x in catalog if x.get("school"))))
 
             all_years = ["全部年度"] + sorted(list(set(str(x.get("year", "")) for x in catalog if x.get("year"))), reverse=True)
-
 
 
             with scol1:
@@ -8106,7 +7753,6 @@ elif app_mode == MODE_BANK or any(k in app_mode for k in ["真題", "題庫"]):
             with scol4:
 
                 search_kw = st.text_input("搜尋科目/關鍵字：", placeholder="例如：民法、刑法、憲法、行政法...")
-
 
 
             # 篩選邏輯
@@ -8132,9 +7778,7 @@ elif app_mode == MODE_BANK or any(k in app_mode for k in ["真題", "題庫"]):
                 filtered = [x for x in filtered if kw in x.get("subject", "").lower() or kw in x.get("department", "").lower() or kw in x.get("exam_text", "").lower()]
 
 
-
             st.caption(f"共檢索到 **{len(filtered)}** 份試卷（題庫總計收錄 {len(catalog)} 份）：")
-
 
 
             for idx, item in enumerate(filtered[:30], 1): # 每次顯示前 30 筆
@@ -8156,7 +7800,6 @@ elif app_mode == MODE_BANK or any(k in app_mode for k in ["真題", "題庫"]):
                 pdf_url = item.get("pdf_url", "")
 
 
-
                 with st.expander(f"📄 [{yr}年] {sch} - {dept} ｜ 【{subj}】 ({cat})"):
 
                     st.markdown(f"**考試科目**：{subj} ｜ **系所組別**：{dept} ｜ **年度**：{yr} ｜ **官方連結**：[點此檢視原始試卷]({pdf_url})")
@@ -8164,13 +7807,11 @@ elif app_mode == MODE_BANK or any(k in app_mode for k in ["真題", "題庫"]):
                     st.divider()
 
 
-
                     # 試題內容
 
                     st.markdown("#### 試題內容：")
 
                     st.write(text)
-
 
 
                     # 若文字較短（如掃描影像），提供 OCR 按鈕
@@ -8192,7 +7833,6 @@ elif app_mode == MODE_BANK or any(k in app_mode for k in ["真題", "題庫"]):
                                     text = ocr_res
 
 
-
                     # 操作按鈕列：一鍵帶入試卷批改、生成擬答、變形出題
                     bcol1, bcol2, bcol3 = st.columns([1.5, 1.3, 1.2])
                     with bcol1:
@@ -8207,7 +7847,6 @@ elif app_mode == MODE_BANK or any(k in app_mode for k in ["真題", "題庫"]):
                             st.session_state["question_text_content"] = final_q.strip()
                             st.session_state["imported_from_bank_label"] = f"[{yr}年] {sch} - {dept} ｜ 【{subj}】"
                             navigate_to(MODE_EVAL)
-
 
 
                     with bcol2:
@@ -8225,7 +7864,6 @@ elif app_mode == MODE_BANK or any(k in app_mode for k in ["真題", "題庫"]):
                             st.markdown("### 🏆 示範擬答全文：")
 
                             st.markdown(st.session_state[f"bank_tab1_model_ans_{e_id}"])
-
 
 
                     with bcol3:
@@ -8267,11 +7905,9 @@ elif app_mode == MODE_BANK or any(k in app_mode for k in ["真題", "題庫"]):
                                     st.warning("未能產生衍生選擇題，請稍後重試。")
 
 
-
     with m3_tab2:
 
         st.write("已收錄各名校法學教授與課輔名師之完整體系講義（民總、債總、債各、身分法、刑總、刑分、憲法、民事訴訟法、商事法、保險法、專利法、法理學、國民法官法等），支援全文關鍵字檢索、主題研讀與客製命題！")
-
 
 
         cw_file = Path(RAW_DATA_DIR) / "academic_coursework_index.json"
@@ -8284,7 +7920,6 @@ elif app_mode == MODE_BANK or any(k in app_mode for k in ["真題", "題庫"]):
 
             try:
                 cw_items = get_cached_coursework_index(str(cw_file))
-
 
 
                 cw_col1, cw_col2 = st.columns([1, 2])
@@ -8300,7 +7935,6 @@ elif app_mode == MODE_BANK or any(k in app_mode for k in ["真題", "題庫"]):
                     cw_kw = st.text_input("搜尋講義名稱或爭點關鍵字：", placeholder="例如：許恒達、意思表示、錯誤論、王皇玉、保險利益...", key="m3_cw_kw")
 
 
-
                 filtered_cw = cw_items
 
                 if sel_cw_sub != "全部考科":
@@ -8314,9 +7948,7 @@ elif app_mode == MODE_BANK or any(k in app_mode for k in ["真題", "題庫"]):
                     filtered_cw = [c for c in filtered_cw if kw_lower in c.get("filename", "").lower() or kw_lower in c.get("summary_preview", "").lower()]
 
 
-
                 st.caption(f"共檢索到 **{len(filtered_cw)}** 份名師講義（講義庫收錄總計 {len(cw_items)} 份）：")
-
 
 
                 for c_idx, cw in enumerate(filtered_cw[:30], 1):
@@ -8330,7 +7962,6 @@ elif app_mode == MODE_BANK or any(k in app_mode for k in ["真題", "題庫"]):
                     fprev = cw.get("summary_preview", "")
 
                     frel = cw.get("relative_path", "")
-
 
 
                     disp_title = get_semantic_file_name(fname, subject=fsub) if is_developer() else f"【{fsub}】{fname}"
@@ -8393,7 +8024,6 @@ elif app_mode == MODE_BANK or any(k in app_mode for k in ["真題", "題庫"]):
                 st.error(f"講義庫讀取異常: {cwe}")
 
 
-
     with m3_tab3:
 
         st.markdown(f"#### 🎯 雲端實戰試題大庫與百題爭點演練庫（共收錄 {len(drive_questions)} 份試題檔案）")
@@ -8405,7 +8035,6 @@ elif app_mode == MODE_BANK or any(k in app_mode for k in ["真題", "題庫"]):
         else:
 
             st.caption("此處收錄法學資料庫中完整的各科實例試題（包含民法總則百題爭點系列、大學期中/期末考模擬題、課輔實例演練題），已與個人筆記嚴格區隔：")
-
 
 
             q_subs_m3 = ["全部考科"] + sorted(list(set(x["subject"] for x in drive_questions)))
@@ -8421,11 +8050,9 @@ elif app_mode == MODE_BANK or any(k in app_mode for k in ["真題", "題庫"]):
                 m3_q_kw = st.text_input("搜尋試題檔名或關鍵字（如：百題、期中、模擬試題、身分法）：", key="inp_m3_q_kw")
 
 
-
             filtered_m3_qs = [x for x in drive_questions if (sel_m3_q_sub == "全部考科" or x["subject"] == sel_m3_q_sub) and (not m3_q_kw or m3_q_kw.lower() in x["filename"].lower())]
 
             st.caption(f"共篩選出 **{len(filtered_m3_qs)}** 份實戰試題：")
-
 
 
             for m3_q_idx, m3_q in enumerate(filtered_m3_qs):
@@ -8471,7 +8098,6 @@ elif app_mode == MODE_BANK or any(k in app_mode for k in ["真題", "題庫"]):
                                     "ai_query_input_text": target_query,
                                 },
                             )
-
 
 
     with m3_tab4:
@@ -8534,7 +8160,6 @@ elif app_mode == MODE_BANK or any(k in app_mode for k in ["真題", "題庫"]):
                 q_rubric = q_item.get("rubric", "")
 
 
-
                 with st.expander(f"📝 【{q_subj}】{q_title} ｜ 👤 {q_uploader} ｜ 📅 {q_time}"):
 
                     st.caption(f"題目獨立編號：`{q_id}.json` ｜ 字數：{len(q_text)} 字")
@@ -8548,7 +8173,6 @@ elif app_mode == MODE_BANK or any(k in app_mode for k in ["真題", "題庫"]):
                         if st.toggle("🔍 檢視出題者提供之評分要點/參考答案", value=False, key=f"tgl_comm_rubric_{q_id}"):
 
                             st.info(q_rubric)
-
 
 
                     c_act1, c_act2 = st.columns(2)
@@ -8596,7 +8220,6 @@ elif app_mode == MODE_ANS or any(k in app_mode for k in ["擬答", "示範擬答
     st.write("針對二試爭議題目，自動撰寫具備高分水準的開標、大前提、實務學說對比與事實涵攝示範擬答。支援直接貼入文字，或拍照、上傳試卷 PDF/Word 自動轉錄！")
 
 
-
     m4_input_mode = st.radio(
 
         "題目提供方式：",
@@ -8610,11 +8233,9 @@ elif app_mode == MODE_ANS or any(k in app_mode for k in ["擬答", "示範擬答
     )
 
 
-
     if "m4_target_question" not in st.session_state:
 
         st.session_state["m4_target_question"] = ""
-
 
 
     # 僅在明確由其他模式帶入新題目時載入，避免清空後復活
@@ -8624,7 +8245,6 @@ elif app_mode == MODE_ANS or any(k in app_mode for k in ["擬答", "示範擬答
         set_pending_widget_value("m4_text_area_input", _incoming_m4)
     elif st.session_state.get("m4_target_question") and "m4_text_area_input" not in st.session_state:
         set_pending_widget_value("m4_text_area_input", st.session_state["m4_target_question"])
-
 
 
     if "📸" in m4_input_mode:
@@ -8707,7 +8327,6 @@ elif app_mode == MODE_ANS or any(k in app_mode for k in ["擬答", "示範擬答
                             transcribed = "\n".join([p.text for p in doc.paragraphs if p.text.strip()]).strip()
 
 
-
                         if transcribed:
                             st.session_state["m4_target_question"] = transcribed
                             set_pending_widget_value("m4_text_area_input", transcribed)
@@ -8720,7 +8339,6 @@ elif app_mode == MODE_ANS or any(k in app_mode for k in ["擬答", "示範擬答
                     except Exception as e:
 
                         st.error(f"題目解析失敗: {e}")
-
 
 
     col_m4_sub, col_m4_clear = st.columns([3, 1])
@@ -8820,7 +8438,6 @@ elif app_mode == MODE_ANS or any(k in app_mode for k in ["擬答", "示範擬答
         placeholder="請貼入完整的二試題目，或由上方拍照/上傳自動辨識帶入...",
         key="m4_text_area_input"
     )
-
 
 
     if st.button("✨ 生成細緻高分擬答", type="primary"):
@@ -9012,7 +8629,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
     st.write("")
 
 
-
     # ==================== 子功能 1: ⚖️ 實務裁判書多維專業檢索 ====================
 
     if m5_active_tab == M5_SUB_ADVANCED_SEARCH or m5_active_tab == m5_sub_modes[0]:
@@ -9032,7 +8648,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
             pass
 
 
-
         # 專業檢索表單
 
         col_c1, col_c2 = st.columns([1.5, 1])
@@ -9050,7 +8665,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
         with col_c2:
 
             sel_case_type = st.radio("2. ⚖️ 裁判類別：", ["全部", "判決", "裁定", "大法官解釋"], horizontal=True, key="lb_case_type")
-
 
 
         # 裁判字號組合器 (jud_year, sel_judword, jud_no)
@@ -9092,7 +8706,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
             lb_num = st.text_input("案號號數：", value=val_no, placeholder="例：897", key="lb_input_num")
 
 
-
         # 專業四大實體法學檢索欄位
 
         st.markdown("**4. ⚖️ 專業四大實體法學檢索欄位：**")
@@ -9120,7 +8733,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
             lb_statute = st.text_input("📜 相關法律條文：", value=val_st, placeholder="例如：民法第184條、保險法第64條、憲法第8條...", key="lb_input_statute")
 
 
-
         # 5. 審級脈絡時間軸過濾滑桿 (JudgementChain 考點定位)
 
         st.markdown("**5. 🌿 審級脈絡時間軸過濾滑桿 (JudgementChain 考點定位)：**")
@@ -9138,7 +8750,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
         )
 
 
-
         # 6. 法律爭點實質性篩選 (自動排除無爭點程序裁定與純事實爭點)
 
         lb_filter_no_issue = st.checkbox(
@@ -9154,7 +8765,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
         )
 
         st.session_state["lb_filter_no_issue"] = lb_filter_no_issue
-
 
 
         # 檢索與重設按鈕
@@ -9175,7 +8785,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                     st.session_state.pop(k, None)
 
                 st.rerun()
-
 
 
         # 觸發檢索
@@ -9223,7 +8832,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                     st.error(f"專業多維檢索失敗: {e}")
 
 
-
         # 檢索結果展示
 
         if "adv_prec_search_results" in st.session_state:
@@ -9233,7 +8841,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
             st.divider()
 
             st.markdown(f"### 📋 專業規格檢索結果清單 (共命中 {len(lb_results)} 筆裁判)")
-
 
 
             first_kw = (lb_word + " " + lb_num).strip() or lb_cause.strip() or lb_statute.strip() or "最高法院"
@@ -9265,7 +8872,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                         st.link_button(lbl, lnk, width="stretch")
 
 
-
             if not lb_results:
 
                 # 組合使用者於表單填寫的目標裁判全銜 (若未指定特定法院則不預加'各級法院'虛擬字樣)
@@ -9283,7 +8889,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                     target_combo_id = (first_kw or "指定條件裁判").strip()
 
                 ext_direct_urls = generate_judicial_search_urls(target_combo_id)
-
 
 
                 st.warning(f"🔍 **本機離線庫未收錄此案全文**：已為您精準組裝標的案號【`{target_combo_id}`】！")
@@ -9352,7 +8957,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                     hint = r.get("exam_application_hint", "")
 
 
-
                     with st.expander(f"⚖️ 【{lvl or court}】`{c_id}` ｜ {tit[:35]}", expanded=(idx < 3)):
 
                         if r.get("is_pure_factual_dispute"):
@@ -9374,7 +8978,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                             badge_color = "green"
 
                         st.markdown(f"**🏛️ 管轄法院：** `{court}` ｜ **審級位階：** `{lvl}` ｜ **爭點性質：** :{badge_color}[{substance_badge}] ｜ **案件案由：** `{tit}`")
-
 
 
                         # 歷審裁判脈絡鏈摘要與實質前審
@@ -9400,13 +9003,11 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                             st.caption(f"🌿 **歷審脈絡鏈**：`{history_cases}`")
 
 
-
                         discard_reason = r.get("discard_reason", "")
 
                         if r.get("is_procedural_dismissal") or discard_reason:
 
                             st.warning(f"⚠️ **程序駁回提示**：{discard_reason or '本件係純程序性裁定（如未繳納裁判費或程式不合等逾期駁回），無實體法理心證。'}")
-
 
 
                         if laws:
@@ -9426,7 +9027,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                         if hint:
 
                             st.success(f"✍️ **國考作答提示：** {hint}")
-
 
 
                         if st.toggle("📜 展開裁判全文", value=False, key=f"tgl_m5_full_{idx}"):
@@ -9464,11 +9064,9 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                                 st.info("💡 該裁判詳細事實未存於本機分卷庫中（採去事實化精萃儲存），請點擊下方「司法院直連全文」即可快速調閱官方全卷！")
 
 
-
                         if st.toggle("🏛️ 裁判排版詳情、引述工具列與關聯網絡", value=False, key=f"tgl_m5_card_{idx}"):
 
                             render_lawsource_judgment_card(r, key_prefix=f"m5_card_{idx}")
-
 
 
                         b_c1, b_c2, b_c3, b_c4, b_c5 = st.columns([1.5, 1.4, 1.4, 1.2, 1.0])
@@ -9516,7 +9114,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                     pass
 
 
-
     # ==================== 子功能 2: ⚡ 極速全域熱搜 極速熱搜與全國資料庫矩陣 ====================
 
         # ==================== 子功能 2: 🌐 全方位法學大典藏跨庫統一檢索 (對標法源/七法/法律人) ====================
@@ -9546,7 +9143,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
         st.caption(f"完整比照「法源法律網」與「七法 Laws.club」旗艦檢索架構！一站式貫穿 **{_j_cnt:,} 筆實體裁判**、**{_p_cnt:,} 則最高法院判例與決議**、**{_con_cnt:,} 筆憲法判決與大法官釋字**、**{_ord_cnt:,} 部行政命令**與 **{_stat_cnt:,} 部全國法律**。")
 
 
-
         col_st1, col_st2, col_st3, col_st4, col_st5, col_st6 = st.columns(6)
 
         col_st1.metric("🏛️ 實體裁判大庫", f"{_j_cnt:,} 筆", "覆蓋各級法院")
@@ -9560,7 +9156,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
         col_st5.metric("📘 全國現行法律", f"{_stat_cnt:,} 部", "法規母法全集")
 
         col_st6.metric("🎓 學者名師講義", f"{_acad_cnt:,} 份", "爭點解題架構")
-
 
 
         st.write("")
@@ -9598,7 +9193,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
         )
 
 
-
         col_cq1, col_cq2 = st.columns([3.5, 1])
 
         with col_cq1:
@@ -9626,7 +9220,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                     set_pending_widget_value("corpus_search_input_widget", chip)
                     st.session_state["corpus_trigger_search"] = True
                     st.rerun()
-
 
 
         do_corpus_search = btn_corpus_search or st.session_state.pop("corpus_trigger_search", False)
@@ -9664,7 +9257,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                         st.error(f"跨庫檢索發生錯誤: {ce}")
 
 
-
         if "corpus_search_hits" in st.session_state:
 
             hits = st.session_state["corpus_search_hits"]
@@ -9674,11 +9266,9 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
             t_ms = st.session_state.get("corpus_search_elapsed", 0)
 
 
-
             st.divider()
 
             st.markdown(f"#### 🎯 【{active_q}】檢索結果 ｜ ⚡ 費時 `{t_ms:.1f} ms` ｜ 共命中 `{len(hits)}` 筆法學典藏")
-
 
 
             if not hits:
@@ -9714,13 +9304,11 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                                 st.link_button("🌐 官方全文", h['url'], width="stretch")
 
 
-
                         st.info(f"**核心要旨與裁判心證：**\n{h.get('holding', '無摘要')}")
 
                         if h.get('laws_cited'):
 
                             st.caption(f"🎯 **引述法律法規：** `{h.get('laws_cited')}`")
-
 
 
                         btn_c1, btn_c2, btn_c3 = st.columns(3)
@@ -9767,7 +9355,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                     pass
 
 
-
     elif m5_active_tab == M5_SUB_HOT_SEARCH or m5_active_tab == m5_sub_modes[2]:
         st.subheader("⚡ 全國法學判解熱搜與關聯導航")
         st.caption("支援高頻爭點晶片快選、雙向自然語言搜尋、案號縮寫智慧解析、本機權威實務裁判與六法法條即時命中，並跨庫直通官方權威司法檢索系統！")
@@ -9781,7 +9368,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
             placeholder="例如：最高行110上15、北高行109訴567、108台上908民、108台抗大897裁、院字2949、重上更一15、民法184、借名登記...",
             key="lp_search_input"
         )
-
 
 
         # 審級脈絡時間軸過濾滑桿 (JudgementChain Time Filter)
@@ -9799,7 +9385,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
         )
 
 
-
         lp_filter_no_issue = st.checkbox(
 
             "🚫 僅保留實體法律爭點裁判（自動排除純事實爭點與純程序裁定）(推薦)",
@@ -9813,7 +9398,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
         )
 
         st.session_state["lp_filter_no_issue"] = lp_filter_no_issue
-
 
 
         col_lp_btn1, col_lp_btn2 = st.columns([3, 1])
@@ -9834,7 +9418,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                 st.session_state.pop("cb_lp_filter_no_issue", None)
                 set_pending_widget_value("cb_lp_filter_no_issue", True)
                 st.rerun()
-
 
 
         do_lp_search = btn_lp_search or st.session_state.pop("lp_exec_search", False)
@@ -9874,7 +9457,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                         st.error(f"法學檢索檢索失敗: {e}")
 
 
-
         # 法學檢索搜尋結果與全國資料庫矩陣
 
         if "lp_search_hits" in st.session_state:
@@ -9890,11 +9472,9 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
             articles = hits.get("articles", [])
 
 
-
             st.divider()
 
             st.subheader(f"⚡ 【{active_q}】全域檢索結果與直連矩陣")
-
 
 
             # 全國法學資料庫矩陣卡片
@@ -9928,7 +9508,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                         st.link_button(lbl, lnk, width="stretch")
 
 
-
             # 本地裁判命中
 
             if precedents:
@@ -9946,7 +9525,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                     laws = ", ".join(mc.get("laws_cited", []))
 
                     holding = mc.get("holding", "")
-
 
 
                     with st.expander(f"⚖️ 【{lvl}】`{c_id}` ｜ {tit}", expanded=(p_idx == 0)):
@@ -9972,7 +9550,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                         st.markdown(f"**審級位階：** `{lvl}` ｜ **爭點性質：** :{badge_color}[{substance_badge}]")
 
 
-
                         # 歷審裁判脈絡鏈摘要與實質前審
 
                         substantive_prior = mc.get("substantive_prior", "")
@@ -9996,13 +9573,11 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                             st.caption(f"🌿 **歷審脈絡鏈**：`{history_cases}`")
 
 
-
                         discard_reason = mc.get("discard_reason", "")
 
                         if mc.get("is_procedural_dismissal") or discard_reason:
 
                             st.warning(f"⚠️ **程序駁回提示**：{discard_reason or '本件係純程序性裁定（如未繳納裁判費或程式不合等逾期駁回），無實體法理心證。'}")
-
 
 
                         if laws:
@@ -10018,7 +9593,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                         if mc.get("exam_application_hint"):
 
                             st.success(f"✍️ **國考作答提示：** {mc.get('exam_application_hint')}")
-
 
 
                         if st.toggle("📜 展開裁判全文", value=False, key=f"tgl_m5_hot_full_{p_idx}"):
@@ -10054,7 +9628,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                             else:
 
                                 st.info("💡 該裁判詳細事實未存於本機分卷庫中（採去事實化精萃儲存），請點擊下方「司法院直連全文」即可快速調閱官方全卷！")
-
 
 
                         btn_c1, btn_c2, btn_c3, btn_c4, btn_c5 = st.columns([1.5, 1.4, 1.4, 1.2, 1.0])
@@ -10104,7 +9677,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                             st.link_button("⚖️ 司法院法學檢索", "https://jirs.judicial.gov.tw/Index.aspx", width="stretch")
 
 
-
             # 本地法條命中
 
             if articles:
@@ -10120,7 +9692,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                         st.markdown(render_formatted_article_quote(a.get("content", ""), f"{a.get('law_name')} {_h_ano_disp}"), unsafe_allow_html=True)
 
                         st.markdown("---")
-
 
 
             # 跨功能一鍵跳轉
@@ -10151,7 +9722,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                     )
 
 
-
     # ==================== 子功能 3: 🌿 審級更迭與歷審脈絡鏈 (JudgementChain 審級溯源專區) ====================
 
     elif m5_active_tab == M5_SUB_APPEAL_CHAIN or m5_active_tab == m5_sub_modes[3]:
@@ -10159,11 +9729,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
         st.subheader("🌿 裁判審級更迭與歷審脈絡溯源")
 
         st.caption("完整比照「審級脈絡溯源系統」獨家專利之『歷審裁判鏈 (Judgement History Pipeline)』！自動溯源地方法院事實審 ➔ 高等法院事實/上訴審 ➔ 最高法院法律審 ➔ 大法庭終局定錨 / 憲法法庭，精準剖析各審級裁判見解之翻轉與定錨、法律攻防爭點、區別對比矩陣與司律二試進階 IRAC 開標示範！")
-
-
-
-
-
 
 
         all_precedents_tags = ["-- 📚 從本機權威庫中挑選裁判 --"] + get_all_precedent_options()
@@ -10181,7 +9746,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                     def_hist_idx = opt_idx
 
                     break
-
 
 
         sel_prec_hist_tag = st.selectbox(
@@ -10203,7 +9767,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                 st.session_state["_prev_sel_prec_hist"] = sel_prec_hist_tag
                 st.session_state["target_history_case_id"] = cur_hist_val
                 st.session_state["inp_history_case_id"] = cur_hist_val
-
 
 
         col_h_in1, col_h_in2 = st.columns([3, 1])
@@ -10242,7 +9805,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                 st.rerun()
 
 
-
         with st.expander("📝 自訂裁判書內文或特定段落補充（選填，若為庫外裁判可貼於此以加強分析）：", expanded=False):
 
             inp_custom_hist_text = st.text_area(
@@ -10258,9 +9820,7 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
             )
 
 
-
         btn_start_hist = st.button("🚀 啟動歷審審級溯源與脈絡鏈深度研析", type="primary", width="stretch", key="btn_exec_hist_chain")
-
 
 
         do_hist_analysis = btn_start_hist or st.session_state.pop("history_auto_exec", False)
@@ -10286,7 +9846,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                         real_chain = ace.get_appeal_chain(target_hid) if ace else None
 
 
-
                         engine = LegalIssueQueryEngine()
 
                         h_res = engine.generate_case_history_timeline(
@@ -10302,7 +9861,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                             h_res["real_chain"] = real_chain
 
 
-
                         st.session_state["case_history_result"] = h_res
 
                         st.session_state["target_history_case_id"] = target_hid
@@ -10310,7 +9868,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                     except Exception as he:
 
                         st.error(f"歷審脈絡研析失敗: {he}")
-
 
 
         if "case_history_result" in st.session_state:
@@ -10324,11 +9881,9 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
             p_info = h_data.get("preset_info")
 
 
-
             st.divider()
 
             st.subheader(f"🌿 【{h_cid}】裁判審級更迭與歷審脈絡溯源報告")
-
 
 
             # 司法院百萬裁判庫真實審級演進節點 (Real Judicial Appeal Chain)
@@ -10354,7 +9909,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                     n_hold = node.get("holding", "")
 
 
-
                     is_current = "當前" in n_stage
 
                     badge_border = "#e63946" if is_current else "#1d3557"
@@ -10362,7 +9916,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                     bg_col = "rgba(230,57,70,0.08)" if is_current else "rgba(29,53,87,0.05)"
 
                     disp_cid = n_cid if n_cid.startswith(n_court) else f"{n_court} {n_cid}"
-
 
 
                     with st.container():
@@ -10382,7 +9935,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                         if n_hold:
 
                             st.caption(f"**裁判要旨/主文簡述：** {n_hold[:160]}...")
-
 
 
                         n_col1, n_col2 = st.columns([1, 1])
@@ -10425,7 +9977,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                 st.markdown("---")
 
 
-
             # 視覺化審級節點卡片流 (Visual Instance Pipeline Flow)
 
             stages = (p_info.get("timeline_stages") or p_info.get("chain")) if p_info else None
@@ -10449,9 +10000,7 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                     reversal = "逆轉" in inst or "逆轉" in res_txt or "改判" in res_txt or node.get("reversal", False)
 
 
-
                     reversal_badge = "🚨 【見解逆轉改判！】" if reversal else "✅ 【見解推進 / 定錨】"
-
 
 
                     with st.container():
@@ -10478,7 +10027,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                         st.markdown("<div style='text-align: center; font-size: 1.3em; color: #888; margin: -2px 0;'>⬇️ <em>上訴審理 / 見解演進轉折</em></div>", unsafe_allow_html=True)
 
 
-
                 st.write("")
 
                 st.info(f"💡 **審級更迭分歧核心點**：\n{p_info.get('distinguishing_insight') or p_info.get('distinguishing_points', '')}")
@@ -10486,7 +10034,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                 st.success(f"✍️ **司律二試作答策略**：\n{p_info.get('exam_strategy')}")
 
                 st.divider()
-
 
 
             # 外部查閱直連
@@ -10512,11 +10059,9 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                     st.link_button("📜 憲法法庭裁判系統", "https://cons.judicial.gov.tw/", width="stretch")
 
 
-
             # AI 深度報告 Markdown
 
             st.markdown(h_md)
-
 
 
             st.divider()
@@ -10581,7 +10126,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                     st.rerun()
 
 
-
     # ==================== 子功能 4: 🤖 AI 智慧爭點深度剖析與二試 IRAC 精萃 ====================
 
         # ==================== 子功能 5: 📜 全國行政法規命令與部會要點 (10,452部法規庫) ====================
@@ -10591,7 +10135,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
         st.subheader("📜 全國行政法規命令與部會要點庫")
 
         st.caption("完整收錄全國各中央部會 **10,452 部行政命令、法規命令、作業要點、審查標準、施行細則與注意事項**（ChOrder.json）。直接在命令下方對接授權母法、條文全文與司法裁判引述！")
-
 
 
         col_ao1, col_ao2, col_ao3 = st.columns([1.5, 3, 1])
@@ -10621,7 +10164,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
             st.write("")
 
             btn_ao_search = st.button("🔍 查找法規命令", type="primary", width="stretch", key="btn_exec_ao_search")
-
 
 
         if btn_ao_search or (ao_kw.strip() and st.session_state.get("_ao_last_query_sig") != (ao_kw.strip(), sel_ao_min)):
@@ -10657,7 +10199,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
         if "ao_last_results" in st.session_state:
 
             ao_results = st.session_state["ao_last_results"]
-
 
 
             st.divider()
@@ -10711,13 +10252,11 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                                     st.markdown("---")
 
 
-
     elif m5_active_tab == M5_SUB_ISSUES or m5_active_tab == m5_sub_modes[5]:
 
         st.subheader("🤖 核心法學爭點剖析與實務判解歸納")
 
         st.caption("引領司律考生直通二試高分！結合本機權威判解庫與 Gemini 法學推論模型，自動輸出【法條構成要件】、【爭點所在】、【憲法法庭/大法庭/判例實務見解】、【學說肯否二說】及【俐落開標涵攝 IRAC 示範】。")
-
 
 
         # 考科選擇與模式
@@ -10765,7 +10304,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
             )
 
 
-
         # 雙層法學考點快選系統（選單一：體系章節分類 ➔ 選單二：大量預寫具體法學爭點庫）
 
         col_topic_c1, col_topic_c2 = st.columns([1.1, 2.2])
@@ -10785,7 +10323,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                 key=cur_ch_key
 
             )
-
 
 
         with col_topic_c2:
@@ -10811,7 +10348,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
             )
 
 
-
         if sel_preset_issue and not sel_preset_issue.startswith("-- 💡"):
 
             issue_info = curated_issues_map.get(sel_preset_issue, {})
@@ -10823,7 +10359,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
             issue_statute = issue_info.get("statute", "")
 
             issue_summary = issue_info.get("summary", "")
-
 
 
             st.session_state["ai_query_input_text"] = issue_query
@@ -10838,11 +10373,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                 with st.expander("💡 查看此預寫爭點之法理核心要點與二試作答指引：", expanded=False):
 
                     st.info(f"**【爭點爭端】**：{sel_preset_issue}\n\n**【核心法理】**：{issue_summary}\n\n**【權威裁判】**：{issue_precedent}\n\n**【關聯法條】**：{issue_statute}")
-
-
-
-
-
 
 
         sync_pending_widget_keys(["ai_query_text_area"])
@@ -10862,7 +10392,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
         )
 
 
-
         col_btn_search, col_btn_clear = st.columns([3, 1])
 
         with col_btn_search:
@@ -10879,7 +10408,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                 st.session_state.pop("ai_query_result", None)
 
                 st.rerun()
-
 
 
         auto_exec_ai = st.session_state.pop("ai_query_auto_exec", False)
@@ -10911,7 +10439,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                         st.error(f"爭點剖析失敗: {qe}")
 
 
-
         if "ai_query_result" in st.session_state:
 
             res = st.session_state["ai_query_result"]
@@ -10921,11 +10448,9 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
             ext_urls = res.get("external_search_urls", {})
 
 
-
             st.divider()
 
             st.subheader(f"📚 【{res.get('query', '')}】AI 深度爭點剖析報告")
-
 
 
             # 外部直連
@@ -10957,7 +10482,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                             st.link_button(lbl, lnk, width="stretch")
 
 
-
             # 本地裁判
 
             if matched_cases:
@@ -10975,7 +10499,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                     holding = mc.get("holding", "")
 
 
-
                     with st.expander(f"⚖️ 【{lvl}】`{c_id}` ｜ {tit}", expanded=(m_idx == 0)):
 
                         st.info(f"**核心主文 / 判決要旨：**\n{holding}")
@@ -10983,7 +10506,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                         if mc.get("scholarly_views"):
 
                             st.caption(f"📚 **學說實務對比：** {mc.get('scholarly_views')}")
-
 
 
                         btn_c0, btn_c1, btn_c2 = st.columns([1.5, 1.4, 1.4])
@@ -11023,13 +10545,11 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                                 )
 
 
-
             # IRAC 報告內容
 
             st.markdown("#### 🤖 深度法理爭點剖析與高分示範報告")
 
             st.markdown(res.get("markdown_result", ""))
-
 
 
             st.divider()
@@ -11064,7 +10584,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                     )
 
 
-
     # ==================== 子功能 5: 🔄 案例橫向比對與實務分歧研析 ====================
 
     elif m5_active_tab == M5_SUB_DISTINGUISHING or m5_active_tab == m5_sub_modes[6]:
@@ -11072,7 +10591,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
         st.subheader("🔄 裁判見解橫向比對與爭議分歧分析")
 
         st.caption("支援【輸入爭點・找出所有判決採何說】與【兩大裁判橫向精確對比】：深度解構實務學說頻譜（甲說、乙說、折衷說）、所有裁判採何說歸納清單、事實區別關鍵 (Case Distinguishing)、歷審見解變遷與司律二試作答進階心法！")
-
 
 
         distinguish_tab1, distinguish_tab2 = st.tabs([
@@ -11084,7 +10602,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
         ])
 
 
-
         # ----------------- 分頁 1: 輸入爭點・找出所有判決採何說 -----------------
 
         with distinguish_tab1:
@@ -11092,7 +10609,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
             st.markdown("#### 🎯 輸入爭點・找出所有判決採何說 (實務各說頻譜與裁判歸納)")
 
             st.caption("輸入具體爭點，AI 將深入檢索本機裁判庫、大法庭裁定、歷審脈絡鏈與行政函釋，自動歸納【甲說、乙說、折衷說】各說核心論理，並精確梳理【哪些具體判決採何說】與【現行終局定錨見解】！")
-
 
 
             # 快捷熱門重大爭點晶片
@@ -11168,9 +10684,7 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                     st.rerun()
 
 
-
             st.write("")
-
 
 
             cur_issue_topic = st.session_state.get("distinguish_issue_topic", "")
@@ -11210,7 +10724,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                 )
 
 
-
             with st.expander("📝 自訂補充事實脈絡或案情背景（選填）", expanded=False):
 
                 inp_custom_issue_ctx = st.text_area(
@@ -11224,7 +10737,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                     key="txt_custom_issue_ctx"
 
                 )
-
 
 
             col_btn_doc1, col_btn_doc2 = st.columns([3, 1])
@@ -11243,7 +10755,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                     set_pending_widget_value("txt_input_issue_doctrine_topic", "")
 
                     st.rerun()
-
 
 
             if btn_run_issue_doctrines:
@@ -11279,7 +10790,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                             st.error(f"爭點各說判決歸納失敗: {de}")
 
 
-
             if "issue_doctrine_analysis_res" in st.session_state:
 
                 d_res = st.session_state["issue_doctrine_analysis_res"]
@@ -11289,11 +10799,9 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                 d_top = d_res.get("issue_topic", "")
 
 
-
                 st.divider()
 
                 st.subheader(f"📊 【{d_top}】爭點各說頻譜與裁判採何說歸納報告")
-
 
 
                 # 外部查詢直連
@@ -11313,9 +10821,7 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                             st.link_button(label, link, width="stretch")
 
 
-
                 st.markdown(d_md)
-
 
 
                 st.divider()
@@ -11369,7 +10875,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                         )
 
 
-
         # ----------------- 分頁 2: 指定兩大裁判橫向精確比對 -----------------
 
         with distinguish_tab2:
@@ -11379,7 +10884,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
             st.caption("深度對比兩則裁判或大法庭裁定之【事實情境異同】、【當事人主張】、【法院心證核心對比】、【法律見解分歧 (肯否兩說)】及【司律二試案例區別作答心法】。")
 
             all_precedents_tags = ["-- 📚 從本機權威庫中挑選裁判 --"] + get_all_precedent_options()
-
 
 
             c_a_val = st.session_state.get("target_compare_case_a", "最高法院 108 年度台抗大字第 897 號民事大法庭裁定")
@@ -11422,7 +10926,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                 inp_case_a = st.text_input("裁判 A 案號/字號：", key="inp_cmp_case_a")
 
 
-
             with col_b_box:
 
                 st.markdown("#### 🏛️ 【比對裁判 B】")
@@ -11449,9 +10952,7 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                 inp_case_b = st.text_input("裁判 B 案號/字號：", key="inp_cmp_case_b")
 
 
-
             inp_cmp_topic = st.text_input("核心比對爭點主題（選填）：", value=c_top_val, placeholder="例如：借名登記出名人處分權限、過失傷害注意義務標準...", key="inp_cmp_topic")
-
 
 
             with st.expander("📝 自訂補充兩案裁判內容或事實節錄（選填）", expanded=False):
@@ -11467,7 +10968,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                     custom_text_b = st.text_area("裁判 B 內容節錄：", height=100, key="custom_text_b")
 
 
-
             col_b_cmp, col_b_cclr = st.columns([3, 1])
 
             with col_b_cmp:
@@ -11481,7 +10981,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                     st.session_state.pop("case_comparison_result", None)
 
                     st.rerun()
-
 
 
             if btn_start_cmp:
@@ -11525,7 +11024,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                             st.error(f"比對分析失敗: {ce}")
 
 
-
             if "case_comparison_result" in st.session_state:
 
                 c_res = st.session_state["case_comparison_result"]
@@ -11537,11 +11035,9 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                 cb_id = c_res.get("case_b", "")
 
 
-
                 st.divider()
 
                 st.subheader(f"⚖️ 【{ca_id}】 vs 【{cb_id}】AI 裁判橫向比對研析報告")
-
 
 
                 cb_col1, cb_col2 = st.columns(2)
@@ -11555,9 +11051,7 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                     st.link_button(f"🏛️ 司法院裁判書直查【{cb_id}】", "https://judgment.judicial.gov.tw/FJUD/default.aspx", width="stretch")
 
 
-
                 st.markdown(c_md)
-
 
 
                 st.divider()
@@ -11601,9 +11095,6 @@ elif app_mode == MODE_SEARCH or any(k in app_mode for k in ["法學檢索", "統
                         st.rerun()
 
 
-
-
-
 # ----------------- 模式 6: 法律問答 -----------------
 
 elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題", "法律諮詢", "智慧問答", "生活法律", "一般法律", "全能法律", "專屬法學"]):
@@ -11612,7 +11103,6 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
 <h1 style="font-size: 2.2rem; margin-bottom: 6px;">🔍 司律與實務法學萬能檢索樞紐</h1>
 <p style="color: #555; font-size: 1.05rem; margin-bottom: 0;">專為本專案特化之全能法學檢索系統：單一搜尋欄支援法條定位（這情況適用哪一條？）、爭點論辯、例題金錢精算或生活法律爭議</p>
 </div>""", unsafe_allow_html=True)
-
 
 
     # 1. 專屬特化單一整體搜尋欄
@@ -11658,7 +11148,6 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
             st.rerun()
 
 
-
     # 快捷檢索意圖分類標籤 (預設全自動偵測，亦可手動快切)
 
     cur_qt = st.session_state.get("rad_qa_query_type", QUERY_TYPES[0])
@@ -11680,7 +11169,6 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
         label_visibility="collapsed"
 
     )
-
 
 
     # 🌟 人性化體驗升級：生活與實務高頻情境一鍵帶入
@@ -11766,7 +11254,6 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
             )
 
 
-
         st.divider()
 
         st.markdown("##### 🧮 專用法律金錢精算機（純 Python 零誤差精算法定公式，亦可點擊帶入上方搜尋欄進行 AI 深度剖析）：")
@@ -11790,7 +11277,6 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
             "⚖️ 約定利率與違約金"
 
         ])
-
 
 
         with calc_tab1:
@@ -11822,7 +11308,6 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
                 ], key="sel_c_v_type")
 
 
-
             cv_c4, cv_c5, cv_c6 = st.columns(3)
 
             with cv_c4:
@@ -11844,10 +11329,8 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
                 ], key="sel_c_v_method")
 
 
-
             calc_v_neg = st.slider("我方過失相抵比例 (%)：", min_value=0, max_value=100, value=0, key="sli_c_v_neg")
 
-            
 
             btn_run_v, btn_pass_v = st.columns([1, 1])
 
@@ -11888,7 +11371,6 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
                     st.rerun()
 
 
-
             if "calc_v_result" in st.session_state:
 
                 vr = st.session_state["calc_v_result"]
@@ -11912,7 +11394,6 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
                     st.caption(f"**法律依據**：{vr['legal_basis']}")
 
 
-
         with calc_tab2:
 
             st.caption("依民法第 191-2、193、195 條、最高法院 94 年度台上字第 1543 號判決（親屬看護比照常情）及司法院標準單利霍夫曼係數（年息 5% 扣除中間利息）精算人身侵權賠償。")
@@ -11932,7 +11413,6 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
                 c_pi_daily_care = st.number_input("每日看護費行情 (元)：", min_value=0.0, value=2200.0, step=100.0, key="num_c_pi_daily_care")
 
 
-
             pi_c4, pi_c5, pi_c6 = st.columns(3)
 
             with pi_c4:
@@ -11946,7 +11426,6 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
             with pi_c6:
 
                 c_pi_age = st.number_input("被害人案發年齡 (歲)：", min_value=1, max_value=99, value=35, key="num_c_pi_age")
-
 
 
             pi_c7, pi_c8, pi_c9 = st.columns(3)
@@ -11978,13 +11457,10 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
                 c_pi_ins = st.number_input("強制責任險已獲理賠 (元)：", min_value=0.0, value=50000.0, step=10000.0, key="num_c_pi_ins")
 
 
-
             c_pi_neg = st.slider("被害人與有過失責任比例 (%)：", min_value=0, max_value=100, value=0, key="sli_c_pi_neg")
 
 
-
             lvl_num = 0 if str(c_pi_dis_lvl).startswith("0級") else int(str(c_pi_dis_lvl).split("級")[0])
-
 
 
             btn_run_pi, btn_pass_pi = st.columns([1, 1])
@@ -12034,7 +11510,6 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
                     st.rerun()
 
 
-
             if "calc_pi_result" in st.session_state:
 
                 pir = st.session_state["calc_pi_result"]
@@ -12056,7 +11531,6 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
                         st.write(f"- {s}")
 
                     st.caption(f"**法律依據**：{pir['legal_basis']}")
-
 
 
         with calc_tab3:
@@ -12086,7 +11560,6 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
             with cs_c5:
 
                 calc_s_days = st.number_input("畸零天數：", min_value=0, max_value=30, value=15, key="num_c_s_days")
-
 
 
             btn_run_s, btn_pass_s = st.columns([1, 1])
@@ -12124,7 +11597,6 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
                     st.rerun()
 
 
-
             if "calc_s_result" in st.session_state:
 
                 sr = st.session_state["calc_s_result"]
@@ -12140,7 +11612,6 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
                 sm4.metric("合計應給付總額", f"NT${sr['total_due']:,.0f}")
 
                 st.caption(f"**年資計算**：{sr['tenure_str']} ｜ **法條依據**：{sr['legal_basis']}")
-
 
 
         with calc_tab4:
@@ -12162,7 +11633,6 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
                 c_occ_incap_m = st.number_input("醫療中不能工作月數：", min_value=0.0, max_value=60.0, value=6.0, step=0.5, key="num_c_occ_incap_m")
 
 
-
             occ_c4, occ_c5, occ_c6 = st.columns(3)
 
             with occ_c4:
@@ -12176,7 +11646,6 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
             with occ_c6:
 
                 c_occ_ins = st.number_input("勞保局已給付職災保險金額 (元)：", min_value=0.0, value=300000.0, step=20000.0, key="num_c_occ_ins")
-
 
 
             btn_run_occ, btn_pass_occ = st.columns([1, 1])
@@ -12217,7 +11686,6 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
                     st.rerun()
 
 
-
             if "calc_occ_result" in st.session_state:
 
                 occr = st.session_state["calc_occ_result"]
@@ -12226,7 +11694,7 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
 
                 ocm1.metric("原領工資補償", f"NT${occr['wage_compensation']:,.0f}")
 
-                ocm2.metric("失能/死亡補償", f"NT${(occr['disability_compensation'] + occr['death_compensation']):,.0f}")
+                ocm2.metric("失能/死亡與喪葬補償", f"NT${(occr['disability_compensation'] + occr['death_compensation'] + occr.get('funeral_compensation', 0.0)):,.0f}")
 
                 ocm3.metric("法定補償總額", f"NT${occr['statutory_total']:,.0f}")
 
@@ -12239,7 +11707,6 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
                         st.write(f"- {stp}")
 
                     st.caption(f"**法律依據**：{occr['legal_basis']}")
-
 
 
         with calc_tab5:
@@ -12267,7 +11734,6 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
                 calc_w_debts = st.number_input("妻婚後所負債務總額 (元)：", min_value=0.0, value=500000.0, step=50000.0, key="num_c_w_d")
 
                 calc_w_exempt = st.number_input("妻因繼承/無償贈與/慰撫金取得 (元)：", min_value=0.0, value=0.0, step=50000.0, key="num_c_w_e")
-
 
 
             btn_run_m, btn_pass_m = st.columns([1, 1])
@@ -12307,7 +11773,6 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
                     st.rerun()
 
 
-
             if "calc_m_result" in st.session_state:
 
                 mr = st.session_state["calc_m_result"]
@@ -12324,7 +11789,6 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
                     st.info("⚖️ 分配結論：雙方婚後淨財產相等，無剩餘財產差額可資分配（NT$0 元）。")
                 else:
                     st.success(f"⚖️ 分配結論：由 **{mr['giver']}** 給付 **{mr['receiver']}** 剩餘財產差額半數 **NT${mr['transfer_amount']:,.0f}** 元！")
-
 
 
         with calc_tab6:
@@ -12357,10 +11821,8 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
 
                 ], key="sel_c_i_order")
 
-            
 
             calc_i_count = st.number_input("該順序血親繼承人人數（人）：", min_value=0, max_value=20, value=3, key="num_c_i_count")
-
 
 
             btn_run_i, btn_pass_i = st.columns([1, 1])
@@ -12406,7 +11868,6 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
                     st.rerun()
 
 
-
             if "calc_i_result" in st.session_state:
 
                 ir = st.session_state["calc_i_result"]
@@ -12436,7 +11897,6 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
                 st.caption(f"**法律依據**：{ir['legal_basis']}")
 
 
-
         with calc_tab7:
 
             st.caption("民法第 203 條：應付利息之債務，其利率未經約定，亦無法律可據者，週年利率為百分之五。")
@@ -12454,7 +11914,6 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
             with cnt_c3:
 
                 calc_n_r = st.number_input("週年利率 (%)：", min_value=0.1, max_value=20.0, value=5.0, step=0.5, key="num_c_n_r")
-
 
 
             btn_run_int, btn_pass_int = st.columns([1, 1])
@@ -12488,7 +11947,6 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
                 im3.metric("本利和總額", f"NT${res_int['total_amount']:,.0f}")
 
 
-
         with calc_tab8:
 
             st.caption("現行民法第 205 條（110 年 7 月 20 日施行）：約定最高利率週年 16%，超過部分之約定自始無效；及民法第 252 條約定違約金過高之法院職權酌減審查。")
@@ -12506,7 +11964,6 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
                 c_ex_rate = st.number_input("契約約定週年利率 (%)：", min_value=0.0, max_value=100.0, value=24.0, step=0.5, key="num_c_ex_rate")
 
                 c_ex_pen = st.number_input("契約約定違約金金額 (元)：", min_value=0.0, value=200000.0, step=10000.0, key="num_c_ex_pen")
-
 
 
             btn_run_ex, btn_pass_ex = st.columns([1, 1])
@@ -12542,7 +11999,6 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
                     st.rerun()
 
 
-
             if "calc_ex_result" in st.session_state:
 
                 exr = st.session_state["calc_ex_result"]
@@ -12568,7 +12024,6 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
                         st.write(f"- {stp}")
 
                     st.caption(f"**法律依據**：{exr['legal_basis']}")
-
 
 
     # 3. 執行檢索推論
@@ -12615,7 +12070,6 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
                     st.error(f"法律檢索與諮詢分析失敗: {qe}")
 
 
-
     if "current_qa_result" in st.session_state:
 
         res = st.session_state["current_qa_result"]
@@ -12629,11 +12083,9 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
         q_mode_tag = res.get("query_type", "法理深度剖析")
 
 
-
         st.divider()
 
         st.markdown(f"### 📋 【專屬法學智慧檢索結果：{q_mode_tag.split(' ')[0]}】")
-
 
 
         # 實時資料庫真實性核實審計卡片 (防 LLM 數字與字號幻覺)
@@ -12650,7 +12102,6 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
 
             ver_stats = len(audit.get("verified_statutes", []))
 
-            
 
             c_aud1, c_aud2, c_aud3 = st.columns([1.5, 1.5, 3.2])
 
@@ -12672,13 +12123,11 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
                     st.success("🛡️ 實時資料庫真實性核實通過：引用之法條與先例均已由司法院大庫比對無誤！")
 
 
-
         try:
             from views.source_inspector import render_answer_with_source_inspector
             render_answer_with_source_inspector(qa_ans, res.get("sources") or [], session_prefix="m6_qa_insp")
         except Exception:
             st.markdown(qa_ans)
-
 
 
         # Lawsnote 互動裁判卡片 (QA 檢索核實字號)
@@ -12690,11 +12139,9 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
             render_citation_quick_cards(qa_ver_cases, key_prefix="qa_cit_cards")
 
 
-
         st.divider()
 
         st.markdown("##### 🛠️ 實務救濟文書生成與延伸工具：")
-
 
 
         # 存證信函生成區
@@ -12714,7 +12161,6 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
             with n_c3:
 
                 n_days = st.number_input("催告履行期限 (天)：", min_value=3, max_value=30, value=7, key="inp_notice_days")
-
 
 
             if st.button("📑 生成存證信函標準範本", key="btn_gen_notice", width="stretch"):
@@ -12739,7 +12185,6 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
 
                     st.session_state["qa_generated_notice"] = notice_text
                     st.session_state["qa_notice_rev"] = int(st.session_state.get("qa_notice_rev", 0)) + 1
-
 
 
             if "qa_generated_notice" in st.session_state:
@@ -12837,7 +12282,6 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
                         st.caption(f"PDF 匯出待命：{e_npdf}")
 
 
-
         # 調解聲請要旨區
 
         with st.expander("🏛️ 一鍵生成【鄉鎮市區調解聲請要旨與談判方案】（Word / PDF 匯出）", expanded=False):
@@ -12857,7 +12301,6 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
                     )
 
                     st.session_state["qa_generated_mediation"] = med_text
-
 
 
             if "qa_generated_mediation" in st.session_state:
@@ -12955,13 +12398,11 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
                         st.caption(f"PDF 匯出待命：{e_mpdf}")
 
 
-
         # 訴訟建議與程序策略評估區（純訴訟策略評估與舉證責任指引，不提供起訴狀/答辯狀正式法院書類以杜絕濫訴風險）
 
         with st.expander("⚖️ 一鍵生成【訴訟程序策略、管轄指引與舉證實務評估】（Word / PDF 匯出）", expanded=False):
 
             st.info("💡 **【法務指引說明】**：本系統僅提供實體爭點分析、管轄法院評估、舉證責任分配及訴訟風險策略指引，**不提供直接向法院呈遞之訴訟書狀**。若需正式遞狀，請委任律師或洽法院訴訟輔導科依標準司法書狀例稿辦理。")
-
 
 
             la_col1, la_col2, la_col3 = st.columns(3)
@@ -12993,7 +12434,6 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
             with la_col3:
 
                 case_claim_amt = st.text_input("爭議標的或標的金額（可選）：", value="新臺幣              元整", key="txt_la_claim_amt")
-
 
 
             if st.button("⚖️ 立即生成訴訟程序策略與實務指引評估", key="btn_gen_lit_advice", width="stretch", type="primary"):
@@ -13029,7 +12469,6 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
                         "title": f"訴訟策略指引評估_{party_role.split('/')[0].strip()}"
 
                     }
-
 
 
             if "qa_generated_litigation_advice" in st.session_state and st.session_state["qa_generated_litigation_advice"]:
@@ -13131,7 +12570,6 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
                         st.caption(f"PDF 匯出待命：{e_lapdf}")
 
 
-
         # 延伸連動導航
 
         st.write("")
@@ -13172,7 +12610,6 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
                 )
 
 
-
         # 連續追問區
 
         st.divider()
@@ -13190,7 +12627,6 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
             st.write("")
 
             btn_followup = st.button("🚀 送出追問", type="primary", width="stretch", key="btn_exec_qa_followup")
-
 
 
         if btn_followup and followup_input.strip():
@@ -13240,7 +12676,6 @@ elif app_mode == MODE_QA or any(k in app_mode for k in ["問答", "法律問題"
                     st.error(f"追問回答失敗: {fe}")
 
 
-
 # ----------------- 模式 7: 裁判精鍊 -----------------
 
 elif app_mode == MODE_SUMMARIZER or any(k in app_mode for k in ["精鍊", "裁判", "摘要", "函釋", "起訴書"]):
@@ -13250,7 +12685,6 @@ elif app_mode == MODE_SUMMARIZER or any(k in app_mode for k in ["精鍊", "裁�
     st.caption("支援「先輸入字號快查」；若大庫未直接收錄，可貼上裁判／函釋全文，由 AI 萃取六大標準化法學要旨與司律 IRAC 論理！")
 
     st.divider()
-
 
 
     # 案號縮寫速查語法指引與常見格式說明
@@ -13302,7 +12736,6 @@ elif app_mode == MODE_SUMMARIZER or any(k in app_mode for k in ["精鍊", "裁�
 """)
 
 
-
     # 本機權威庫下拉選單快速挑選
 
     all_precedents_tags = ["-- 📚 或從本機權威庫中挑選裁判 --"] + get_all_precedent_options()
@@ -13320,7 +12753,6 @@ elif app_mode == MODE_SUMMARIZER or any(k in app_mode for k in ["精鍊", "裁�
                 default_tag_idx = opt_idx
 
                 break
-
 
 
     sel_prec_tag = st.selectbox(
@@ -13352,7 +12784,6 @@ elif app_mode == MODE_SUMMARIZER or any(k in app_mode for k in ["精鍊", "裁�
             st.session_state.pop("last_ai_sum_res", None)
 
             st.rerun()
-
 
 
     # 🌟 人性化體驗升級：熱門權威裁判快速跳轉晶片
@@ -13436,13 +12867,11 @@ elif app_mode == MODE_SUMMARIZER or any(k in app_mode for k in ["精鍊", "裁�
             st.rerun()
 
 
-
     # 更新 session_state 中的字號值
 
     if citation_input != cur_cite_val:
 
         st.session_state["sum_citation_search"] = citation_input
-
 
 
     # 執行字號查找
@@ -13454,7 +12883,6 @@ elif app_mode == MODE_SUMMARIZER or any(k in app_mode for k in ["精鍊", "裁�
         matched_doc = find_legal_doc_by_citation(citation_input.strip())
 
 
-
     to_summarize_text = ""
 
     to_summarize_type = "🏛️ 最高法院/高院裁判書"
@@ -13464,7 +12892,6 @@ elif app_mode == MODE_SUMMARIZER or any(k in app_mode for k in ["精鍊", "裁�
     trigger_summarize = False
 
 
-
     # 分支 A：資料庫成功命中 (Found in Database)
 
     if matched_doc and matched_doc.get("found"):
@@ -13472,11 +12899,9 @@ elif app_mode == MODE_SUMMARIZER or any(k in app_mode for k in ["精鍊", "裁�
         st.success(f"🎉 **【資料庫權威收錄命中】**：成功比對本機裁判庫【{matched_doc['title']}】！已即時載入案由爭點、主文心證與歷審完整論理。")
 
 
-
         with st.expander("🏛️ 【法源資訊規格】裁判排版詳情、引述工具列與關聯數據", expanded=True):
 
             render_lawsource_judgment_card(matched_doc, key_prefix="sum_hit_doc")
-
 
 
         with st.container(border=True):
@@ -13492,11 +12917,9 @@ elif app_mode == MODE_SUMMARIZER or any(k in app_mode for k in ["精鍊", "裁�
             m_c3.markdown(f"**🎯 關聯重點法條**：  \n`{laws_str}`")
 
 
-
             if matched_doc.get("holding_snippet"):
 
                 st.markdown(f"**💡 裁判 / 函釋核心要旨節錄**：  \n> {matched_doc.get('holding_snippet')}")
-
 
 
         # 官方權威外部資料庫即時查閱
@@ -13514,7 +12937,6 @@ elif app_mode == MODE_SUMMARIZER or any(k in app_mode for k in ["精鍊", "裁�
                         st.link_button(label, u_link, width="stretch")
 
 
-
         with st.expander(f"👁️ 檢視或增修自動載入之裁判全文內容（共 {len(matched_doc.get('text', ''))} 字）", expanded=False):
 
             loaded_text = st.text_area(
@@ -13528,7 +12950,6 @@ elif app_mode == MODE_SUMMARIZER or any(k in app_mode for k in ["精鍊", "裁�
                 key=f"txt_loaded_hit_text_{hashlib.sha1((str(matched_doc.get('title', '')) + str(matched_doc.get('text', ''))[:120]).encode('utf-8')).hexdigest()[:8]}"
 
             )
-
 
 
         col_act1, col_act2 = st.columns([3, 1])
@@ -13558,7 +12979,6 @@ elif app_mode == MODE_SUMMARIZER or any(k in app_mode for k in ["精鍊", "裁�
                 st.rerun()
 
 
-
     # 分支 B：若輸入字號但資料庫未直接收錄 (Not Found in Database -> 顯示標準公文案號與精準直連導引)
 
     elif citation_input.strip():
@@ -13569,12 +12989,10 @@ elif app_mode == MODE_SUMMARIZER or any(k in app_mode for k in ["精鍊", "裁�
 
         court_identified = parsed_p.get("court") or ("最高法院" if "台上" in std_name else "各級法院")
 
-        
 
         st.warning(f"🔍 **案號已完成標準化辨識**：【{std_name}】（隸屬：{court_identified}）")
 
         st.caption("💡 提示：本機裁判庫尚未收錄此案之本機全文，但系統已為您自動組裝**標準法定公文全銜**與**官方司法院裁判書開放系統精準查詢直連**！請點擊下方直通按鈕複製全文，或直接貼於下方：")
-
 
 
         # 呈現直通檢索卡
@@ -13592,11 +13010,9 @@ elif app_mode == MODE_SUMMARIZER or any(k in app_mode for k in ["精鍊", "裁�
                     st.link_button(label, u_link, width="stretch")
 
 
-
         st.divider()
 
         st.subheader(f"📝 請貼上【{std_name}】之裁判全文或函釋內容")
-
 
 
         col_nf1, col_nf2 = st.columns([3, 1])
@@ -13614,7 +13030,6 @@ elif app_mode == MODE_SUMMARIZER or any(k in app_mode for k in ["精鍊", "裁�
             t_idx = type_options.index(suggested_type) if suggested_type in type_options else 0
 
             manual_type_in = st.selectbox("文書種類：", type_options, index=t_idx, key="sel_manual_type_nf")
-
 
 
         # 支援上傳文字檔 / Word / PDF
@@ -13637,7 +13052,6 @@ elif app_mode == MODE_SUMMARIZER or any(k in app_mode for k in ["精鍊", "裁�
                 st.warning(f"檔案解析提示: {fe}")
 
 
-
         manual_full_text = st.text_area(
 
             "請在此貼上裁判全文、大法庭裁定理由或主管機關行政函釋全文：",
@@ -13651,7 +13065,6 @@ elif app_mode == MODE_SUMMARIZER or any(k in app_mode for k in ["精鍊", "裁�
             key=f"txt_manual_full_text_nf_{hashlib.sha1((str(std_name) + str(pasted_text)[:120]).encode('utf-8')).hexdigest()[:8]}"
 
         )
-
 
 
         b_nf1, b_nf2 = st.columns([3, 1])
@@ -13687,13 +13100,11 @@ elif app_mode == MODE_SUMMARIZER or any(k in app_mode for k in ["精鍊", "裁�
                 st.rerun()
 
 
-
     # 分支 C：使用者尚未輸入字號 (初始狀態)
 
     else:
 
         st.info("💡 **操作指引**：請於上方輸入裁判案號或部會長篇函釋字號進行快速查找；若手邊已有現成裁判書全文，亦可直接展開下方【直接手動貼上全文】區域直接貼入！")
-
 
 
         with st.expander("📝 直接手動貼上全文 / 上傳檔案（免輸入字號）", expanded=False):
@@ -13709,7 +13120,6 @@ elif app_mode == MODE_SUMMARIZER or any(k in app_mode for k in ["精鍊", "裁�
                 type_options = ["🏛️ 最高法院/高院裁判書", "📜 憲法法庭判決/釋字", "📑 中央部會行政函釋 (經濟部/金管會)", "📋 行政訴願決定書", "🎓 法學期刊名家評釋論文"]
 
                 init_type_in = st.selectbox("文書種類：", type_options, index=0, key="sel_init_type")
-
 
 
             init_uploaded_file = st.file_uploader("📂 上傳裁判/函釋文字檔案 (.txt, .docx, .pdf)：", type=["txt", "docx", "pdf"], key="file_init_uploader")
@@ -13730,7 +13140,6 @@ elif app_mode == MODE_SUMMARIZER or any(k in app_mode for k in ["精鍊", "裁�
                     st.warning(f"檔案解析提示: {fe}")
 
 
-
             init_full_text = st.text_area(
 
                 "請貼上欲進行 AI 摘要之法學裁判全文或行政函釋：",
@@ -13744,7 +13153,6 @@ elif app_mode == MODE_SUMMARIZER or any(k in app_mode for k in ["精鍊", "裁�
                 key=f"txt_init_full_text_{hashlib.sha1(str(init_pasted_text)[:120].encode('utf-8')).hexdigest()[:8]}"
 
             )
-
 
 
             if st.button("⚡ 啟動專業級 AI 核心要旨深度精鍊", type="primary", width="stretch", key="btn_run_init"):
@@ -13762,7 +13170,6 @@ elif app_mode == MODE_SUMMARIZER or any(k in app_mode for k in ["精鍊", "裁�
                     to_summarize_title = init_title_in
 
                     trigger_summarize = True
-
 
 
     # 共通執行 AI 核心要旨精鍊
@@ -13796,7 +13203,6 @@ elif app_mode == MODE_SUMMARIZER or any(k in app_mode for k in ["精鍊", "裁�
                 st.error(f"AI 摘要失敗: {se}")
 
 
-
     # 成果展示區 (標準化六大核心要旨報告)
 
     if "last_ai_sum_res" in st.session_state:
@@ -13806,7 +13212,6 @@ elif app_mode == MODE_SUMMARIZER or any(k in app_mode for k in ["精鍊", "裁�
         active_title = sum_res.get("title") or st.session_state.get("sum_input_title") or "法學文書"
 
         st.divider()
-
 
 
         # 實質爭點排除警示與原審判決導引卡 (貫徹指示：排除欠缺法律爭點之裁判，並注重歷審裁判)
@@ -13842,7 +13247,6 @@ elif app_mode == MODE_SUMMARIZER or any(k in app_mode for k in ["精鍊", "裁�
                     st.session_state.pop("last_ai_sum_res", None)
 
                     st.rerun()
-
 
 
         history_instances = sum_res.get("history_instances", [])
@@ -13882,13 +13286,11 @@ elif app_mode == MODE_SUMMARIZER or any(k in app_mode for k in ["精鍊", "裁�
                             st.rerun()
 
 
-
         st.markdown(f"### 📑 【{active_title}】AI 專業級 核心要旨精鍊報告")
 
         st.markdown(sum_res.get("markdown_result", ""))
 
         render_clickable_legal_entities(sum_res.get("markdown_result", ""), key_prefix="sum_res_ents")
-
 
 
         # 司法院官方裁判字號防偽核驗卡 (Case Citation Verifier)
@@ -13911,7 +13313,6 @@ elif app_mode == MODE_SUMMARIZER or any(k in app_mode for k in ["精鍊", "裁�
         except Exception:
 
             pass
-
 
 
         st.divider()
@@ -14037,15 +13438,11 @@ elif app_mode == MODE_SUMMARIZER or any(k in app_mode for k in ["精鍊", "裁�
                 )
 
 
-
     # 批次匯入司法院開放資料擴充大庫區塊（僅限開發者模式開啟）
     if is_developer():
         st.divider()
         with st.expander("📦 裁判資料庫擴充與管理", expanded=False):
             render_judgements_ingest_view()
-
-
-
 
 
 # ----------------- 模式 8: 智慧六法 -----------------
@@ -14059,7 +13456,6 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
     _sc_arts = _sc_stats.get("articles", 0)
     _sc_ords = _sc_stats.get("orders_count", 0)
     st.write(f"全面收錄全台 **{_sc_laws:,} 部國家法律與法規命令（核心高頻條文庫共 {_sc_arts:,} 條，另貫穿 {_sc_ords:,} 部中央行政命令與施行細則）及權威行政函釋**，直接在條文下方完整串接**條文結構**、**立法理由與沿革**、**憲判字/最高法院大法庭權威裁判**、**學說肯否二說**、**法規命令施行細則全文點閱**、**主管機關權威函釋**及**考生個人手寫讀書筆記**！")
-
 
 
     # 1. 導航選擇列
@@ -14109,7 +13505,6 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
             elif "勞動" in selected_law or "請假" in selected_law: parent_candidate = "勞動基準法"
 
 
-
         if parent_candidate:
 
             bc_col1, bc_col2 = st.columns([3, 1])
@@ -14131,7 +13526,6 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
                     st.rerun()
 
 
-
     # 完整法律/法規命令立法沿革與歷次修正紀錄 (共 XX 次修正公報)
 
     law_hist_info = get_law_legislative_history(selected_law)
@@ -14139,7 +13533,6 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
     total_amendments = law_hist_info.get("total_amendments", 0)
 
     timeline = law_hist_info.get("timeline", [])
-
 
 
     if total_amendments > 0:
@@ -14157,7 +13550,6 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
             st.caption(f"法規類別：`{law_hist_info.get('category', '全國法規')}` ｜ 法規性質：`{law_hist_info.get('type', '法律')}` ｜ 全國法規代碼 (PCode)：`{law_hist_info.get('pcode', 'N/A')}`")
 
 
-
             hist_kw = st.text_input(f"在《{selected_law}》歷次沿革公報中搜尋（如年份、條號、總統令號、修正要點）：", key=f"hist_kw_{selected_law}")
 
             filtered_timeline = timeline
@@ -14167,7 +13559,6 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
                 filtered_timeline = [t for t in timeline if hist_kw in t.get("content", "") or hist_kw in t.get("date", "") or hist_kw in t.get("decree", "")]
 
                 st.caption(f"找到 {len(filtered_timeline)} 筆符合「{hist_kw}」之修正紀錄：")
-
 
 
             with st.container(height=350):
@@ -14181,7 +13572,6 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
                     st.info(t['content'])
 
                     st.markdown("---")
-
 
 
     # 跨部會中央主管機關行政函釋快速檢索專區
@@ -14205,7 +13595,6 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
             search_ruling_kw = st.text_input("輸入函釋字號、法條或關鍵字（如：大同條款、生成式AI、內線交易、合理保密措施...）：", key="browse_ruling_kw")
 
 
-
         filtered_rulings = all_rulings_pool
 
         if sel_agency != "全部機關":
@@ -14215,7 +13604,6 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
         if search_ruling_kw:
 
             filtered_rulings = [r for r in filtered_rulings if search_ruling_kw in r.get("doc_number", "") or search_ruling_kw in r.get("title", "") or search_ruling_kw in r.get("holding", "") or search_ruling_kw in r.get("law_name", "")]
-
 
 
         st.caption(f"共篩選出 **{len(filtered_rulings)} 筆** 主管機關行政函釋：")
@@ -14266,7 +13654,6 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
             raw_mapped_orders = anno.get("orders", [])
 
 
-
             key_regulations = []
 
             seen_reg_names = set()
@@ -14280,7 +13667,6 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
                     seen_reg_names.add(r_name)
 
                     key_regulations.append(r)
-
 
 
             for o in raw_mapped_orders:
@@ -14324,9 +13710,7 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
                     })
 
 
-
             admin_rulings = anno.get("admin_rulings", []) or get_admin_rulings_for_article(lname, ano)
-
 
 
             legis_data = anno.get("legislative_details", {}) or get_article_legislative_details(lname, ano, content)
@@ -14339,7 +13723,6 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
 
             is_initial_enactment = legis_data.get("is_initial_enactment", False) or (total_amends_display == 0) or (total_amends_display == 1 and timeline_hits and ("制定" in timeline_hits[0].get("action", "") or timeline_hits[0].get("seq") == 1))
 
-            
 
             if is_initial_enactment or total_amends_display == 0:
 
@@ -14358,15 +13741,12 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
                 badge_legis_text = f"{total_amends_display} 次修法對照"
 
 
-
             questions = anno.get("questions", [])
 
             handouts = anno.get("handouts", [])
 
 
-
             combined_materials = handouts + notes
-
 
 
             badge_amend = " ｜ 🆕修法" if art.get("is_latest_amendment") else ""
@@ -14376,7 +13756,6 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
             badge_orders_rulings = f" ｜ 📋法規({len(key_regulations)})·函釋({len(admin_rulings)})" if (key_regulations or admin_rulings) else ""
 
             badge_materials = f" ｜ 📘筆記({len(combined_materials)})" if combined_materials else ""
-
 
 
             clean_ano_num = normalize_article_no(ano) or str(ano).strip()
@@ -14408,7 +13787,6 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
                         unsafe_allow_html=True
 
                     )
-
 
 
                 # 📜 條文核心本文：以高階法學排版呈現（段落項款縮排、但書與準用高亮，徹底防禦第第與條條重複）
@@ -14447,7 +13825,6 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
                                     )
 
 
-
                 # ⚡ 條文專屬快捷工具列 (Quick Action Bar：複製條文、全國法規、立法院、司法院、憲法法庭、法源法律網)
                 tbar1, tbar2, tbar3, tbar4, tbar5, tbar6 = st.columns([1.1, 1.1, 1.1, 1.1, 1.1, 1.1])
                 with tbar1:
@@ -14470,7 +13847,6 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
                 st.markdown("---")
 
 
-
                 # 🌟 人性化六法頁籤：將「修法沿革」單獨開闢為獨立專屬欄位，其餘項目全面支援可收合
 
                 tab_prec, tab_orders_rulings, tab_intent, tab_history, tab_materials, tab_ai = st.tabs([
@@ -14490,7 +13866,6 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
                 ])
 
 
-
                 with tab_prec:
 
                     # 1. 動態合併跨庫實務裁判與權威判解庫
@@ -14498,7 +13873,6 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
                     all_prec_pool = []
 
                     seen_p_cases = set()
-
 
 
                     # A. 標註判解
@@ -14536,7 +13910,6 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
                             })
 
 
-
                     # B. 若標註階段尚未收錄足夠實務裁判，僅於 precedents 為空時補充查詢一次（避免 N+1 重複查詢）
                     if not all_prec_pool:
                         try:
@@ -14561,7 +13934,6 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
                                         })
                         except Exception:
                             pass
-
 
 
                     # 2. 檢索、審級分類篩選與排序控制列（比照七法 Lawsnote 與法律人 Lawman）
@@ -14593,7 +13965,6 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
                         sel_sort = st.selectbox("排序方式：", sort_opts, key=f"prec_sort_{idx}")
 
 
-
                     # 3. 執行篩選
 
                     filtered_precs = list(all_prec_pool)
@@ -14619,7 +13990,6 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
                         ]
 
 
-
                     if sel_court_filter != "全部審級":
 
                         if "憲" in sel_court_filter:
@@ -14641,7 +14011,6 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
                         elif "地方法院" in sel_court_filter:
 
                             filtered_precs = [p for p in filtered_precs if any(k in p.get("court", "") or k in p.get("case_id", "") for k in ["地方法院", "訴字", "簡字", "簡上"])]
-
 
 
                     # 4. 執行排序
@@ -14675,9 +14044,7 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
                         filtered_precs.sort(key=lambda p: str(p.get("date", "")))
 
 
-
                     st.caption(f"🏛️ 檢索篩選結果：共 **{len(filtered_precs)}** 則權威裁判（已跨庫關聯判例、大法庭與最新判決）")
-
 
 
                     if filtered_precs:
@@ -14747,7 +14114,6 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
                                     st.markdown(f'<div style="margin: 8px 0;"><b>📋 本裁判引用法條依據（共 {len(combined_laws)} 條）：</b><br>{law_chips_html}</div>', unsafe_allow_html=True)
 
 
-
                                 if p.get("scholarly_views"):
 
                                     st.caption(f"📚 **學說實務對比：** {p['scholarly_views']}")
@@ -14755,7 +14121,6 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
                                 if p.get("exam_application_hint"):
 
                                     st.success(f"✍️ **國考作答指示：** {p['exam_application_hint']}")
-
 
 
                                 # 4 大實務行動按鈕
@@ -15006,7 +14371,6 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
                             sel_ruling_agency = st.selectbox("機關篩選：", ruling_agencies, key=f"sel_ruling_agency_{idx}")
 
 
-
                         filtered_admin_rulings = list(admin_rulings)
 
                         if ruling_sub_kw and ruling_sub_kw.strip():
@@ -15040,7 +14404,6 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
                             ]
 
 
-
                         st.caption(f"已篩選出 **{len(filtered_admin_rulings)}** 則主管機關令函：")
 
                         for ar_i, ar in enumerate(filtered_admin_rulings):
@@ -15056,7 +14419,6 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
                             disp_head = f"📜 【{r_court}】`{r_doc_no}` ｜ {r_title}" if r_doc_no else f"📜 【{r_court}】{r_title} ｜ 📅 {r_date}"
 
 
-
                             with st.expander(disp_head, expanded=(ar_i == 0 and len(filtered_admin_rulings) <= 2)):
 
                                 if ar.get("holding"):
@@ -15064,11 +14426,9 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
                                     st.info(f"**核心行政指導要旨 / 處分意旨：**\n{ar['holding']}")
 
 
-
                                 if ar.get("laws_cited"):
 
                                     st.caption(f"📋 **適用法規依據：** {ar['laws_cited']}")
-
 
 
                                 if ar.get("exam_hint"):
@@ -15076,11 +14436,9 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
                                     st.success(f"✍️ **國考與實務答題指引：** {ar['exam_hint']}")
 
 
-
                                 if ar.get("full_analysis") or ar.get("content_analysis"):
 
                                     st.markdown(f"**機關詳細行政法理釋析：**\n{ar.get('full_analysis') or ar.get('content_analysis')}")
-
 
 
                                 c_ar1, c_ar2 = st.columns([1, 1])
@@ -15111,7 +14469,6 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
                         st.info("本機精選函釋庫中目前無直接標註此條文之主管機關令函，您可以點擊下方按鈕線上聯網自動擷取或由 AI 補強行政實務見解。")
 
 
-
                     crawl_btn_key = f"btn_crawl_rulings_{lname}_{clean_ano_num}_{idx}"
 
                     if is_developer() and st.button(f"🌐 連線主管機關資料庫即時爬取【{lname} {ano_disp}】最新主管機關函釋", key=crawl_btn_key):
@@ -15128,7 +14485,6 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
                                 st.rerun()
                             except Exception as _crawl_err:
                                 st.error(f"主管機關函釋爬取失敗：{_crawl_err}")
-
 
 
                 with tab_intent:
@@ -15516,7 +14872,6 @@ elif app_mode == MODE_SIX_CODES or any(k in app_mode for k in ["六法", "法條
                         st.toast(f"已收藏【{lname} {ano_disp}】至考前爭點本！")
 
 
-
         if len(matched_articles) > len(articles_to_render):
 
             st.markdown("---")
@@ -15550,11 +14905,9 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
     st.caption("拋棄死板的全文謄錄！三步智慧工作流：選擇筆記來源 ➔ 選擇提煉維度 ➔ 一鍵生成高階法學結構化筆記、Anki 閃卡、出題驗收或重點速查表。")
 
 
-
     # 三步工作流
 
     col_w1, col_w2 = st.columns([1, 1])
-
 
 
     with col_w1:
@@ -15574,11 +14927,9 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
         )
 
 
-
         note_content_text = ""
 
         note_subject_hint = "民事實體法"
-
 
 
         if sft_src_mode == "✍️ 手動輸入或貼上筆記文字":
@@ -15594,7 +14945,6 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
                 key="sft_manual_text_area"
 
             )
-
 
 
         elif sft_src_mode == "📁 上傳筆記檔案 (PDF / 圖片 / Word)":
@@ -15639,14 +14989,12 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
 
                             st.error(f"提取失敗: {e_up}")
 
-            
 
             note_content_text = st.session_state.get("sft_extracted_text", "")
 
             if note_content_text:
 
                 note_content_text = st.text_area("確認提取之筆記文字（可自由微調）：", value=note_content_text, height=200, key=f"sft_extracted_text_area_{hashlib.sha1(str(note_content_text)[:120].encode('utf-8')).hexdigest()[:8]}")
-
 
 
         elif sft_src_mode == "📂 從雲端已歸檔筆記隨選":
@@ -15697,13 +15045,11 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
                             st.rerun()
 
 
-
                     note_content_text = st.session_state.get("sft_drive_loaded_text", "")
 
                     if note_content_text:
 
                         note_content_text = st.text_area("已載入筆記內容：", value=note_content_text, height=180, key=f"sft_drive_loaded_text_area_{hashlib.sha1(str(note_content_text)[:120].encode('utf-8')).hexdigest()[:8]}")
-
 
 
     with col_w2:
@@ -15731,11 +15077,9 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
         )
 
 
-
         st.subheader("步驟三：AI 提煉生成與成果匯出")
 
         btn_distill_exec = st.button("🚀 開始啟動 AI 筆記提煉", type="primary", width="stretch", key="btn_exec_distill")
-
 
 
     if btn_distill_exec:
@@ -15756,7 +15100,6 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
 
                     prompt_instructions = ""
 
-                    
 
                     if "結構化數位筆記" in distill_target_type:
 
@@ -15828,7 +15171,6 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
 
 """
 
-                        
 
                     from authority_engine import get_dynamic_legal_grounding, verify_case_citations
 
@@ -15847,11 +15189,9 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
                         st.session_state["sft_last_distill_mode"] = distill_target_type
 
 
-
                 except Exception as e_dist:
 
                     st.error(f"提煉失敗: {e_dist}")
-
 
 
     # 展示提煉成果
@@ -15862,7 +15202,6 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
 
         st.markdown(f"### 🏆 提煉成果：{st.session_state.get('sft_last_distill_mode', '')}")
 
-        
 
         # 顯示真實性核實審計與實體跳轉
 
@@ -15908,13 +15247,11 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
 
             pass
 
-            
 
         st.markdown(st.session_state["sft_last_distill_result"])
 
         render_clickable_legal_entities(st.session_state["sft_last_distill_result"], key_prefix="sft_res_ents")
 
-        
 
         c_down1, c_down2 = st.columns([1, 1])
 
@@ -15951,18 +15288,15 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
             )
 
 
-
     st.write("")
 
     st.divider()
-
 
 
     # 百萬筆 SFT 資料庫與微調管線（摺疊收納至底部）
 
     if st.toggle("🛠️ 進階：法學專業結構化資料調閱與匯出", value=False, key="tgl_sft_adv_panel"):
 
-    
 
         sft_tab1, sft_tab2, sft_tab3, sft_tab4 = st.tabs([
 
@@ -15976,7 +15310,6 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
 
         ])
 
-    
 
         with sft_tab1:
 
@@ -15984,7 +15317,6 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
 
             st.write("本系統直接支援將考生個人手寫/打字讀書筆記（PDF、掃描圖、Samsung Notes）透過 Gemini OCR 文字辨識進行法學架構辨識，並即時提煉蒸餾為高品質的司律二試 IRAC 實例題解、一試單選題與四維度評分微調語料。")
 
-    
 
             distill_mode = st.radio(
 
@@ -15998,7 +15330,6 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
 
             )
 
-    
 
             if "方案 A" in distill_mode:
 
@@ -16061,7 +15392,6 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
 
                         st.caption(f"⚡ 目前已歸檔 **{len(drive_notes)} 份** 個人筆記（涵蓋 {cat_summary} 等全台法學考科）：")
 
-    
 
                         CIVIL_GROUP = ["民總", "債總", "債各", "物權", "身分法", "民法", "民法考古題"]
 
@@ -16073,7 +15403,6 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
 
                         IP_GROUP = ["專利法", "商標法", "著作權法", "智慧財產權法"]
 
-    
 
                         civil_count = sum(1 for n in drive_notes if n["subject"] in CIVIL_GROUP)
 
@@ -16085,7 +15414,6 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
 
                         ip_count = sum(1 for n in drive_notes if n["subject"] in IP_GROUP)
 
-    
 
                         sft_cat_opts = [
 
@@ -16107,7 +15435,6 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
 
                             sft_cat_opts.append(f"【{s}】(共 {c} 份)")
 
-    
 
                         col_d1, col_d2 = st.columns([1, 2])
 
@@ -16115,7 +15442,6 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
 
                             filter_sub_label = st.selectbox("筆記科目篩選：", sft_cat_opts, key="sft_filter_sub")
 
-    
 
                         if "全部科目" in filter_sub_label:
 
@@ -16159,7 +15485,6 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
 
                             sub_notes = [n for n in drive_notes if n["subject"] == filter_sub]
 
-    
 
                         with col_d2:
 
@@ -16175,7 +15500,6 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
 
                             sel_sft_note = st.selectbox("選擇欲蒸餾之雲端筆記：", note_opts, key="sft_sel_note")
 
-    
 
                         if sel_sft_note == all_distill_label:
 
@@ -16197,7 +15521,6 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
 
                                     failed_files = 0
 
-    
 
                                     for idx_d, d_note in enumerate(sub_notes, 1):
 
@@ -16219,13 +15542,12 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
 
                                             failed_files += 1
 
-    
 
                                     prog_bar_dist.progress(1.0)
 
                                     status_dist.text("✅ 全選筆記批次蒸餾完成！")
 
-                                    st.balloons()
+                                    pass  # editorial UI: no balloons
 
                                     st.success(f"🎉 全部分析蒸餾完成！共處理 {len(sub_notes)} 份筆記（成功 {success_files} 份，失敗 {failed_files} 份），成功提煉出 **{len(total_new_samples)} 組** 高品質 SFT 法學微調樣本！")
 
@@ -16265,7 +15587,6 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
 
                             target_note = sub_notes[sel_note_idx]
 
-    
 
                             c_btn_a1, c_btn_a2 = st.columns([2, 1])
 
@@ -16281,7 +15602,7 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
 
                                             if new_samples:
 
-                                                st.balloons()
+                                                pass  # editorial UI: no balloons
 
                                                 st.success(f"🎉 蒸餾成功！自《{target_note['filename']}》中成功提煉出 **{len(new_samples)} 組** 高品質 SFT 法學微調樣本，並已自動同步合併至主微調大庫！")
 
@@ -16337,7 +15658,6 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
 
                                 st.rerun()
 
-    
 
             elif not is_developer():
 
@@ -16355,7 +15675,6 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
 
                 )
 
-    
 
                 if up_file is not None:
 
@@ -16381,7 +15700,6 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
 
                                 )
 
-    
 
                                 from ingest_user_notes_to_sft import ingest_single_uploaded_file
 
@@ -16389,7 +15707,7 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
 
                                 if new_samples:
 
-                                    st.balloons()
+                                    pass  # editorial UI: no balloons
 
                                     st.success(f"🎉 蒸餾成功！自《{up_file.name}》中成功提煉出 **{len(new_samples)} 組** 高品質 SFT 法學微調樣本，並已自動新建獨立檔案 `{arch_res.get('archive_filename', up_file.name)}` 永久典藏至社群筆記庫與六法大典！")
 
@@ -16415,7 +15733,6 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
 
                                 st.error(f"蒸餾處理失敗: {de}")
 
-    
 
                 # 社群考生共享講義與讀書筆記寶庫
 
@@ -16443,7 +15760,6 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
 
                         c_n_size = c_note.get("size_kb", 0)
 
-    
 
                         with st.expander(f"📄 【{c_n_sub}】《{c_n_title}》 ｜ 👤 {c_n_uploader} ｜ 📅 {c_n_time} ({c_n_size} KB)"):
 
@@ -16479,7 +15795,6 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
 
                     st.info("💡 目前社群筆記寶庫中暫無外部上傳檔案。您在此上傳的任何講義或手寫筆記，系統都將建立獨立檔案典藏入庫！")
 
-    
 
         with sft_tab2:
 
@@ -16487,7 +15802,6 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
 
             st.write("直接將一整個法學考科（如身分法 27 份、民總 21 份、刑分 16 份、商事法 20 份、保險法 17 份等）所有零散筆記依據法學章節體系邏輯順序，拼接合併為【單一完整 PDF】方便平日研讀，或啟動【全科文字自動提取】彙編為 Markdown 大典並直接批次入庫！")
 
-    
 
             if not is_developer():
 
@@ -16501,7 +15815,6 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
 
                 )
 
-    
 
                 all_notes = get_google_drive_notes_list()
 
@@ -16513,7 +15826,6 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
 
                         sub_dict.setdefault(n["subject"], []).append(n)
 
-    
 
                 if sub_dict:
 
@@ -16529,7 +15841,6 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
 
                     IP_GROUP = ["專利法", "商標法", "著作權法", "智慧財產權法"]
 
-    
 
                     civil_notes = [n for n in all_notes if n["subject"] in CIVIL_GROUP]
 
@@ -16541,7 +15852,6 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
 
                     ip_notes = [n for n in all_notes if n["subject"] in IP_GROUP]
 
-    
 
                     all_choice_label = f"🌟 【全部考科】全部分析 (全庫共 {all_sub_count} 份筆記 / 講義)"
 
@@ -16555,7 +15865,6 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
 
                     ip_choice_label = f"🌟 【智財全輯】(專利/商標/著作權 共 {len(ip_notes)} 份)"
 
-    
 
                     sub_options = [
 
@@ -16623,7 +15932,6 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
 
                         sub_notes = sub_dict[sel_subject]
 
-    
 
                     with st.expander(f"📋 展開檢視【{sel_subject}】所收錄的 {len(sub_notes)} 份章節檔案清單（已依體系順序排列）", expanded=False):
 
@@ -16637,15 +15945,12 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
 
                             st.write(f"{s_idx}. **《{sn['filename']}》** (`{sn['size_mb']:.2f} MB`) ｜ {badge}{dist_badge}")
 
-    
 
                     st.divider()
 
-    
 
                     c_op1, c_op2 = st.columns(2)
 
-    
 
                     with c_op1:
 
@@ -16663,7 +15968,7 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
 
                                     st.session_state[f"merged_pdf_{sel_subject}"] = merge_res
 
-                                    st.balloons()
+                                    pass  # editorial UI: no balloons
 
                                     st.success(f"🎉 合併成功！已生成《{merge_res['output_path'].name}》")
 
@@ -16671,7 +15976,6 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
 
                                     st.error(f"合併失敗: {me}")
 
-    
 
                         if f"merged_pdf_{sel_subject}" in st.session_state:
 
@@ -16696,7 +16000,6 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
                                 except OSError as e_pdf_io:
                                     st.warning(f"讀取合併 PDF 失敗：{e_pdf_io}")
 
-    
 
                     with c_op2:
 
@@ -16706,7 +16009,6 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
 
                         ocr_flag = st.checkbox("自動對手寫掃描檔啟用 Gemini Flash 多模態 OCR", value=True, key="chk_auto_ocr_full")
 
-    
 
                         if st.button(f"⚡ 開始全自動文字提取【{sel_subject}】全科筆記", type="primary", key="btn_run_extract_corpus"):
 
@@ -16714,7 +16016,6 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
 
                             status_text = st.empty()
 
-    
 
                             def ui_progress(cur, total, fname):
 
@@ -16722,7 +16023,6 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
 
                                 status_text.text(f"正在提取 [{cur}/{total}]: 《{fname[:25]}...》")
 
-    
 
                             with st.spinner(f"正在遍歷與提取【{sel_subject}】全考科文字..."):
 
@@ -16744,7 +16044,7 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
 
                                     status_text.text("全科文字提取完成！")
 
-                                    st.balloons()
+                                    pass  # editorial UI: no balloons
 
                                     st.success(f"🎉 提取成功！全科彙整共提取 **{corpus_res['total_chars']:,} 字元**（共 {corpus_res['total_notes']} 份檔案）。")
 
@@ -16752,7 +16052,6 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
 
                                     st.error(f"文字提取失敗: {ce}")
 
-    
 
                         if f"corpus_{sel_subject}" in st.session_state:
 
@@ -16788,7 +16087,6 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
 
                     st.info("目前尚未偵測到任何法學筆記檔案。")
 
-    
 
         with sft_tab3:
 
@@ -16814,7 +16112,6 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
 
                         sub_dict.setdefault(n["subject"], []).append(n)
 
-    
 
                     for s_name, n_list in sub_dict.items():
 
@@ -16832,7 +16129,6 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
 
                     st.info("目前尚未有手寫筆記檔案。")
 
-    
 
                 # 開發者檔案庫總管快捷展開入口
 
@@ -16850,7 +16146,6 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
 
                     toggle_dev_hub = st.toggle("📂 展開檔案庫總管與重命名面板", value=False, key="toggle_sft_dev_hub")
 
-    
 
                 if toggle_dev_hub:
 
@@ -16858,7 +16153,6 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
 
                     render_developer_file_manager()
 
-    
 
                 st.divider()
 
@@ -16902,7 +16196,6 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
 
                     st.info("目前尚未生成個人筆記 SFT 檔案。")
 
-    
 
         with sft_tab4:
 
@@ -17049,10 +16342,8 @@ elif app_mode == MODE_SFT or any(k in app_mode for k in ["筆記", "蒸餾", "�
 
                 """)
 
-    
 
     # ----------------- 模式: 裁判大庫擴充 (入庫/刪原檔) -----------------
-
 
 
 elif (globals().get("MODE_INGEST") and app_mode == globals().get("MODE_INGEST")) or any(k in str(app_mode) for k in ["大庫", "入庫", "judgements", "judgments", "擴充", "刪原檔"]):
@@ -17062,7 +16353,6 @@ elif (globals().get("MODE_INGEST") and app_mode == globals().get("MODE_INGEST"))
         st.warning("🔒 【開發者模式已鎖定】此區僅限系統開發者使用，請於左側邊欄輸入開發者金鑰解鎖。")
     else:
         render_judgements_ingest_view()
-
 
 
 # ----------------- 模式 10: 檔案總管 -----------------
