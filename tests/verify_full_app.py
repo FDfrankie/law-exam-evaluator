@@ -3018,7 +3018,7 @@ def test_109_v51_1m_mother_db_coverage_and_substantive_split() -> None:
         dist_cnt = conn.execute("SELECT COUNT(*) FROM judgment_issue_labels WHERE authority_score = 40.0").fetchone()[0]
         high_cnt = conn.execute("SELECT COUNT(*) FROM judgment_issue_labels WHERE authority_score = 60.0").fetchone()[0]
         assert dist_cnt >= 1000 and high_cnt >= 1000, f"Expected High/District coverage, got 60={high_cnt}, 40={dist_cnt}"
-        cp = conn.execute("SELECT processed_judgments, written_labels, status FROM label_sync_checkpoints WHERE source_key='1m_index_v5_1'").fetchone()
+        cp = conn.execute("SELECT processed_judgments, written_labels, status FROM label_sync_checkpoints WHERE source_key IN ('1m_index_v5_1', '1m_index_p46') ORDER BY updated_at DESC LIMIT 1").fetchone()
         assert cp and int(cp[0]) >= 500000 and cp[2] == "done", f"Unexpected 1M checkpoint: {cp}"
     finally:
         conn.close()
@@ -3082,6 +3082,164 @@ def test_112_v51_six_codes_cold_start_optimizations_and_strict_e2e_gate() -> Non
     assert "skip_1m_fallback" in cre_src
     e2e_src = (root / "tests" / "e2e_streamlit_audit.py").read_text(encoding="utf-8")
     assert "eff_timeout = 90" not in e2e_src, "MODE_SIX_CODES timeout must remain strict 45s!"
+
+
+def test_113_p46_lossless_notes_context_law_and_fts() -> None:
+    from pathlib import Path
+    from engines.taxonomy_registry import _extract_statutes_with_context
+    from engines.judgment_classifier import search_user_note_chunks_fts
+    from engines.storage_manager import open_sqlite_ro
+
+    # 科目上下文補全：無冠法典名 §184 / 第227條 應補全為 民法第184條 / 民法第227條
+    res = _extract_statutes_with_context("討論 §184 侵權與 第227條 不完全給付之競合", "債總筆記.pdf", "債總")
+    assert "民法第184條" in res and "民法第227條" in res, f"Context law inference failed: {res}"
+    res_tm = _extract_statutes_with_context("審查 第30條第1項第11款 著名商標保護", "商標講義.pdf", "智慧財產法")
+    assert "商標法第30條" in res_tm, f"Trademark context inference failed: {res_tm}"
+
+    idx_p = Path(__file__).resolve().parent.parent.parent / "data" / "statute_issue_index.db"
+    if idx_p.exists():
+        conn = open_sqlite_ro(idx_p, timeout=20.0, use_ssd_mirror=True)
+        try:
+            nc_cnt = conn.execute("SELECT COUNT(*) FROM user_note_chunks").fetchone()[0]
+            assert nc_cnt >= 3500, f"Expected lossless note chunks >= 3500 (no old cap), got {nc_cnt}"
+            fts_cnt = conn.execute("SELECT COUNT(*) FROM user_note_chunks_fts").fetchone()[0]
+            assert fts_cnt >= nc_cnt - 5, f"FTS5 note chunk count mismatch: chunks={nc_cnt}, fts={fts_cnt}"
+        finally:
+            conn.close()
+        hits = search_user_note_chunks_fts("不當得利", limit=5)
+        assert len(hits) >= 1, "user_note_chunks_fts should return hits for 不當得利"
+
+
+def test_114_p46_stance_disposition_strip_short_title_superseded() -> None:
+    from engines.judgment_classifier import (
+        detect_stance_cluster,
+        detect_superseded_ref,
+        extract_short_title,
+    )
+    # 「上訴無理由、上訴駁回」不得被誤判為否定說！
+    st_res = detect_stance_cluster("經核原判決認事用法尚無違誤，上訴無理由，上訴駁回，訴訟費用由上訴人負擔。")
+    assert "否定說" not in st_res, f"Disposition phrase misclassified as negative stance: {st_res}"
+
+    # 「變更見解／不再援用」應能精準抽取指標字號
+    sup = detect_superseded_ref("本院認為應變更釋字第509號解釋意旨，並不再援用48年台上字第661號判例。")
+    assert "釋字第509號" in sup, f"Failed to detect superseded_ref: {sup}"
+
+    # 括號一句話核心標題應剝除程序與舊罐頭模板
+    sh = extract_short_title("【爭點主題】：商標。本案核心在於事實涵攝、法律效果判定及實務見解適用。按商標註冊申請案僅有全案准駁，無部分准駁。")
+    assert sh.startswith("（") and sh.endswith("）") and "商標註冊" in sh and "爭點主題" not in sh, f"Bad short_title: {sh}"
+
+
+def test_115_p46_data_integrator_manifest_and_exam_links() -> None:
+    import json
+    from pathlib import Path
+    from engines.query_service import get_statute_detail_bundle
+    from engines.storage_manager import open_sqlite_ro
+
+    data_root = Path(__file__).resolve().parent.parent.parent / "data"
+    man_p = data_root / "unocr_media_manifest.json"
+    assert man_p.exists(), "unocr_media_manifest.json missing"
+    man = json.loads(man_p.read_text(encoding="utf-8"))
+    assert int(man.get("count") or 0) >= 7, f"Expected >=7 unOCR media items (incl. 7 jpgs), got {man.get('count')}"
+
+    idx_p = data_root / "statute_issue_index.db"
+    if idx_p.exists():
+        conn = open_sqlite_ro(idx_p, timeout=20.0, use_ssd_mirror=True)
+        try:
+            el_cnt = conn.execute("SELECT COUNT(*) FROM statute_exam_links").fetchone()[0]
+            assert el_cnt >= 50, f"Expected >=50 statute_exam_links, got {el_cnt}"
+        finally:
+            conn.close()
+        b = get_statute_detail_bundle("民法", "184", include_evolution=False)
+        assert "notes_total_count" in b and "exam_links" in b
+
+
+def test_116_p46_feedback_flywheel_loop_a_b_temp_db() -> None:
+    import tempfile
+    from pathlib import Path
+    from engines.feedback_flywheel import (
+        add_quick_user_note,
+        ensure_flywheel_schema,
+        get_flywheel_metrics,
+        get_label_overrides_map,
+        record_xray_feedback,
+        set_label_override,
+    )
+    from engines.judgment_classifier import init_statute_issue_index_schema, search_user_note_chunks_fts
+    from engines.storage_manager import open_sqlite_rw
+
+    with tempfile.TemporaryDirectory() as td:
+        tp = Path(td) / "fw_test.db"
+        conn = open_sqlite_rw(tp, timeout=15.0)
+        init_statute_issue_index_schema(conn)
+        ensure_flywheel_schema(conn)
+        conn.execute(
+            "INSERT INTO judgment_issue_labels (jid, norm_key, case_id, court, case_date, law_name, article_no, canonical_statute, issue_id, final_rank_score, stance_cluster) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            ("J1", "110_台上_1", "110年台上字第1號", "最高法院", "2021-01-01", "民法", "184", "民法第184條", "test_iss", 80.0, "主流實務見解"),
+        )
+        conn.commit()
+        conn.close()
+
+        qn = add_quick_user_note(law_name="民法", article_no="184", note_text="測試即時補充口訣：故意背於善良風俗加害他人", db_path=tp)
+        assert qn["status"] == "ok"
+        hits = search_user_note_chunks_fts("善良風俗", db_path=tp, limit=5)
+        assert len(hits) == 1
+
+        ov = set_label_override(norm_key="110_台上_1", issue_id="test_iss", override_stance="肯定說／認成立或具請求權", rank_delta=20.0, db_path=tp)
+        assert ov["status"] == "ok"
+        ov_map = get_label_overrides_map(db_path=tp)
+        assert ("110_台上_1", "test_iss") in ov_map
+
+        rf = record_xray_feedback(fact_text="甲借名登記在乙名下未經同意出售給丙", issue_id="借名登記", is_positive=True, db_path=tp)
+        assert rf["status"] == "ok" and rf["tokens_updated"] > 0
+
+        fm = get_flywheel_metrics(db_path=tp)
+        assert fm["feedback_events"] >= 3 and fm["human_overrides"] == 1 and fm["rerank_weights"] > 0
+
+
+def test_117_p46_default_include_notes_and_xray_notes() -> None:
+    import inspect
+    from legal_qa_engine import LegalQAEngine
+    from textbook_generator import TextbookGenerator
+    from engines.fact_reasoner import get_fact_issue_engine
+
+    assert inspect.signature(LegalQAEngine.answer_legal_question).parameters["include_user_notes"].default is True
+    assert inspect.signature(TextbookGenerator.generate_chapter).parameters["include_user_notes"].default is True
+    res = get_fact_issue_engine().analyze_case("甲將A屋借名登記在好友乙名下，乙擅自出售給惡意第三人丙。")
+    assert "user_notes" in res and isinstance(res["user_notes"], list)
+
+
+def test_118_p46_study_six_codes_double_col_pdf_export() -> None:
+    import pymupdf
+    from engines.study_six_codes_pdf import export_study_six_codes_pdf_bytes, format_short_citation
+
+    assert format_short_citation("109年度台上大字第2169號") == "109台上大2169"
+    assert format_short_citation("釋字第771號") == "釋771"
+    pdf_bytes = export_study_six_codes_pdf_bytes("民法", "184-185", max_articles=4)
+    assert pdf_bytes.startswith(b"%PDF-") and len(pdf_bytes) > 20000, f"Invalid PDF size={len(pdf_bytes)}"
+    doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
+    try:
+        assert len(doc) >= 1
+        full_txt = "\n".join(pg.get_text("text") for pg in doc)
+        assert "民法" in full_txt and "184" in full_txt
+    finally:
+        doc.close()
+
+
+def test_119_p46_whole_repo_ui_and_api_flywheel_wiring() -> None:
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    api_src = (root / "api_server.py").read_text(encoding="utf-8")
+    for ep in ("/api/feedback/xray", "/api/feedback/label", "/api/notes/quick"):
+        assert ep in api_src, f"Missing endpoint {ep}"
+    ide_src = (root / "web" / "legal_fact_ide.html").read_text(encoding="utf-8")
+    assert "sendXrayFeedback" in ide_src and "user_notes" in ide_src
+    six_src = (root / "views" / "mode_six_codes.py").read_text(encoding="utf-8")
+    for k in ("btn_six_gen_study_pdf", "btn_six_quick_note_save_", "btn_six_boost_", "btn_six_excl_", "statute_exam_links"):
+        assert k in six_src, f"Missing Six Codes P46 key/marker: {k}"
+    sft_src = (root / "views" / "mode_sft.py").read_text(encoding="utf-8")
+    assert "btn_dev_run_flywheel_export" in sft_src
+    fx_src = (root / "views" / "fact_xray_panel.py").read_text(encoding="utf-8")
+    assert "fb_pos_" in fx_src and "fb_neg_" in fx_src and "missed_btn" in fx_src
 
 
 def main() -> int:
@@ -3198,6 +3356,13 @@ def main() -> int:
         ("110. v5.1 零舊罐頭摘要前綴、經典判例實盤 80 分與民法第281條對位", test_110_v51_zero_boilerplate_and_classic_precedent_scores),
         ("111. v5.1 canonical_issues 去重純淨與 50 列抽檢零重複案號", test_111_v51_dedup_canonical_and_audit_50_unique),
         ("112. v5.1 六法冷啟動根治（disk cache + skip_1m_fallback）與嚴格 45s 閘門", test_112_v51_six_codes_cold_start_optimizations_and_strict_e2e_gate),
+        ("113. P46 無損個人筆記切塊、科目上下文法典補全與 FTS5 全文索引", test_113_p46_lossless_notes_context_law_and_fts),
+        ("114. P46 立場精析剝除程序主文、簡短括號標題與變更見解字號", test_114_p46_stance_disposition_strip_short_title_superseded),
+        ("115. P46 雙目錄媒體清單 (unocr_media_manifest) 與考題反查連結", test_115_p46_data_integrator_manifest_and_exam_links),
+        ("116. P46 雙層飛輪 Loop A/B 隔離 DB 寫入、覆寫與線上重排", test_116_p46_feedback_flywheel_loop_a_b_temp_db),
+        ("117. P46 QA/教科書預設啟用個人筆記與案情 X 光 user_notes 回傳", test_117_p46_default_include_notes_and_xray_notes),
+        ("118. P46 紙本雙欄學習式六法 PDF 匯出（字型內嵌與實質內容）", test_118_p46_study_six_codes_double_col_pdf_export),
+        ("119. P46 API/IDE/Streamlit 全站 Loop A/B 互動接線閘門", test_119_p46_whole_repo_ui_and_api_flywheel_wiring),
     ]
 
     print("=" * 74)

@@ -144,23 +144,60 @@ def render_fact_xray_panel(
                 if it["evidence_spans"]:
                     st.caption("📍 原題對應事實：" + " ／ ".join(sp["text"][:60] for sp in it["evidence_spans"][:2]))
 
-                ac1, ac2 = st.columns(2)
+                ac1, ac2, ac3, ac4 = st.columns([1.4, 1.4, 0.7, 0.7])
                 with ac1:
                     m_st = _JUMP_STATUTE_RE.search(" ".join(it["statutes"]))
                     if m_st:
                         jl, ja = m_st.group(1), m_st.group(2)
-                        if st.button(f"📖 跳轉小六法：{jl} 第{ja}條", key=f"{key_prefix}_jl_{idx}", width="stretch"):
+                        if st.button(f"📖 小六法：{jl}§{ja}", key=f"{key_prefix}_jl_{idx}", width="stretch"):
                             navigate_to(
                                 mode_six_codes,
                                 pending_widgets={"six_codes_law_selector": jl, "six_codes_search_query": str(ja)},
                             )
                 with ac2:
-                    if st.button("💬 送進 AI 受控涵攝（Checklist 模式）", key=f"{key_prefix}_jqa_{idx}", width="stretch"):
+                    if st.button("💬 AI 受控涵攝", key=f"{key_prefix}_jqa_{idx}", width="stretch"):
                         navigate_to(
                             mode_qa,
                             pending_widgets={"txt_unified_law_search": res["llm_checklist_prompt"]},
                             extra_state={"current_qa_question_input": res["llm_checklist_prompt"], "qa_auto_run_trigger": True},
                         )
+                with ac3:
+                    if st.button("✅ 精準", key=f"{key_prefix}_fb_pos_{idx}", width="stretch"):
+                        from engines.feedback_flywheel import record_xray_feedback
+                        record_xray_feedback(fact_text=fact_txt, issue_id=str(it["id"]), is_positive=True, source_view="fact_xray")
+                        st.toast(f"已記錄正回饋：提升「{it['title'][:16]}」排序權重")
+                with ac4:
+                    if st.button("❌ 誤判", key=f"{key_prefix}_fb_neg_{idx}", width="stretch"):
+                        from engines.feedback_flywheel import record_xray_feedback
+                        record_xray_feedback(fact_text=fact_txt, issue_id=str(it["id"]), is_positive=False, source_view="fact_xray")
+                        st.toast(f"已記錄負回饋並寫入回歸測試集：{it['title'][:16]}")
+
+        # P46 顯示對應的個人筆記／講義補充 + 補漏爭點回饋
+        _x_notes = res.get("user_notes") or []
+        if _x_notes:
+            with st.container(border=True):
+                st.markdown(f"**📒 你的個人筆記／講義補充（命中 {len(_x_notes)} 則）**")
+                for _xn in _x_notes:
+                    st.caption(f"《{_xn.get('source_file', '個人筆記')}》｜{_xn.get('statutes_text', '')}")
+                    st.markdown(str(_xn.get("chunk_text") or "")[:360])
+
+        with st.container(border=True):
+            _mc1, _mc2 = st.columns([3.0, 1.0])
+            with _mc1:
+                _missed_txt = st.text_input("漏抓重要爭點？輸入爭點關鍵字或 ID（即時強化線上重排）", key=f"{key_prefix}_missed_inp")
+            with _mc2:
+                st.markdown("<div style='height:26px'></div>", unsafe_allow_html=True)
+                if st.button("➕ 補漏爭點", key=f"{key_prefix}_missed_btn", width="stretch"):
+                    if _missed_txt.strip():
+                        from engines.feedback_flywheel import record_xray_feedback
+                        record_xray_feedback(
+                            fact_text=fact_txt,
+                            issue_id=_missed_txt.strip(),
+                            is_positive=True,
+                            missed_positive=True,
+                            source_view="fact_xray",
+                        )
+                        st.success(f"已補漏爭點「{_missed_txt.strip()}」並沉澱至 user_regression_bench.jsonl")
 
     if mut_btn:
         engine = get_fact_issue_engine()

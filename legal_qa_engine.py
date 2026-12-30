@@ -752,7 +752,7 @@ class LegalQAEngine:
         output_mode: str = "📑 完整專業法律諮詢意見書 (定性・條文・權利・證據・流程・時效)",
         query_type: str = "🌟 智慧綜合判斷 (全自動意圖辨識)",
         history: Optional[List[Dict[str, str]]] = None,
-        include_user_notes: bool = False,
+        include_user_notes: bool = True,
     ) -> Dict[str, Any]:
         """
         解答一般及進階法律問題，根據 query_type 自動切換至最合適之法學架構輸出。
@@ -869,15 +869,28 @@ class LegalQAEngine:
             logger.debug("suppressed: %s", _exc)
         if include_user_notes:
             try:
-                from distill_samsung_notes import search_user_notes
-                _n_hits = search_user_notes(q_clean[:120], limit=3)
+                _n_hits: List[Dict[str, Any]] = []
+                try:
+                    from engines.judgment_classifier import search_user_note_chunks_fts
+                    _raw_fts = search_user_note_chunks_fts(q_clean[:120], limit=4)
+                    for r in _raw_fts:
+                        _n_hits.append({
+                            "filename": r.get("source_file", "個人筆記"),
+                            "excerpt": str(r.get("chunk_text") or "")[:400],
+                            "content": str(r.get("chunk_text") or ""),
+                        })
+                except Exception:
+                    _n_hits = []
+                if not _n_hits:
+                    from distill_samsung_notes import search_user_notes
+                    _n_hits = search_user_notes(q_clean[:120], limit=3) or []
                 if _n_hits:
                     note_lines = []
                     for idx, n in enumerate(_n_hits, 1):
                         tag = f"[筆{idx}]"
                         fname = n.get("filename", f"筆記 #{idx}")
                         excerpt = str(n.get("excerpt", ""))
-                        note_lines.append(f"- {tag} 《{fname}》：{excerpt[:260]}")
+                        note_lines.append(f"- {tag} 《{fname}》：{excerpt[:280]}")
                         structured_sources.append({
                             "tag": tag,
                             "kind": "note",
@@ -888,7 +901,7 @@ class LegalQAEngine:
                             "official_url": "",
                             "verified": True,
                         })
-                    rag_blocks.append("【個人筆記參考段落】：\n" + "\n".join(note_lines))
+                    rag_blocks.append("【個人筆記與講義參考段落】：\n" + "\n".join(note_lines))
             except Exception as _exc:
                 logger.debug("suppressed: %s", _exc)
         if rag_blocks:

@@ -192,6 +192,45 @@ class _LegalIdeHandler(BaseHTTPRequestHandler):
                 self._send_json(200, handle_api_mutate(payload))
             elif parsed.path == "/api/mastery":
                 self._send_json(200, handle_api_mastery_record(payload))
+            elif parsed.path == "/api/feedback/xray":
+                from engines.feedback_flywheel import record_xray_feedback
+                self._send_json(
+                    200,
+                    record_xray_feedback(
+                        fact_text=str(payload.get("fact_text") or payload.get("facts_text") or ""),
+                        issue_id=str(payload.get("issue_id") or ""),
+                        is_positive=bool(payload.get("is_positive", True)),
+                        missed_positive=bool(payload.get("missed_positive", False)),
+                        source_view=str(payload.get("source_view") or "legal_fact_ide"),
+                        expected_issues=payload.get("expected_issues"),
+                        rejected_issue=str(payload.get("rejected_issue") or ""),
+                    ),
+                )
+            elif parsed.path == "/api/feedback/label":
+                from engines.feedback_flywheel import set_label_override
+                self._send_json(
+                    200,
+                    set_label_override(
+                        norm_key=str(payload.get("norm_key") or ""),
+                        issue_id=str(payload.get("issue_id") or ""),
+                        override_stance=str(payload.get("override_stance") or ""),
+                        rank_delta=float(payload.get("rank_delta") or 0.0),
+                        is_excluded=payload.get("is_excluded"),
+                        short_title_override=str(payload.get("short_title_override") or ""),
+                        source_view=str(payload.get("source_view") or "legal_fact_ide"),
+                    ),
+                )
+            elif parsed.path == "/api/notes/quick":
+                from engines.feedback_flywheel import add_quick_user_note
+                self._send_json(
+                    200,
+                    add_quick_user_note(
+                        law_name=str(payload.get("law_name") or ""),
+                        article_no=str(payload.get("article_no") or ""),
+                        note_text=str(payload.get("note_text") or ""),
+                        subject=str(payload.get("subject") or ""),
+                    ),
+                )
             else:
                 self._send_json(404, {"error": f"Unknown path: {parsed.path}"})
         except Exception as exc:

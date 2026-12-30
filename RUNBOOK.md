@@ -1,4 +1,4 @@
-# LawExamData Operations Runbook (`code/RUNBOOK.md`) — v5.0 (P44)
+# LawExamData Operations Runbook (`code/RUNBOOK.md`) — v5.2 (P46)
 
 ## 1. Zero-`.pyc` Verification Suite (Mandatory Before Push)
 Always run from `code/` using `miniconda3` Python with `-B`:
@@ -10,9 +10,12 @@ $py = "$env:USERPROFILE\miniconda3\python.exe"
 & $py -B tests\e2e_streamlit_audit.py
 ```
 
-Expected: `verify_full_app.py` **112/112 PASS (0 FAIL)**, `e2e_streamlit_audit.py` **13/13 PASS (strict <= 45s) + rapid_switch + 34/34 extreme_stress PASS**, and zero `__pycache__` / `.pyc` residue.
+Expected: `verify_full_app.py` **119/119 PASS (0 FAIL)**, `e2e_streamlit_audit.py` **13/13 PASS (strict <= 45s) + rapid_switch + 34/34 extreme_stress PASS**, and zero `__pycache__` / `.pyc` residue.
 
-## 2. v5.0 Data, Knowledge Graph & AI Tooling Pipelines
+## 2. v5.2 (P46) Data, Flywheel, PDF & AI Tooling Pipelines
+- **Lossless Notes Sync & Media Manifest**: `python -B -c "from engines.data_integrator import sync_all_notes_and_media_manifest; print(sync_all_notes_and_media_manifest())"`
+- **Loop B Flywheel Export (DPO / GRPO / Verified SFT)**: `python -B -c "from engines.feedback_flywheel import export_flywheel_datasets; print(export_flywheel_datasets())"`
+- **Double-Column Study Six Codes Print PDF**: `python -B -c "from engines.study_six_codes_pdf import export_study_six_codes_pdf_file; print(export_study_six_codes_pdf_file('民法', '184-188', 'study_184_188.pdf'))"`
 - **Clean Rebuild v5.0 `statute_issue_index.db` (`%TEMP%` SSD staged, zero sidecars)**: `python -B legal_issue_labeller.py --rebuild-v5 --max-existing 350000`
 - **One-Click Idempotent Incremental Maintenance (`engines.pipeline`)**: `python -B incremental_pipeline.py --status` / `--dry-run` / `--force`
 - **Top 3,000 Golden Judgments LLM Refiner (`engines.llm_refiner`)**: set `GEMINI_API_KEY`, then `python -B llm_gold_refiner.py --limit 3000` (`--status` / `--dry-run`)

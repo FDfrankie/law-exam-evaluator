@@ -26,6 +26,7 @@ def _cached_fused_for_six(_lw: str, _an: str, _no: bool, _ro: bool, _kw: str):
         only_reference_worthy=_ro,
         search_kw=_kw,
         extra_limit=25,
+        notes_limit=120,
     )
 
 
@@ -116,6 +117,41 @@ def render(ctx: Dict[str, Any]) -> None:
                     st.session_state["six_codes_kw_rev"] = st.session_state.get("six_codes_kw_rev", 0) + 1
                     st.rerun()
 
+
+    # 1.5 P46 紙本雙欄「學習式六法」精準排版 PDF 一鍵匯出（按需生成，零拖慢冷啟動）
+    with st.container(border=True):
+        _pc1, _pc2, _pc3 = st.columns([2.2, 1.3, 1.1])
+        with _pc1:
+            _pdf_range_default = search_kw.strip() if re.match(r"^\d+(?:[-~]\d+)?$", str(search_kw or "").strip()) else "184-188" if selected_law == "民法" else "1-5"
+            _pdf_range = st.text_input(
+                "📕 匯出紙本雙欄「學習式六法」條號範圍（如 `184`、`184-188`、`30-35`、`all`）：",
+                value=_pdf_range_default,
+                key="six_codes_pdf_range_inp",
+            )
+        with _pc2:
+            st.markdown("<div style='height:26px'></div>", unsafe_allow_html=True)
+            _pdf_gen_btn = st.button("🖨️ 產生雙欄排版 PDF", key="btn_six_gen_study_pdf", width="stretch")
+        with _pc3:
+            st.markdown("<div style='height:26px'></div>", unsafe_allow_html=True)
+            _pdf_cache_k = f"six_study_pdf_{selected_law}_{_pdf_range}"
+            if _pdf_gen_btn:
+                with st.spinner(f"正在排版《{selected_law}》{_pdf_range} 雙欄學習式六法 PDF..."):
+                    try:
+                        from engines.study_six_codes_pdf import export_study_six_codes_pdf_bytes
+                        st.session_state[_pdf_cache_k] = export_study_six_codes_pdf_bytes(selected_law, _pdf_range, max_articles=25)
+                        st.session_state["six_study_pdf_last_key"] = _pdf_cache_k
+                    except Exception as _pe:
+                        st.error(f"PDF 匯出失敗：{_pe}")
+            _ready_pdf = st.session_state.get(_pdf_cache_k)
+            if _ready_pdf:
+                st.download_button(
+                    "💾 下載 PDF",
+                    data=_ready_pdf,
+                    file_name=f"學習式六法_{selected_law}_{_pdf_range.replace(',', '_')}.pdf",
+                    mime="application/pdf",
+                    key="dl_six_study_pdf_btn",
+                    width="stretch",
+                )
 
     # 完整法律/法規命令立法沿革與歷次修正紀錄 (共 XX 次修正公報)
     law_hist_info = get_law_legislative_history(selected_law)
@@ -1014,46 +1050,126 @@ def render(ctx: Dict[str, Any]) -> None:
                             fused_list = list(anno.get("fused_issues") or [])
                             logger.debug("fused issues fallback: %s", _exc)
 
-                    if _fi_load and not fused_list and not (locals().get("fused_data") or {}).get("user_notes"):
-                        st.info("本條尚無符合條件之正規爭點、個人筆記或標註判決。")
+                    if _fi_load and not fused_list and not (locals().get("fused_data") or {}).get("user_notes") and not (locals().get("fused_data") or {}).get("exam_links"):
+                        st.info("本條尚無符合條件之正規爭點、個人筆記、歷屆考題或標註判決。")
                     elif fused_list:
-                        st.caption("🧭 已啟用 **v5.0 物理分離資料模型**：以下皆為受控正規爭點（`canonical_issues`），個人筆記獨立呈現於下方專區，零筆記碎片污染實務標籤。")
+                        _fd_obj = locals().get("fused_data") or {}
+                        _w_info = _fd_obj.get("weak_info")
+                        if _w_info:
+                            st.error(f"🔥 **個人弱點／曾錯考點預警**：本條關聯爭點曾答錯 `{_w_info.get('misses', 0)}` 次（SM-2 難度 `{_w_info.get('ease_factor', 2.5)}`），建議優先精讀並實作變形題！")
+                        st.caption("🧭 已啟用 **v5.0 物理分離資料模型 + P46 雙層閉環**：正規爭點（`canonical_issues`）與無損個人筆記獨立呈現，下方按鍵可即時覆寫代表判決、立場與新增筆記。")
                         for f_i, f_item in enumerate(fused_list[:15]):
                             n_flag = " 📒含筆記" if f_item.get("has_user_note") else ""
-                            st.markdown(f"##### {f_i + 1}. {f_item.get('title')}{n_flag}（`{f_item.get('subject')}`｜判解 {f_item.get('judgment_count', 0)} 篇）")
+                            w_flag = " 🔥弱點" if f_item.get("weak_info") else ""
+                            st.markdown(f"##### {f_i + 1}. {f_item.get('title')}{n_flag}{w_flag}（`{f_item.get('subject')}`｜判解 {f_item.get('judgment_count', 0)} 篇）")
                             if f_item.get("note_excerpt"):
                                 st.success(f"📒 **個人筆記融合（{f_item.get('note_source', 'Notes')}）：**\n{f_item['note_excerpt']}")
                             for s_i, sg in enumerate(f_item.get("stance_groups", [])):
                                 st.markdown(f"**【立場分群：{sg.get('stance')}】**（本見解共 {sg.get('total_count', 0)} 篇）")
-                                for rep_lbl, rep_obj in (
+                                for rep_i, (rep_lbl, rep_obj) in enumerate((
                                     ("🌟 具參考價值／最高權威代表", sg.get("reference_rep")),
                                     ("🕰️ 最開始（源頭確立判決）", sg.get("earliest_rep")),
                                     ("🆕 最新實務見解", sg.get("latest_rep")),
-                                ):
+                                )):
                                     if rep_obj:
                                         ref_b = "【官方具參考價值】" if rep_obj.get("is_reference_worthy") else ""
                                         llm_b = " ✨LLM精標" if rep_obj.get("llm_verified") else ""
+                                        hv_b = " ✅人工核定" if rep_obj.get("human_verified") else ""
+                                        st_1line = str(rep_obj.get("short_title") or "").strip()
+                                        sup_ref = str(rep_obj.get("superseded_ref") or "").strip()
                                         disp_quote = str(rep_obj.get("llm_summary") or rep_obj.get("holding_quote") or "")[:180]
+                                        sup_md = f"\n  - ⚠️ **變更見解提示**：`{sup_ref}`" if sup_ref else ""
                                         st.markdown(
-                                            f"- {rep_lbl}：**{rep_obj.get('case_id')}** (`{rep_obj.get('case_date') or '日期未詳'}`) {ref_b}{llm_b} "
+                                            f"- {rep_lbl}：**{rep_obj.get('case_id')}** {st_1line} (`{rep_obj.get('case_date') or '日期未詳'}`) {ref_b}{llm_b}{hv_b} "
                                             f"｜ 權威 `{rep_obj.get('authority_score')}`\n"
-                                            f"  > {disp_quote}"
+                                            f"  > {disp_quote}{sup_md}"
                                         )
+                                        _nk_r = str(rep_obj.get("norm_key") or "")
+                                        _iid_r = str(f_item.get("issue_id") or "")
+                                        if _nk_r and _iid_r and rep_i == 0:
+                                            _lb1, _lb2, _lb3, _lb4 = st.columns([1.0, 0.9, 1.3, 0.9])
+                                            with _lb1:
+                                                if st.button("⭐ 核心代表", key=f"btn_six_boost_{idx}_{f_i}_{s_i}_{rep_i}", width="stretch"):
+                                                    from engines.feedback_flywheel import set_label_override
+                                                    set_label_override(norm_key=_nk_r, issue_id=_iid_r, rank_delta=25.0)
+                                                    _cached_fused_for_six.clear()
+                                                    st.toast(f"已設為核心代表：{rep_obj.get('case_id')}")
+                                                    st.rerun()
+                                            with _lb2:
+                                                if st.button("👎 剔除錯標", key=f"btn_six_excl_{idx}_{f_i}_{s_i}_{rep_i}", width="stretch"):
+                                                    from engines.feedback_flywheel import set_label_override
+                                                    set_label_override(norm_key=_nk_r, issue_id=_iid_r, is_excluded=True)
+                                                    _cached_fused_for_six.clear()
+                                                    st.toast(f"已永久排除錯標：{rep_obj.get('case_id')}")
+                                                    st.rerun()
+                                            with _lb3:
+                                                _new_st = st.selectbox(
+                                                    "修正立場",
+                                                    ["肯定說／認成立或具請求權", "否定說／認不成立或阻卻效力", "折衷說／個案利益衡量", "變更見解／不再援用先例", "主流實務見解"],
+                                                    label_visibility="collapsed",
+                                                    key=f"sel_six_st_{idx}_{f_i}_{s_i}_{rep_i}",
+                                                )
+                                            with _lb4:
+                                                if st.button("✏️ 覆寫", key=f"btn_six_st_{idx}_{f_i}_{s_i}_{rep_i}", width="stretch"):
+                                                    from engines.feedback_flywheel import set_label_override
+                                                    set_label_override(norm_key=_nk_r, issue_id=_iid_r, override_stance=_new_st)
+                                                    _cached_fused_for_six.clear()
+                                                    st.toast(f"已修正立場為「{_new_st}」")
+                                                    st.rerun()
                                 others = sg.get("others", [])
                                 if others:
                                     if st.toggle(f"📂 展開其餘 {len(others)} 篇同見解判決（依綜合分排序）", value=False, key=f"tgl_six_rep_others_{idx}_{f_i}_{s_i}"):
                                         for ot in others:
                                             st.caption(
-                                                f"• {ot.get('case_id')} ({ot.get('case_date') or '-'}) ｜ 綜合分 {ot.get('final_rank_score')} ｜ {str(ot.get('holding_quote') or '')[:120]}"
+                                                f"• {ot.get('case_id')} {ot.get('short_title') or ''} ({ot.get('case_date') or '-'}) ｜ 綜合分 {ot.get('final_rank_score')} ｜ {str(ot.get('holding_quote') or '')[:120]}"
                                             )
                     if _fi_load:
-                        _sep_notes = list((locals().get("fused_data") or {}).get("user_notes") or [])
+                        _fd_cur = locals().get("fused_data") or {}
+                        _exam_links = list(_fd_cur.get("exam_links") or [])
+                        if _exam_links:
+                            st.divider()
+                            st.markdown(f"##### 🎯 本條歷屆司律考題反查（`statute_exam_links`｜共 {len(_exam_links)} 題）")
+                            for _ei, _ex in enumerate(_exam_links[:6]):
+                                st.caption(f"• [{_ex.get('exam_year') or '-'} {_ex.get('subject') or ''} #{_ex.get('question_no') or '-'}] {str(_ex.get('question_preview') or '')[:110]}（{_ex.get('source_file') or ''}）")
+                            if st.button("📚 前往歷屆真題題庫練習", key=f"btn_six_go_bank_{idx}", width="stretch"):
+                                navigate_to(MODE_SEARCH, sub_mode=M5_SUB_UNIFIED_CORPUS, extra_state={"ai_query_input_text": f"{lname} {ano_disp}"})
+
+                        _sep_notes = list(_fd_cur.get("user_notes") or [])
+                        _notes_total = int(_fd_cur.get("notes_total_count") or len(_sep_notes))
                         if _sep_notes:
                             st.divider()
-                            st.markdown(f"##### 📒 獨立關聯個人筆記（`user_note_chunks`｜共 {len(_sep_notes)} 則）")
-                            for _ni, _nc in enumerate(_sep_notes[:6]):
-                                with st.expander(f"📝 {_nc.get('source_file', '個人筆記')}（`{_nc.get('subject', '')}`）", expanded=False):
-                                    st.markdown(str(_nc.get("chunk_text") or "")[:650])
+                            st.markdown(f"##### 📒 獨立關聯個人筆記（`user_note_chunks`｜全庫共 {_notes_total} 則）")
+                            _show_all_notes = len(_sep_notes) > 6 and st.toggle(
+                                f"展開全部 {len(_sep_notes)} 則筆記（預設顯示前 6 則）",
+                                value=False,
+                                key=f"tgl_six_all_notes_{idx}",
+                            )
+                            _notes_view = _sep_notes if _show_all_notes else _sep_notes[:6]
+                            for _ni, _nc in enumerate(_notes_view):
+                                with st.container(border=True):
+                                    st.caption(f"📝 **{_nc.get('source_file', '個人筆記')}**（`{_nc.get('subject', '')}`）")
+                                    st.markdown(str(_nc.get("chunk_text") or "")[:900])
+
+                        st.divider()
+                        with st.container(border=True):
+                            st.markdown(f"**➕ 即時新增／補充【{lname} {ano_disp}】個人筆記（立即寫入無損庫與 FTS5）**")
+                            _qnote_txt = st.text_area(
+                                "輸入本條個人筆記、解題口訣或補充爭點",
+                                height=80,
+                                key=f"txt_six_quick_note_{idx}",
+                                label_visibility="collapsed",
+                                placeholder=f"例如：{lname} {ano_disp} 易錯陷阱、老師上課口訣、最高法院最新見解對照...",
+                            )
+                            if st.button("💾 儲存並立即掛載本條", key=f"btn_six_quick_note_save_{idx}", width="stretch"):
+                                if _qnote_txt.strip():
+                                    from engines.feedback_flywheel import add_quick_user_note
+                                    _qres = add_quick_user_note(law_name=lname, article_no=clean_ano_num, note_text=_qnote_txt.strip())
+                                    if _qres.get("status") == "ok":
+                                        _cached_fused_for_six.clear()
+                                        st.success("已立即寫入 `user_note_chunks` 與 `user_note_chunks_fts`！")
+                                        st.rerun()
+                                    else:
+                                        st.error(_qres.get("error", "儲存失敗"))
                 st.divider()
                 act1, act2, act3, act4, act5 = st.columns(5)
                 with act1:

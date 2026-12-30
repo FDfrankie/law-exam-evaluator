@@ -484,6 +484,17 @@ def render(ctx: Dict[str, Any]) -> None:
                     extra_state={"m4_target_question": m4_q_text},
                 )
 
+        if st.button("⭐ 將此摘要存為黃金 SFT 範例", key="btn_sum_save_gold_sft", width="stretch"):
+            from engines.feedback_flywheel import record_feedback_event
+            record_feedback_event(
+                source_view="mode_summarizer",
+                action_type="save_gold_sft",
+                target_type="judgment_summary",
+                target_id=active_title[:120],
+                payload={"question": f"請精鍊【{active_title}】之核心爭點與裁判要旨。", "answer": str(sum_res.get("markdown_result") or "")[:4000]},
+            )
+            st.toast("已收錄為黃金 SFT 候選範例！")
+
 
     # 批次匯入司法院開放資料擴充大庫區塊（僅限開發者模式開啟）
     if is_developer():

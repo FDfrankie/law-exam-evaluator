@@ -641,7 +641,7 @@ class TextbookGenerator:
         topic: dict,
         force_regenerate: bool = False,
         progress_callback: Optional[Callable[[str], None]] = None,
-        include_user_notes: bool = False,
+        include_user_notes: bool = True,
     ) -> Dict[str, Any]:
         """
         全域固化快取與零 Token 讀取中樞：
@@ -686,7 +686,7 @@ class TextbookGenerator:
         chapter: str,
         topic: dict,
         progress_callback: Optional[Callable[[str], None]] = None,
-        include_user_notes: bool = False,
+        include_user_notes: bool = True,
     ) -> Dict[str, Any]:
         """
         執行專題教材生成全流程：
@@ -700,8 +700,20 @@ class TextbookGenerator:
         context_data = fetch_topic_context(topic)
         if include_user_notes:
             try:
-                from distill_samsung_notes import search_user_notes
-                context_data["user_notes"] = search_user_notes(f"{subject} {topic.get('title', '')}", subject=subject, limit=3) or []
+                _un_rows: List[Dict[str, Any]] = []
+                try:
+                    from engines.judgment_classifier import search_user_note_chunks_fts
+                    for r in search_user_note_chunks_fts(f"{subject} {topic.get('title', '')}", subject_filter=subject, limit=4):
+                        _un_rows.append({
+                            "title": r.get("source_file", "個人筆記"),
+                            "content": str(r.get("chunk_text") or ""),
+                        })
+                except Exception:
+                    _un_rows = []
+                if not _un_rows:
+                    from distill_samsung_notes import search_user_notes
+                    _un_rows = search_user_notes(f"{subject} {topic.get('title', '')}", subject=subject, limit=3) or []
+                context_data["user_notes"] = _un_rows
             except Exception:
                 context_data["user_notes"] = []
         try:

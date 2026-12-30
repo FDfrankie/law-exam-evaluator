@@ -39,6 +39,9 @@ class StatuteDetailBundle(TypedDict, total=False):
     article_text: str
     issues: List[Dict[str, Any]]
     user_notes: List[Dict[str, Any]]
+    notes_total_count: int
+    exam_links: List[Dict[str, Any]]
+    weak_info: Optional[Dict[str, Any]]
     total_judgments: int
     evolution_timeline: Dict[str, Any]
     is_valid_statute: bool
@@ -110,6 +113,9 @@ def get_statute_detail_bundle(
         "article_text": article_text,
         "issues": fused.get("issues", []),
         "user_notes": fused.get("user_notes", []),
+        "notes_total_count": int(fused.get("notes_total_count") or len(fused.get("user_notes") or [])),
+        "exam_links": fused.get("exam_links", []),
+        "weak_info": fused.get("weak_info"),
         "total_judgments": int(fused.get("total_judgments") or 0),
         "is_valid_statute": is_valid,
     }

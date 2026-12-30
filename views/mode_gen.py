@@ -1137,6 +1137,22 @@ def render(ctx: Dict[str, Any]) -> None:
                                             str(c_ch),
                                             subject=str(exam_data.get("subject") or q.get("category") or "法學綜合"),
                                         )
+                                        # P46 Loop A：錯題自動寫入 SM-2 弱點追蹤，聯動六法頁與首頁工作台
+                                        try:
+                                            from engines.query_service import record_mastery_bundle
+                                            from engines.statute_registry import extract_grounded_statutes
+                                            _q_subj = str(exam_data.get("subject") or q.get("category") or "法學綜合")
+                                            _q_stem = str(q.get("question") or q.get("stem") or "")
+                                            _q_stats = extract_grounded_statutes(f"{_q_stem} {q.get('explanation') or ''}", limit=1, for_display=True)
+                                            _m_iid = _q_stats[0] if _q_stats else f"mcq::{q.get('question_no') or 'x'}::{_q_subj}"
+                                            record_mastery_bundle(
+                                                issue_id=_m_iid,
+                                                subject=_q_subj,
+                                                title=f"{_m_iid}｜{_q_stem[:28]}",
+                                                quality=1,
+                                            )
+                                        except Exception:
+                                            pass
                                     except Exception as e_rec:
                                         logger.warning("Failed to record wrong MCQ: %s", e_rec)
                                 else:

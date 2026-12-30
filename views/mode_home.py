@@ -133,6 +133,16 @@ def render(ctx: Dict[str, Any]) -> None:
                 navigate_to(MODE_SIX_CODES)
         with st.expander("🎯 考點盲區熱力雷達（高頻考點 × 實務變動 × 筆記缺口）", expanded=False):
             try:
+                from engines.fact_reasoner import get_due_weak_issues
+                _due_items = get_due_weak_issues(limit=5) or []
+            except Exception:
+                _due_items = []
+            if _due_items:
+                st.markdown("**🔥 待複習個人弱點爭點（SM-2 遺忘曲線）：**")
+                for _di in _due_items:
+                    st.caption(f"• `{_di.get('subject', '')}` **{_di.get('title', _di.get('issue_id'))}**（錯 `{_di.get('misses', 0)}` 次｜難度 `{_di.get('ease_factor', 2.5)}`）")
+                st.divider()
+            try:
                 from legal_kg_builder import get_blind_spot_radar
                 _radar_rows = get_blind_spot_radar(limit=8, only_note_gap=False)
             except Exception as _rad_exc:

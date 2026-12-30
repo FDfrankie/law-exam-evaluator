@@ -200,22 +200,93 @@ def compute_authority_score(
         return 90.0
     if any(k in blob for k in ("最高法院", "最高行政法院", "判例", "台上字", "台抗字", "台上大", "台抗大", "台非字", "渝上字")):
         return 80.0
+    if re.search(r"^\s*(?:1[0-9]|2[0-9]|3[0-8])\s*年\s*上字\s*第\s*\d+\s*號", str(case_id or "")):
+        return 80.0
     if any(k in blob for k in ("高等法院", "高等行政法院", "智慧財產", "智商法院", "懲戒法院")):
         return 60.0
     return 40.0
 
 
+_DISPOSITION_STRIP_RE = re.compile(
+    r"(?:原判決(?:及第一審判決)?(?:關於.{0,120})?(?:廢棄|駁回|發回)|"
+    r"訴願決定(?:及原處分)?(?:關於.{0,80})?撤銷|原處分(?:關於.{0,80})?撤銷|"
+    r"上訴(?:及附帶上訴)?(?:均)?駁回|抗告(?:均)?駁回|聲請(?:均)?駁回|再審之訴駁回|"
+    r"上訴(?:均)?無理由|抗告(?:均)?無理由|聲請(?:均)?無理由|於法不合|應予駁回|"
+    r"第二審訴訟費用.{0,60}負擔|第三審訴訟費用.{0,60}負擔|訴訟費用.{0,50}負擔|"
+    r"暫時處分之聲請駁回|本件(?:聲請|上訴|抗告)?不受理|"
+    r"準此.{0,4}(?:上訴|抗告|聲請)(?:均)?(?:為)?無理由|綜上.{0,20}(?:上訴|抗告)(?:為)?無理由)"
+)
+_DOCTRINAL_CORE_RE = re.compile(r"(?:(?:次?按|惟查|本院(?:見解|認為|按)|經核|決議文|主文)[：:，,、\s]*)")
+_SUPERSEDED_REF_RE = re.compile(
+    r"((?:變更|不再援用|廢棄|推翻|取代|修正)(?:本院|最高法院|最高行政法院|司法院)?\s*"
+    r"(?:\d{2,3}\s*年度?[^\s，。；、]{1,12}字第\s*\d+\s*號(?:判決|裁定|判例)?|釋字第\s*\d+\s*號(?:解釋)?|(?:\d{2,3}\s*年)?[^\s，。；、]{0,10}決議))"
+)
+_CORE_BACKFILL_LAWS: Tuple[str, ...] = (
+    "民法", "中華民國刑法", "民事訴訟法", "刑事訴訟法", "行政程序法", "行政訴訟法",
+    "公司法", "證券交易法", "票據法", "保險法", "商標法", "專利法", "著作權法",
+    "強制執行法", "家事事件法", "國家賠償法", "消費者保護法", "勞動基準法",
+)
+
+
+def detect_superseded_ref(text: str) -> str:
+    """萃取判決明示之「變更見解／不再援用／變更釋字或決議」指標字號。"""
+    t = re.sub(r"\s+", "", str(text or ""))
+    if not t:
+        return ""
+    m = _SUPERSEDED_REF_RE.search(t)
+    return m.group(1)[:64] if m else ""
+
+
+def extract_short_title(text: str, issue_title: str = "") -> str:
+    """產生簡潔的一句話括號核心標題（`（...）`），剝除程序主文與舊罐頭模板。"""
+    t = strip_boilerplate_summary(text)
+    t = _DISPOSITION_STRIP_RE.sub(" ", t)
+    t = re.sub(r"^[一二三四五六七八九十\d]+[、.)．]\s*", "", t).strip()
+    t = re.sub(r"^(?:按|次按|惟查|蓋|查|經查|又|復按|要旨|主文|理由)[：:，,\s]*", "", t).strip()
+    # 取第一段具法理意涵之短句
+    parts = [p.strip() for p in re.split(r"[。；\n]", t) if len(p.strip()) >= 10]
+    best = ""
+    for p in parts:
+        if _FEE_ONLY_RE.search(p) and len(p) < 60:
+            continue
+        p_clean = re.sub(r"^[一二三四五六七八九十\d]+[、.)．]\s*", "", p).strip()
+        p_clean = re.sub(r"^(?:按|次按|惟查|蓋|查|經查|又|復按)[：:，,\s]*", "", p_clean).strip()
+        if len(p_clean) >= 10:
+            best = p_clean
+            break
+    if not best and issue_title:
+        best = re.sub(r"^【[^】]+】\s*", "", str(issue_title)).strip()
+    best = re.sub(r"\s+", "", best)
+    if len(best) > 36:
+        best = best[:35] + "…"
+    return f"（{best}）" if best else ""
+
+
 def detect_stance_cluster(text: str, *, court: str = "", auth_score: float = 40.0) -> str:
-    t = str(text or "")
+    """
+    P46 立場語意精析（先剝離程序主文與結論駁回語句，根治「上訴無理由」誤判否定說！）。
+    """
+    raw = str(text or "")
+    # Step 1: 剝離「上訴駁回／上訴無理由／抗告無理由／訴訟費用由上訴人負擔」等程序結論句
+    stripped = _DISPOSITION_STRIP_RE.sub(" ", raw)
+    # Step 2: 若含法律見解核心標記（按／惟查／本院見解／經核／決議文），優先鎖定核心段判定立場
+    m_core = _DOCTRINAL_CORE_RE.search(stripped)
+    core = stripped[m_core.start(): m_core.start() + 500] if m_core else stripped[:500]
+
     if auth_score >= 100 or "憲法法庭" in court:
-        if any(k in t for k in ("違憲", "失其效力", "不符憲法", "變更釋字")):
+        if any(k in core for k in ("違憲", "失其效力", "不符憲法", "牴觸憲法", "變更釋字", "應即失效")):
             return "違憲審查／宣告違憲或限期失效"
+        if any(k in core for k in ("合憲", "未違憲", "尚無違憲", "不生牴觸")):
+            return "違憲審查／宣告合憲或限縮解釋"
         return "憲法實務指標見解"
-    if any(k in t for k in ("折衷", "視個案", "利益衡量", "權衡", "原則上", "例外")):
+
+    if any(k in core for k in ("變更本院先前", "變更見解", "不再援用", "變更前述決議", "不再供參考")):
+        return "變更見解／不再援用先例"
+    if any(k in core for k in ("折衷", "視個案", "利益衡量", "權衡", "原則上", "惟於例外", "例外得")):
         return "折衷說／個案利益衡量"
-    if any(k in t for k in ("否定", "不得請求", "不成立", "無權處分說", "不具證據能力", "無理由")):
+    if any(k in core for k in ("否定說", "不得請求", "不得提起", "不成立", "無權處分說", "不具證據能力", "無效", "應予排除", "不負賠償", "不構成")):
         return "否定說／認不成立或阻卻效力"
-    if any(k in t for k in ("肯定", "應負", "有權處分說", "具證據能力", "有理由", "得請求")):
+    if any(k in core for k in ("肯定說", "應負", "有權處分說", "具證據能力", "得請求", "得提起", "應予准許", "構成", "仍屬有效")):
         return "肯定說／認成立或具請求權"
     return "主流實務見解"
 
@@ -396,6 +467,9 @@ def init_statute_issue_index_schema(conn: sqlite3.Connection) -> None:
             llm_summary TEXT DEFAULT '',
             llm_keywords_json TEXT DEFAULT '[]',
             llm_statutes_json TEXT DEFAULT '[]',
+            short_title TEXT DEFAULT '',
+            superseded_ref TEXT DEFAULT '',
+            human_verified INTEGER DEFAULT 0,
             UNIQUE(norm_key, canonical_statute, issue_id)
         );
         CREATE INDEX IF NOT EXISTS idx_jil_stat_rank ON judgment_issue_labels(canonical_statute, issue_id, final_rank_score DESC);
@@ -466,6 +540,9 @@ def init_statute_issue_index_schema(conn: sqlite3.Connection) -> None:
         """
     )
     conn.commit()
+    # P46 雙層飛輪、考試連結與無損筆記 FTS5 資料表（冪等建立）
+    from engines.feedback_flywheel import ensure_flywheel_schema
+    ensure_flywheel_schema(conn)
 
 
 # ==============================================================================
@@ -638,6 +715,9 @@ def rebuild_clean_v5_statute_index(
     llm_cp_rows: List[Tuple[Any, ...]] = []
     ref_cp_rows: List[Tuple[Any, ...]] = []
     label_cp_rows: List[Tuple[Any, ...]] = []
+    ufe_rows: List[Tuple[Any, ...]] = []
+    override_rows: List[Tuple[Any, ...]] = []
+    rwd_rows: List[Tuple[Any, ...]] = []
     existing_massive: List[Dict[str, Any]] = []
     local_read_db: Optional[Path] = None
     tmp_src_db: Optional[Path] = None
@@ -664,6 +744,18 @@ def rebuild_clean_v5_statute_index(
                 ref_cp_rows = ro.execute("SELECT * FROM ref_sync_checkpoints").fetchall()
             if "label_sync_checkpoints" in tbls:
                 label_cp_rows = ro.execute("SELECT * FROM label_sync_checkpoints").fetchall()
+            if "user_feedback_events" in tbls:
+                ufe_rows = ro.execute(
+                    "SELECT source_view, action_type, target_type, target_id, payload_json, created_at FROM user_feedback_events"
+                ).fetchall()
+            if "human_label_overrides" in tbls:
+                override_rows = ro.execute(
+                    "SELECT norm_key, issue_id, override_stance, rank_delta, is_excluded, short_title_override, updated_at FROM human_label_overrides"
+                ).fetchall()
+            if "retrieval_weight_deltas" in tbls:
+                rwd_rows = ro.execute(
+                    "SELECT token, issue_id, weight_delta, hit_count, updated_at FROM retrieval_weight_deltas"
+                ).fetchall()
             if "issues_catalog" in tbls:
                 existing_massive = [
                     dict(r) for r in ro.execute(
@@ -672,11 +764,19 @@ def rebuild_clean_v5_statute_index(
                 ]
         finally:
             ro.close()
-        logger.info("Loaded metadata: ref=%d, mastery=%d, massive_non_tpl=%d", len(ref_rows), len(mastery_rows), len(existing_massive))
+        logger.info(
+            "Loaded metadata: ref=%d, mastery=%d, massive_non_tpl=%d, overrides=%d, ufe=%d",
+            len(ref_rows), len(mastery_rows), len(existing_massive), len(override_rows), len(ufe_rows),
+        )
 
-    # Step 1: 建置物理分離的 canonical_issues 與 user_note_chunks
+    # Step 1: 建置物理分離的 canonical_issues 與 P46 100% 無損 user_note_chunks（移除 6/650/3500 硬截斷！）
     canonical_issues = build_canonical_issues_list(existing_massive)
-    note_chunks = load_user_note_chunks(max_chunks_per_file=6, max_total_chunks=3500)
+    note_chunks = load_user_note_chunks(
+        max_chunks_per_file=None,
+        max_total_chunks=None,
+        target_chunk_chars=1100,
+        overlap_chars=120,
+    )
     note_links = link_notes_to_canonical_issues(note_chunks, canonical_issues)
 
     # 彙整每個 canonical_issue 的關聯筆記摘要（寫入 backward-compat `issues_catalog`）
@@ -743,6 +843,7 @@ def rebuild_clean_v5_statute_index(
         is_sub = 1 if is_substantive_legal_holding(clean_text, is_ref=is_ref, auth_score=auth_sc) else 0
         hold_sc = 30.0 if is_sub else 5.0
         stance = detect_stance_cluster(clean_text, court=court, auth_score=auth_sc)
+        sup_ref = detect_superseded_ref(clean_text)
         quote = clean_text[:280]
         nk = norm_key or normalize_case_key(case_id, court_hint=court)
         emitted = 0
@@ -757,7 +858,9 @@ def rebuild_clean_v5_statute_index(
             lw, rest = valid_st.split("第", 1)
             ano = rest[:-1]
             rank_sc = round(auth_sc + hold_sc + (15.0 if is_ref else 0.0) + min(15.0, m_sc * 1.8) + math.log1p(citation_count) * 4.0, 2)
-            subj = str(matcher.by_id[iid].get("subject") or "綜合")
+            iss_obj = matcher.by_id[iid]
+            subj = str(iss_obj.get("subject") or "綜合")
+            s_title = extract_short_title(clean_text, str(iss_obj.get("title") or ""))
             key = (nk, valid_st, iid)
             prev = staged_labels.get(key)
             if prev is None or rank_sc > prev[14]:
@@ -769,6 +872,7 @@ def rebuild_clean_v5_statute_index(
                     lw, ano, valid_st, iid,
                     auth_sc, hold_sc, is_sub, int(is_ref), int(citation_count),
                     rank_sc, stance, quote, subj, source_db,
+                    s_title, sup_ref, 0,
                 )
         return emitted
 
@@ -944,9 +1048,103 @@ def rebuild_clean_v5_statute_index(
                         )
                     if (s_i + 1) % 10 == 0:
                         logger.info("1M stream slice %d/%d: scanned=%d, ingested_1m=%d, total_labels=%d", s_i + 1, n_slices, scanned_1m_rows, ingested_1m_labels, len(staged_labels))
+
+            # Pass 2：針對考選核心法典內標註數 < 5 之冷門法條進行唯讀定向補掃（優先走 FTS5，絕不做全表掃描！）
+            stat_counts: Dict[str, int] = defaultdict(int)
+            for _k, _v in staged_labels.items():
+                stat_counts[str(_v[7])] += 1
+            cold_targets: List[str] = [
+                st_key for st_key in matcher.by_statute.keys()
+                if st_key.startswith(_CORE_BACKFILL_LAWS) and stat_counts.get(st_key, 0) < 5
+            ]
+            cold_backfilled = 0
+            if cold_targets:
+                m_tbls = {r[0] for r in mro.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+                fts_tbl = next((t for t in ("judgments_fts", "meta_fts") if t in m_tbls), "")
+                logger.info("Pass 2 cold-statute backfill: %d cold core statutes, fts=%s", len(cold_targets), fts_tbl or "none")
+                if fts_tbl:
+                    for ct in sorted(cold_targets)[:35]:
+                        if stat_counts.get(ct, 0) >= 5:
+                            continue
+                        try:
+                            cur_p2 = mro.execute(
+                                f"""
+                                SELECT m.jid, m.case_id, m.court, m.date, m.laws_cited, m.issue, m.holding_preview
+                                FROM {fts_tbl} f
+                                JOIN judgments_meta m ON m.rowid = f.rowid
+                                WHERE {fts_tbl} MATCH ?
+                                LIMIT 40
+                                """,
+                                (f'"{ct}"',),
+                            )
+                            for jid, cid, court, dt, laws, iss, hold in cur_p2:
+                                if not cid:
+                                    continue
+                                if not any(ck in str(court or "") for ck in ("最高", "高等", "智慧財產", "憲法")):
+                                    continue
+                                raw_s = re.split(r"[、,，;；\s]+", str(laws or ""))
+                                txt = f"{hold or ''}\n{iss or ''}".strip()
+                                em = _emit_labels(
+                                    jid=str(jid or cid),
+                                    norm_key=normalize_case_key(str(cid), court_hint=str(court or "")),
+                                    case_id=str(cid),
+                                    court=str(court or ""),
+                                    case_date=str(dt or ""),
+                                    text=txt,
+                                    raw_statutes=[ct] + [x for x in raw_s if x],
+                                    is_ref=0,
+                                    source_db="judicial_1m_pass2",
+                                    enforce_bucket_cap=True,
+                                )
+                                cold_backfilled += em
+                                stat_counts[ct] += em
+                                if stat_counts[ct] >= 5:
+                                    break
+                        except Exception as p2_exc:
+                            logger.debug("Pass 2 FTS skipped for %s: %s", ct, p2_exc)
+                else:
+                    # 無 FTS 時改用單次輕量額外分片（80,000 rowids）一次命中冷門法條，絕不重複全表掃描
+                    cold_set = set(cold_targets)
+                    extra_step = max(1, max_1m_rowid_total // 25)
+                    for e_i in range(25):
+                        s_rid = e_i * extra_step + int(extra_step * 0.35)
+                        cur_e = mro.execute(
+                            """
+                            SELECT jid, case_id, court, date, laws_cited, issue, holding_preview
+                            FROM judgments_meta
+                            WHERE rowid >= ? AND rowid < ? AND has_legal_issue = 1
+                            LIMIT 3000
+                            """,
+                            (s_rid, s_rid + extra_step),
+                        )
+                        for jid, cid, court, dt, laws, iss, hold in cur_e:
+                            laws_s = str(laws or "")
+                            if not laws_s or not any(ck in str(court or "") for ck in ("最高", "高等", "智慧財產", "憲法")):
+                                continue
+                            raw_s = [x for x in re.split(r"[、,，;；\s]+", laws_s) if x]
+                            hit_cold = [x for x in raw_s if x in cold_set and stat_counts.get(x, 0) < 5]
+                            if not hit_cold:
+                                continue
+                            em = _emit_labels(
+                                jid=str(jid or cid),
+                                norm_key=normalize_case_key(str(cid), court_hint=str(court or "")),
+                                case_id=str(cid),
+                                court=str(court or ""),
+                                case_date=str(dt or ""),
+                                text=f"{hold or ''}\n{iss or ''}".strip(),
+                                raw_statutes=hit_cold + raw_s,
+                                is_ref=0,
+                                source_db="judicial_1m_pass2",
+                                enforce_bucket_cap=True,
+                            )
+                            cold_backfilled += em
+                            for hc in hit_cold:
+                                stat_counts[hc] += em
+                ingested_1m_labels += cold_backfilled
+                logger.info("Pass 2 cold-statute backfill completed: +%d labels", cold_backfilled)
         finally:
             mro.close()
-        label_cp_rows = [("1m_index_v5_1", max_1m_rowid_total, scanned_1m_rows, ingested_1m_labels, "done", now_iso)]
+        label_cp_rows = [("1m_index_p46", max_1m_rowid_total, scanned_1m_rows, ingested_1m_labels, "done", now_iso)]
 
     logger.info("Total clean staged labels: %d (1m_scanned=%d, 1m_ingested=%d, blocked fake=%d, invalid_stat=%d)", len(staged_labels), scanned_1m_rows, ingested_1m_labels, blocked_fake, blocked_invalid_stat)
 
@@ -998,7 +1196,7 @@ def rebuild_clean_v5_statute_index(
             ],
         )
 
-        # 4c) user_note_chunks & note_issue_links
+        # 4c) user_note_chunks + user_note_chunks_fts & note_issue_links
         conn.executemany(
             "INSERT OR REPLACE INTO user_note_chunks (chunk_id, source_file, subject, chunk_index, chunk_text, statutes_json, updated_at) VALUES (?,?,?,?,?,?,?)",
             [
@@ -1007,9 +1205,46 @@ def rebuild_clean_v5_statute_index(
             ],
         )
         conn.executemany(
+            "INSERT INTO user_note_chunks_fts (chunk_id, source_file, subject, statutes_text, chunk_text, search_tokens) VALUES (?,?,?,?,?,?)",
+            [
+                (
+                    c["chunk_id"], c["source_file"], c["subject"],
+                    " ".join(c["statutes"]), c["chunk_text"],
+                    extract_cjk_search_tokens(f"{c['source_file']} {c['subject']} {' '.join(c['statutes'])} {c['chunk_text'][:600]}", limit=80),
+                )
+                for c in note_chunks
+            ],
+        )
+        conn.executemany(
             "INSERT OR REPLACE INTO note_issue_links (chunk_id, issue_id, score) VALUES (?,?,?)",
             [(lk["chunk_id"], lk["issue_id"], lk["score"]) for lk in note_links],
         )
+
+        # 4c.2) P46 歷屆考題反向聯通 statute_exam_links
+        from engines.data_integrator import collect_statute_exam_links
+        exam_links_rows = collect_statute_exam_links(max_links=8000)
+        if exam_links_rows:
+            conn.executemany(
+                "INSERT OR REPLACE INTO statute_exam_links VALUES (?,?,?,?,?,?,?,?,?)",
+                exam_links_rows,
+            )
+
+        # 4c.3) 還原既有 Loop A 回饋與人工最高優先權覆寫
+        if ufe_rows:
+            conn.executemany(
+                "INSERT INTO user_feedback_events (source_view, action_type, target_type, target_id, payload_json, created_at) VALUES (?,?,?,?,?,?)",
+                ufe_rows,
+            )
+        if override_rows:
+            conn.executemany(
+                "INSERT OR REPLACE INTO human_label_overrides (norm_key, issue_id, override_stance, rank_delta, is_excluded, short_title_override, updated_at) VALUES (?,?,?,?,?,?,?)",
+                override_rows,
+            )
+        if rwd_rows:
+            conn.executemany(
+                "INSERT OR REPLACE INTO retrieval_weight_deltas (token, issue_id, weight_delta, hit_count, updated_at) VALUES (?,?,?,?,?)",
+                rwd_rows,
+            )
 
         # 4d) backward-compat issues_catalog mirror + statute_issues_map + issues_fts
         cat_rows = []
@@ -1060,11 +1295,30 @@ def rebuild_clean_v5_statute_index(
                 jid, norm_key, case_id, court, case_date,
                 law_name, article_no, canonical_statute, issue_id,
                 authority_score, holding_score, is_substantive_holding, is_reference_worthy, citation_count,
-                final_rank_score, stance_cluster, holding_quote, subject, source_db
-            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                final_rank_score, stance_cluster, holding_quote, subject, source_db,
+                short_title, superseded_ref, human_verified
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """,
             all_labels,
         )
+
+        # 4e.2) 100% 重放人工校準覆寫（`human_verified=1`，永不被規則引擎洗掉！）
+        for nk_o, iid_o, ost_o, rd_o, is_ex_o, sti_o, _ts_o in override_rows:
+            if ost_o:
+                conn.execute(
+                    "UPDATE judgment_issue_labels SET stance_cluster=?, human_verified=1, final_rank_score=final_rank_score+? WHERE norm_key=? AND issue_id=?",
+                    (ost_o, float(rd_o or 0.0), nk_o, iid_o),
+                )
+            else:
+                conn.execute(
+                    "UPDATE judgment_issue_labels SET human_verified=1, final_rank_score=final_rank_score+? WHERE norm_key=? AND issue_id=?",
+                    (float(rd_o or 0.0), nk_o, iid_o),
+                )
+            if sti_o:
+                conn.execute(
+                    "UPDATE judgment_issue_labels SET short_title=?, human_verified=1 WHERE norm_key=? AND issue_id=?",
+                    (sti_o, nk_o, iid_o),
+                )
 
         # 4f) labeled_judgments_fts（僅索引實質/官方參考/權威>=60，保持精實高效）
         fts_jud_rows = []
@@ -1092,6 +1346,8 @@ def rebuild_clean_v5_statute_index(
         "canonical_issues_count": len(canonical_issues),
         "user_note_chunks_count": len(note_chunks),
         "note_issue_links_count": len(note_links),
+        "statute_exam_links_count": len(exam_links_rows),
+        "human_overrides_replayed": len(override_rows),
         "statute_issues_map_count": len(sim_rows),
         "judgment_labels_count": len(all_labels),
         "fts_judgments_count": len(fts_jud_rows),
@@ -1247,6 +1503,7 @@ def get_statute_fused_issues_and_reps(
     extra_limit: int = 30,
     max_issues: int = 15,
     per_issue_limit: int = 120,
+    notes_limit: int = 120,
 ) -> Dict[str, Any]:
     from crawler_reference_judgments import get_statute_issue_db_path, normalize_law_name
     p = Path(db_path) if db_path else get_statute_issue_db_path()
@@ -1256,13 +1513,23 @@ def get_statute_fused_issues_and_reps(
     disp_lw = normalize_canonical_law(law_name, for_display=True)
     canon_disp = f"{disp_lw}第{norm_art}條"
     if not p.exists():
-        return {"canonical_statute": canon_disp, "issues": [], "user_notes": [], "total_judgments": 0}
+        return {"canonical_statute": canon_disp, "issues": [], "user_notes": [], "notes_total_count": 0, "exam_links": [], "weak_info": None, "total_judgments": 0}
 
     conn = open_sqlite_ro(p, timeout=30.0, use_ssd_mirror=True)
     try:
         tbls = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
         if "statute_issues_map" not in tbls or "issues_catalog" not in tbls:
-            return {"canonical_statute": canon_disp, "issues": [], "user_notes": [], "total_judgments": 0}
+            return {"canonical_statute": canon_disp, "issues": [], "user_notes": [], "notes_total_count": 0, "exam_links": [], "weak_info": None, "total_judgments": 0}
+
+        # 讀取 Loop A 人工排除名單與個人弱點狀態
+        excluded_pairs: Set[Tuple[str, str]] = set()
+        if "human_label_overrides" in tbls:
+            for nk_e, iid_e in conn.execute("SELECT norm_key, issue_id FROM human_label_overrides WHERE is_excluded = 1").fetchall():
+                excluded_pairs.add((str(nk_e), str(iid_e)))
+        weak_map: Dict[str, Dict[str, Any]] = {}
+        if "issue_mastery" in tbls:
+            for miid, mhits, mmiss, mef in conn.execute("SELECT issue_id, hits, misses, ease_factor FROM issue_mastery WHERE misses > 0 OR ease_factor < 2.3").fetchall():
+                weak_map[str(miid)] = {"hits": int(mhits or 0), "misses": int(mmiss or 0), "ease_factor": float(mef or 2.5)}
 
         sql = """
             SELECT c.issue_id, c.subject, c.title, c.summary, c.note_excerpt, c.note_source,
@@ -1280,6 +1547,7 @@ def get_statute_fused_issues_and_reps(
         kw_low = str(search_kw or "").strip().lower()
         out_issues: List[Dict[str, Any]] = []
         total_juds = 0
+        weak_info_hit: Optional[Dict[str, Any]] = weak_map.get(canon_disp) or weak_map.get(canon)
 
         j_cols_existing = {r[1] for r in conn.execute("PRAGMA table_info(judgment_issue_labels)").fetchall()}
         extra_llm_sel = (
@@ -1287,6 +1555,8 @@ def get_statute_fused_issues_and_reps(
             if "llm_summary" in j_cols_existing
             else ", llm_verified"
         )
+        if "short_title" in j_cols_existing:
+            extra_llm_sel += ", short_title, superseded_ref, human_verified"
 
         for ir in issue_rows[:max(1, int(max_issues))]:
             iid = str(ir["issue_id"])
@@ -1294,6 +1564,7 @@ def get_statute_fused_issues_and_reps(
                 blob = f"{ir['title']} {ir['summary']} {ir['note_excerpt']}".lower()
                 if kw_low not in blob:
                     continue
+            order_hv = "human_verified DESC, " if "human_verified" in j_cols_existing else ""
             j_sql = f"""
                 SELECT norm_key, case_id, court, case_date, authority_score, holding_score,
                        is_substantive_holding, is_reference_worthy, citation_count,
@@ -1304,9 +1575,12 @@ def get_statute_fused_issues_and_reps(
             j_params: List[Any] = [canon, canon_disp, iid]
             if only_reference_worthy:
                 j_sql += " AND is_reference_worthy = 1"
-            j_sql += " ORDER BY llm_verified DESC, final_rank_score DESC LIMIT ?"
+            j_sql += f" ORDER BY {order_hv}llm_verified DESC, final_rank_score DESC LIMIT ?"
             j_params.append(max(20, int(per_issue_limit)))
-            j_rows = [dict(x) for x in conn.execute(j_sql, j_params).fetchall()]
+            j_rows = [
+                dict(x) for x in conn.execute(j_sql, j_params).fetchall()
+                if (str(x["norm_key"]), iid) not in excluded_pairs
+            ]
             if only_reference_worthy and not j_rows:
                 continue
             total_juds += len(j_rows)
@@ -1321,6 +1595,10 @@ def get_statute_fused_issues_and_reps(
                 picked["others"] = picked["others"][:extra_limit]
                 stance_groups.append({"stance": stance_name, **picked})
 
+            w_it = weak_map.get(iid)
+            if w_it and weak_info_hit is None:
+                weak_info_hit = {"issue_id": iid, "title": str(ir["title"] or ""), **w_it}
+
             out_issues.append({
                 "issue_id": iid,
                 "subject": str(ir["subject"] or ""),
@@ -1333,28 +1611,94 @@ def get_statute_fused_issues_and_reps(
                 "origin": str(ir["origin"] or ""),
                 "judgment_count": len(j_rows),
                 "stance_groups": stance_groups,
+                "weak_info": w_it,
             })
 
-        # v5.0 物理分離查詢：獨立回傳掛載到該法條的個人筆記切片（不污染 canonical_issues）
+        # P46 移除 LIMIT 12 硬截斷：完整計數並支援全部個人筆記檢視
         user_notes_out: List[Dict[str, Any]] = []
+        notes_total_count = 0
         if "user_note_chunks" in tbls:
+            notes_total_count = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM user_note_chunks WHERE statutes_json LIKE ? OR statutes_json LIKE ?",
+                    (f'%"{canon_disp}"%', f'%"{canon}"%'),
+                ).fetchone()[0]
+            )
             un_rows = conn.execute(
                 """
                 SELECT chunk_id, source_file, subject, chunk_text, statutes_json
                 FROM user_note_chunks
                 WHERE statutes_json LIKE ? OR statutes_json LIKE ?
-                LIMIT 12
+                ORDER BY CASE WHEN chunk_id LIKE 'uquick::%' THEN 0 ELSE 1 END, updated_at DESC
+                LIMIT ?
                 """,
-                (f'%"{canon_disp}"%', f'%"{canon}"%'),
+                (f'%"{canon_disp}"%', f'%"{canon}"%', max(1, int(notes_limit))),
             ).fetchall()
             user_notes_out = [dict(r) for r in un_rows]
+
+        # P46 歷屆考題反向聯通
+        exam_links_out: List[Dict[str, Any]] = []
+        if "statute_exam_links" in tbls:
+            el_rows = conn.execute(
+                """
+                SELECT link_id, exam_year, subject, question_no, question_preview, source_file
+                FROM statute_exam_links
+                WHERE canonical_statute IN (?, ?)
+                ORDER BY exam_year DESC, question_no ASC
+                LIMIT 30
+                """,
+                (canon_disp, canon),
+            ).fetchall()
+            exam_links_out = [dict(r) for r in el_rows]
 
         return {
             "canonical_statute": canon_disp,
             "issues": out_issues,
             "user_notes": user_notes_out,
+            "notes_total_count": notes_total_count,
+            "exam_links": exam_links_out,
+            "weak_info": weak_info_hit,
             "total_judgments": total_juds,
         }
+    finally:
+        conn.close()
+
+
+def search_user_note_chunks_fts(
+    query: str,
+    *,
+    db_path: Optional[Path] = None,
+    subject_filter: str = "",
+    limit: int = 10,
+) -> List[Dict[str, Any]]:
+    """P46 統一無損個人筆記 FTS5 全文檢索入口（供 QA / 教科書 / 案情 X 光 / MCP 共用）。"""
+    from crawler_reference_judgments import get_statute_issue_db_path
+    p = Path(db_path) if db_path else get_statute_issue_db_path()
+    if not p.exists():
+        return []
+    fts_expr = build_fts_query_expression(query)
+    if not fts_expr:
+        return []
+    conn = open_sqlite_ro(p, timeout=15.0, use_ssd_mirror=True)
+    try:
+        tbls = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+        if "user_note_chunks_fts" not in tbls:
+            return []
+        sql = """
+            SELECT chunk_id, source_file, subject, statutes_text, chunk_text
+            FROM user_note_chunks_fts
+            WHERE user_note_chunks_fts MATCH ?
+        """
+        params: List[Any] = [fts_expr]
+        if subject_filter and subject_filter not in ("全部", "全部考科"):
+            sql += " AND subject LIKE ?"
+            params.append(f"%{subject_filter}%")
+        sql += " LIMIT ?"
+        params.append(max(1, int(limit)))
+        return [dict(r) for r in conn.execute(sql, params).fetchall()]
+    except Exception as exc:
+        logger.debug("search_user_note_chunks_fts skipped: %s", exc)
+        return []
     finally:
         conn.close()
 

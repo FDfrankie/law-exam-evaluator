@@ -107,6 +107,9 @@ class HybridFactIssueEngine:
         self._kg_sig: Tuple[bool, int, int] = (False, 0, 0)
         self._kg_last_check_ts: float = 0.0
         self._verified_statute_cache: Dict[str, bool] = {}
+        self._notes_fts_conn: Any = None
+        self._notes_fts_db_sig: Tuple[str, float] = ("", 0.0)
+        self._notes_fts_lru: Dict[str, List[Dict[str, Any]]] = {}
         # 稀疏倒排 posting table：gram -> (doc_indices_arr, bm25_w_arr, tfidf_w_arr)
         self._gram_postings: Dict[str, Tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
         # 倒排索引：term -> [(doc_idx, boost)]
@@ -460,6 +463,7 @@ class HybridFactIssueEngine:
         *,
         top_k: int = 12,
         subject_filter: str = "",
+        include_user_notes: bool = True,
     ) -> Dict[str, Any]:
         t0 = time.perf_counter()
         self.ensure_index()
@@ -517,6 +521,25 @@ class HybridFactIssueEngine:
             }
             for c_idx, cl_txt in enumerate(sub_clauses)
         ]
+
+        # P46 Loop A 即時線上重排權重（Online Reranker，無回饋時零開銷）
+        try:
+            from engines.feedback_flywheel import get_retrieval_weight_deltas_map
+            _wd_map = get_retrieval_weight_deltas_map()
+            if _wd_map:
+                _id_to_idx = {str(d["id"]): i for i, d in enumerate(self.docs)}
+                _delta_acc: Dict[int, float] = {}
+                for _tok, _pairs in _wd_map.items():
+                    if _tok and _tok in fact_text:
+                        for _iid, _wd in _pairs:
+                            _di = _id_to_idx.get(_iid)
+                            if _di is not None:
+                                _delta_acc[_di] = _delta_acc.get(_di, 0.0) + float(_wd)
+                for _di, _dv in _delta_acc.items():
+                    _clamped = max(-0.25, min(0.35, _dv))
+                    rrf_scores[_di] = max(0.0, float(rrf_scores[_di]) + _clamped * 0.12)
+        except Exception as _r_exc:
+            logger.debug("online reranker skipped: %s", _r_exc)
 
         # 預計算句子 2-gram set，避免在 issues 迴圈內重複計算
         sent_grams_list = [set(_char_ngrams(s["text"], 2, 2)) for s in fact_graph["sentences"]]
@@ -616,6 +639,19 @@ class HybridFactIssueEngine:
             else 1.0
         )
 
+        # P46 同步附掛個人筆記／講義補充（複用 SSD RO 連線 + LRU 快取維持 P95 < 50ms）
+        xray_user_notes: List[Dict[str, Any]] = []
+        if include_user_notes:
+            try:
+                _nq_terms = " ".join(
+                    [str(it.get("concept") or it.get("title") or "")[:18] for it in issues_out[:3]]
+                    + [str(st) for st in aggregated_statutes[:2]]
+                ).strip()
+                if _nq_terms:
+                    xray_user_notes = self._fast_search_user_notes(_nq_terms, limit=4)
+            except Exception as _un_exc:
+                logger.debug("xray user notes skipped: %s", _un_exc)
+
         checklist_prompt = self.build_constrained_checklist_prompt(fact_text, issues_out, aggregated_statutes)
         claim_tree = self.build_claim_basis_tree(fact_text, issues_out, aggregated_statutes, fact_graph)
         latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
@@ -631,8 +667,56 @@ class HybridFactIssueEngine:
             "claim_order": claim_orders[:8],
             "claim_tree": claim_tree,
             "sentence_evidence": sentence_evidence,
+            "user_notes": xray_user_notes,
             "llm_checklist_prompt": checklist_prompt,
         }
+
+    def _fast_search_user_notes(self, query: str, limit: int = 4) -> List[Dict[str, Any]]:
+        """複用單一 SSD RO 連線查詢 `user_note_chunks_fts`（維持 P95 < 50ms 同時回傳無損筆記）。"""
+        cached = self._notes_fts_lru.get(query)
+        if cached is not None:
+            return cached
+        from crawler_reference_judgments import get_statute_issue_db_path
+        from engines.judgment_classifier import build_fts_query_expression
+        from engines.storage_manager import open_sqlite_ro
+
+        p = get_statute_issue_db_path()
+        if not p.exists():
+            return []
+        try:
+            mt = p.stat().st_mtime
+        except OSError:
+            return []
+        sig = (str(p), mt)
+        if self._notes_fts_conn is None or self._notes_fts_db_sig != sig:
+            if self._notes_fts_conn is not None:
+                try:
+                    self._notes_fts_conn.close()
+                except Exception:
+                    pass
+            conn = open_sqlite_ro(p, timeout=10.0, use_ssd_mirror=True)
+            tbls = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+            if "user_note_chunks_fts" not in tbls:
+                conn.close()
+                return []
+            self._notes_fts_conn = conn
+            self._notes_fts_db_sig = sig
+            self._notes_fts_lru.clear()
+
+        fts_expr = build_fts_query_expression(query)
+        if not fts_expr:
+            return []
+        rows = [
+            dict(r)
+            for r in self._notes_fts_conn.execute(
+                "SELECT chunk_id, source_file, subject, statutes_text, chunk_text FROM user_note_chunks_fts WHERE user_note_chunks_fts MATCH ? LIMIT ?",
+                (fts_expr, max(1, int(limit))),
+            ).fetchall()
+        ]
+        if len(self._notes_fts_lru) >= 128:
+            self._notes_fts_lru.clear()
+        self._notes_fts_lru[query] = rows
+        return rows
 
     def extract_timeline_and_parties(self, fact_graph: Dict[str, Any]) -> Dict[str, Any]:
         events = []

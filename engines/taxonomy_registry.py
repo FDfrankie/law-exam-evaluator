@@ -582,10 +582,90 @@ def _infer_note_subject(source_name: str, text: str) -> str:
     return _infer_subject_from_text(s)
 
 
-def load_user_note_chunks(*, max_chunks_per_file: int = 8, max_total_chunks: int = 4000) -> List[Dict[str, Any]]:
+_BARE_ARTICLE_REF_RE = re.compile(
+    r"(?:§\s*(\d{1,4})(?:\s*[-之]\s*(\d{1,2}))?"
+    r"|(?<![法條例則規憲])第\s*(\d{1,4})\s*條(?:\s*之\s*(\d{1,2}))?)"
+)
+
+_SUBJECT_DEFAULT_LAW_MAP: Dict[str, str] = {
+    "民總": "民法",
+    "債總": "民法",
+    "債各": "民法",
+    "物權": "民法",
+    "身分法": "民法",
+    "民法": "民法",
+    "刑總": "刑法",
+    "刑分": "刑法",
+    "刑法": "刑法",
+    "民事訴訟法": "民事訴訟法",
+    "刑事訴訟法": "刑事訴訟法",
+    "行政法": "行政程序法",
+    "憲法": "中華民國憲法",
+}
+
+
+def _infer_context_law(source_name: str, subject: str, text: str) -> str:
+    """從筆記檔名／科目／前文推斷主法典，供無冠法典名之 `§184`、`第227條` 補全。"""
+    blob = f"{source_name} {text[:240]}"
+    for law_kw in (
+        "商標法", "專利法", "著作權法", "營業秘密法", "公平交易法",
+        "公司法", "證券交易法", "票據法", "保險法", "海商法",
+        "民事訴訟法", "刑事訴訟法", "行政訴訟法", "行政程序法", "行政罰法",
+        "強制執行法", "家事事件法", "國家賠償法", "勞動基準法", "消費者保護法",
+    ):
+        if law_kw in blob:
+            return law_kw
+    if "商標" in blob:
+        return "商標法"
+    if "專利" in blob:
+        return "專利法"
+    if "著作權" in blob:
+        return "著作權法"
+    if "保險" in blob:
+        return "保險法"
+    if "票據" in blob:
+        return "票據法"
+    if "證交" in blob:
+        return "證券交易法"
+    if "公司" in blob:
+        return "公司法"
+    return _SUBJECT_DEFAULT_LAW_MAP.get(subject, "")
+
+
+def _extract_statutes_with_context(excerpt: str, source_name: str, subject: str, limit: int = 16) -> List[str]:
+    """抽取明確法條 + 依科目上下文補全 `§184` / `第227條` 等簡寫，全數經 O(1) `statute_registry` 検証。"""
+    reg = get_statute_registry()
+    stats = extract_grounded_statutes(excerpt, limit=limit, for_display=True)
+    seen = set(stats)
+    ctx_law = _infer_context_law(source_name, subject, excerpt)
+    if ctx_law and len(stats) < limit:
+        for m in _BARE_ARTICLE_REF_RE.finditer(excerpt):
+            base_s = m.group(1) or m.group(3)
+            sub_s = m.group(2) or m.group(4)
+            if not base_s:
+                continue
+            ano = f"{int(base_s)}-{int(sub_s)}" if sub_s else str(int(base_s))
+            cand = reg.resolve_and_validate_canonical(f"{ctx_law}第{ano}條", for_display=True)
+            if cand and cand not in seen:
+                seen.add(cand)
+                stats.append(cand)
+                if len(stats) >= limit:
+                    break
+    return stats
+
+
+def load_user_note_chunks(
+    *,
+    max_chunks_per_file: Optional[int] = None,
+    max_total_chunks: Optional[int] = None,
+    target_chunk_chars: int = 1100,
+    overlap_chars: int = 120,
+) -> List[Dict[str, Any]]:
     """
-    安全載入個人筆記至獨立 `user_note_chunks` 結構（保留全部筆記、零污染 `canonical_issues`）。
-    支援 `data/samsung_notes_cache.json`。
+    P46 **100% 無損個人筆記切塊引擎**（已徹底移除 6 段 / 650 字 / 3,500 則三道硬截斷！）：
+    - 依標題／段落語意切分（目標 800–1,400 字，保留前後文重疊）。
+    - 自動依科目／檔名上下文補全 `§184`、`第227條`、`第30條第1項第11款` 並通過 O(1) 白名單驗證。
+    - 仍與 `canonical_issues` 物理分離，絕不污染 7.5M 裁判分類器。
     """
     chunks: List[Dict[str, Any]] = []
     sn_path = Path(DATA_DIR) / "samsung_notes_cache.json"
@@ -600,30 +680,53 @@ def load_user_note_chunks(*, max_chunks_per_file: int = 8, max_total_chunks: int
         return chunks
 
     for fname, raw_val in cache_obj.items():
-        if len(chunks) >= max_total_chunks:
+        if max_total_chunks is not None and len(chunks) >= max_total_chunks:
             break
         raw_txt = raw_val.get("text", "") if isinstance(raw_val, dict) else str(raw_val or "")
         cleaned = _clean_pdf_noise_lines(raw_txt)
-        if len(cleaned) < 25:
+        if len(cleaned) < 20:
             continue
-        subj = _infer_note_subject(fname, cleaned)
-        parts = [p.strip() for p in _SECTION_SPLIT_RE.split(cleaned) if len(p.strip()) >= 35]
-        if not parts:
-            parts = [cleaned[:1000]]
-        for idx, part in enumerate(parts[:max_chunks_per_file]):
-            excerpt = part[:650].strip()
-            stats = extract_grounded_statutes(excerpt, limit=8, for_display=True)
-            # 若切片內未寫出法典名但有 `§223` 等簡寫且檔案主題明確，不硬猜跨條號
+        subj = (raw_val.get("subject") if isinstance(raw_val, dict) else "") or _infer_note_subject(fname, cleaned)
+        raw_secs = [p.strip() for p in _SECTION_SPLIT_RE.split(cleaned) if len(p.strip()) >= 20]
+        if not raw_secs:
+            raw_secs = [cleaned]
+
+        # 合併過短段落、平滑切分過長段落（每塊目標 800–1,400 字，保留重疊上下文）
+        merged_blocks: List[str] = []
+        buf = ""
+        for sec in raw_secs:
+            if len(buf) + len(sec) + 1 <= target_chunk_chars:
+                buf = f"{buf}\n{sec}".strip() if buf else sec
+            else:
+                if buf:
+                    merged_blocks.append(buf)
+                if len(sec) > int(target_chunk_chars * 1.35):
+                    step = max(400, target_chunk_chars - overlap_chars)
+                    for pos in range(0, len(sec), step):
+                        sub_b = sec[pos : pos + target_chunk_chars].strip()
+                        if len(sub_b) >= 20:
+                            merged_blocks.append(sub_b)
+                    buf = ""
+                else:
+                    buf = sec
+        if buf:
+            merged_blocks.append(buf)
+
+        if max_chunks_per_file is not None:
+            merged_blocks = merged_blocks[:max_chunks_per_file]
+
+        for idx, block in enumerate(merged_blocks):
+            stats = _extract_statutes_with_context(block, fname, subj, limit=16)
             cid = "nchunk::" + hashlib.sha1(f"{fname}#{idx}".encode("utf-8")).hexdigest()[:12]
             chunks.append({
                 "chunk_id": cid,
                 "source_file": str(fname)[:180],
-                "subject": subj,
+                "subject": str(subj)[:24],
                 "chunk_index": idx,
-                "chunk_text": excerpt,
+                "chunk_text": block,
                 "statutes": stats,
             })
-            if len(chunks) >= max_total_chunks:
+            if max_total_chunks is not None and len(chunks) >= max_total_chunks:
                 break
     return chunks
 

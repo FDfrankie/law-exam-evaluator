@@ -463,6 +463,16 @@ def render(ctx: Dict[str, Any]) -> None:
                     width="stretch",
                     key="btn_dl_eval_md"
                 )
+            if st.button("⭐ 將高分改寫範例存為黃金 SFT 訓練樣本", key="btn_eval_save_gold_sft", width="stretch"):
+                from engines.feedback_flywheel import record_feedback_event
+                record_feedback_event(
+                    source_view="mode_eval",
+                    action_type="save_gold_sft",
+                    target_type="essay_revision",
+                    target_id=str(eval_q_text or "")[:120],
+                    payload={"question": str(eval_q_text or "")[:1500], "answer": str(rev_text or "")[:4000]},
+                )
+                st.toast("已收錄此評閱高分改寫示範至黃金 SFT 候選池！")
 
 
         # 3. 若為開發者本人，展示作答與評閱深度調閱室（一般訪客不可見）

@@ -300,14 +300,42 @@
         ).join("");
         const claimsArr = iss.claim_order || iss.claims || [];
         const claimHtml = claimsArr.length ? `<ul style="margin:6px 0 0 18px;font-size:0.84rem;">${claimsArr.map(c => `<li>${escapeHtml(c)}</li>`).join("")}</ul>` : "";
+        const safeId = escapeHtml(iss.id || iss.title || "");
         html += `<details class="issue-card" ${i < 3 ? "open" : ""}>
           <summary>${escapeHtml(iss.subject || "")}｜${escapeHtml(iss.title)} <span style="font-weight:400;color:#64748b;">(score ${Number(iss.score || 0).toFixed(2)})</span></summary>
           <div style="font-size:0.82rem;color:#475569;margin:4px 0;">${escapeHtml(iss.summary || "")}</div>
           <div style="margin-top:6px;">${stats}</div>
           ${claimHtml}
+          <div style="margin-top:6px;display:flex;gap:6px;">
+            <button style="font-size:0.75rem;padding:2px 8px;cursor:pointer;" onclick="event.stopPropagation();sendXrayFeedback('${safeId}', true)">✅ 精準</button>
+            <button style="font-size:0.75rem;padding:2px 8px;cursor:pointer;" onclick="event.stopPropagation();sendXrayFeedback('${safeId}', false)">❌ 誤判</button>
+          </div>
         </details>`;
       });
+      const notesArr = lastResult.user_notes || [];
+      if (notesArr.length) {
+        html += `<details class="issue-card" open><summary>📒 你的個人筆記／講義補充 (${notesArr.length} 則)</summary>` +
+          notesArr.map(n => `<div style="padding:5px 6px;border-bottom:1px dashed #e2e8f0;font-size:0.82rem;">
+            <strong>《${escapeHtml(n.source_file || "個人筆記")}》</strong> <span class="chip note">${escapeHtml(n.statutes_text || "")}</span>
+            <div style="color:#334155;margin-top:2px;">${escapeHtml(String(n.chunk_text || "").slice(0, 260))}</div>
+          </div>`).join("") + `</details>`;
+      }
       document.getElementById("middlePane").innerHTML = html || "尚無符合條件之爭點。";
+    }
+
+    async function sendXrayFeedback(issueId, isPositive) {
+      const facts = document.getElementById("factsInput").value.trim();
+      try {
+        const r = await fetch("/api/feedback/xray", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({fact_text: facts, issue_id: issueId, is_positive: isPositive, source_view: "legal_fact_ide"})
+        });
+        const j = await r.json();
+        document.getElementById("latencyBadge").textContent = isPositive ? `已提升權重 (${j.tokens_updated || 0} 詞)` : `已記錄誤判並寫入回歸集`;
+      } catch (e) {
+        document.getElementById("latencyBadge").textContent = "回饋送出失敗";
+      }
     }
 
     async function loadStatute(canonStatute) {

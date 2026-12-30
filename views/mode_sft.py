@@ -991,7 +991,7 @@ def render(ctx: Dict[str, Any]) -> None:
             st.header("🛠️ 開發者檔案庫總管")
             st.warning("🔒 【開發者模式已鎖定】此功能專供系統管理員與開發者進行法學講義筆記在線檢視、考科組織與依內容智慧重命名。請於左側邊欄輸入開發者金鑰解鎖。")
         else:
-            with st.expander("🛠️ 一鍵增量維運閉環 ＆ Top 黃金裁判 LLM 精標控制台", expanded=False):
+            with st.expander("🛠️ 一鍵增量維運閉環 ＆ 雙層訓練飛輪 ＆ Top 黃金裁判 LLM 精標", expanded=False):
                 _c_inc, _c_llm = st.columns(2)
                 with _c_inc:
                     st.markdown("**🔄 一鍵增量維運閉環 (`incremental_pipeline.py`)**")
@@ -1005,8 +1005,8 @@ def render(ctx: Dict[str, Any]) -> None:
                         )
                     except Exception as _pe:
                         st.caption(f"狀態載入失敗：{_pe}")
-                    if st.button("🚀 執行增量維運（淨化→KG→GRPO）", key="btn_dev_run_incremental", width="stretch"):
-                        with st.spinner("正在執行增量淨化、四維圖譜與 GRPO 更新..."):
+                    if st.button("🚀 執行增量維運（淨化→KG→GRPO→飛輪）", key="btn_dev_run_incremental", width="stretch"):
+                        with st.spinner("正在執行增量淨化、四維圖譜、GRPO 與飛輪資料更新..."):
                             from incremental_pipeline import run_incremental_pipeline
                             st.json(run_incremental_pipeline(force=True))
                 with _c_llm:
@@ -1025,5 +1025,30 @@ def render(ctx: Dict[str, Any]) -> None:
                         with st.spinner("正在執行黃金裁判 LLM 精標..."):
                             from llm_gold_refiner import refine_gold_judgments
                             st.json(refine_gold_judgments(limit=int(_llm_lim)))
+
+                st.divider()
+                st.markdown("**🔁 P46 雙層自驅動閉環 Training 飛輪儀表板 (`engines/feedback_flywheel.py`)**")
+                try:
+                    from engines.feedback_flywheel import get_flywheel_metrics
+                    _fm = get_flywheel_metrics()
+                    _fc1, _fc2, _fc3, _fc4, _fc5 = st.columns(5)
+                    _fc1.metric("回饋事件", f"{_fm.get('feedback_events', 0):,}")
+                    _fc2.metric("人工覆寫", f"{_fm.get('human_overrides', 0):,}")
+                    _fc3.metric("線上權重", f"{_fm.get('rerank_weights', 0):,}")
+                    _fc4.metric("DPO / GRPO", f"{_fm.get('dpo_pairs', 0)} / {_fm.get('grpo_feedback_rows', 0)}")
+                    _fc5.metric("待OCR媒體", f"{_fm.get('unocr_media_count', 0):,}")
+                    st.caption(
+                        f"無損筆記切片：`{_fm.get('user_note_chunks', 0):,}`｜"
+                        f"考題反查連結：`{_fm.get('statute_exam_links', 0):,}`｜"
+                        f"弱點追蹤：`{_fm.get('weak_mastery_issues', 0):,}`｜"
+                        f"回歸測試集：`{_fm.get('user_regression_cases', 0):,}`｜"
+                        f"驗證SFT：`{_fm.get('sft_verified_rows', 0):,}`"
+                    )
+                except Exception as _fme:
+                    st.caption(f"飛輪指標載入失敗：{_fme}")
+                if st.button("🔄 吸收閉環回饋 & 更新訓練飛輪", key="btn_dev_run_flywheel_export", type="primary", width="stretch"):
+                    with st.spinner("正在將人工標註／X光糾錯／問答回饋匯出為 DPO / GRPO / SFT..."):
+                        from engines.feedback_flywheel import export_flywheel_datasets
+                        st.json(export_flywheel_datasets())
             from developer_file_manager import render_developer_file_manager
             render_developer_file_manager()

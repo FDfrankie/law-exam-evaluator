@@ -914,6 +914,37 @@ def render(ctx: Dict[str, Any]) -> None:
                     extra_state={"lp_search_query": qa_q[:40], "lp_exec_search": True},
                 )
 
+        # P46 Loop A：SFT / DPO 訓練燃料回饋按鈕
+        _fb_c1, _fb_c2 = st.columns(2)
+        with _fb_c1:
+            if st.button("⭐ 存為黃金 SFT 範例", key="btn_qa_save_gold_sft", width="stretch"):
+                from engines.feedback_flywheel import record_feedback_event
+                record_feedback_event(
+                    source_view="mode_qa",
+                    action_type="save_gold_sft",
+                    target_type="qa_pair",
+                    target_id=qa_q[:120],
+                    payload={"question": qa_q, "answer": qa_ans[:4000]},
+                )
+                st.toast("已收錄為黃金 SFT 候選範例（Loop B 將去重匯出）！")
+        with _fb_c2:
+            if st.button("👎 回答需改進（轉 DPO 修正）", key="btn_qa_toggle_dpo", width="stretch"):
+                st.session_state["qa_show_dpo_fix"] = not st.session_state.get("qa_show_dpo_fix", False)
+        if st.session_state.get("qa_show_dpo_fix"):
+            _dpo_fix_txt = st.text_area("貼上正確或更完整的修正版答案（作為 DPO Chosen）：", height=90, key="txt_qa_dpo_chosen")
+            if st.button("💾 送出 DPO 修正偏好對", key="btn_qa_submit_dpo"):
+                if _dpo_fix_txt.strip():
+                    from engines.feedback_flywheel import record_feedback_event
+                    record_feedback_event(
+                        source_view="mode_qa",
+                        action_type="qa_needs_improvement",
+                        target_type="qa_pair",
+                        target_id=qa_q[:120],
+                        payload={"prompt": qa_q, "chosen": _dpo_fix_txt.strip(), "rejected": qa_ans[:3000]},
+                    )
+                    st.session_state["qa_show_dpo_fix"] = False
+                    st.success("已寫入回饋事件表，點擊「吸收閉環回饋」即可匯出 `dpo_preference_pairs.jsonl`！")
+
 
         # 連續追問區
         st.divider()
