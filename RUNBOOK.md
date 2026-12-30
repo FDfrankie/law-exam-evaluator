@@ -13,6 +13,8 @@ $py = "$env:USERPROFILE\miniconda3\python.exe"
 Expected: `verify_full_app.py` **100% PASS (91+ tests, 0 FAIL)**, `e2e_streamlit_audit.py` **13/13 PASS (0 FAIL)**, and zero `__pycache__` / `.pyc` residue.
 
 ## 2. Offline Data, Official Reference Sync & AI Tooling Pipelines
+- **One-Click Idempotent Incremental Maintenance (`incremental_pipeline.py`)**: `python -B incremental_pipeline.py --status` / `--dry-run` / `--force` (runs incremental purify -> 4-layer `legal_kg.db` -> de-leaked `grpo_train_dataset.jsonl` -> mother-DB & sidecar check)
+- **Top 3,000–5,000 Golden Judgments LLM Refiner (`llm_gold_refiner.py`)**: set `GEMINI_API_KEY`, then `python -B llm_gold_refiner.py --limit 3000` (check progress via `--status`, preview via `--dry-run`)
 - **Incremental Index Purification (fast, `%TEMP%` atomic)**: `python -B -c "from legal_issue_labeller import repair_and_purify_index_incremental; print(repair_and_purify_index_incremental())"`
 - **Sync Official Reference Judgments & Exact Join**: `python -B crawler_reference_judgments.py --max-pdfs 10`
 - **Full Notes Fusion + Corpus Labeling + Audit Sample**: `python -B legal_issue_labeller.py` (add `--llm-verify` when `GEMINI_API_KEY` is configured)

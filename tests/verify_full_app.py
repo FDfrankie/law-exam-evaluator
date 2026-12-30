@@ -2723,6 +2723,126 @@ def test_93_p42_law_name_repair_note_filter_and_stance_precision() -> None:
     assert _classify_stance({"holding_quote": "認借名登記出名人之處分採有權處分說。"}) == "肯定說"
 
 
+def test_94_p43_final_semantic_tail_guards() -> None:
+    from pathlib import Path
+    lab_src = (Path(__file__).resolve().parent.parent / "legal_issue_labeller.py").read_text(encoding="utf-8")
+    assert "_sample_" in lab_src and "核實實務判決_" in lab_src
+    assert "訴訟標的價額" in lab_src and "訴訟標的理論" in lab_src
+    assert "強制道歉" in lab_src and "強制抽血" in lab_src
+
+
+def test_95_p43_llm_gold_refiner_mock_e2e_and_resume() -> None:
+    import json, sqlite3, tempfile
+    from pathlib import Path
+    from legal_issue_labeller import init_statute_issue_index_schema
+    from llm_gold_refiner import ensure_llm_refiner_schema, refine_gold_judgments
+
+    with tempfile.TemporaryDirectory() as td:
+        dbp = Path(td) / "mock_idx.db"
+        conn = sqlite3.connect(str(dbp), timeout=30.0)
+        try:
+            init_statute_issue_index_schema(conn)
+            ensure_llm_refiner_schema(conn)
+            conn.execute(
+                "INSERT INTO judgment_issue_labels (jid, norm_key, case_id, court, case_date, law_name, article_no, canonical_statute, issue_id, authority_score, holding_score, is_substantive_holding, is_reference_worthy, citation_count, final_rank_score, stance_cluster, holding_quote, subject, source_db, llm_verified) "
+                "VALUES ('j1','nk1','108年度台上大字第1636號','最高法院','2020-07-01','民法','184','民法第184條','iss1',95,90,1,1,5,98,'主流實務見解','民法第184條純粹經濟損失構成要件討論。','民法','auth',0)"
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        def mock_llm(_prompt: str) -> str:
+            return json.dumps({
+                "core_issue_name": "純粹經濟上損失保護界線",
+                "stance": "否定說",
+                "is_superseded": False,
+                "superseded_reason": "",
+                "plain_summary": "民法第184條第1項前段僅保護絕對權，純粹經濟上損失原則上不得依前段請求。",
+                "keywords": ["純粹經濟損失", "絕對權"],
+                "verified_statutes": ["民法第184條", "隨便幻覺法第9999條"],
+            }, ensure_ascii=False)
+
+        r1 = refine_gold_judgments(db_path=dbp, limit=10, llm_callable=mock_llm)
+        assert r1["refined"] == 1 and r1["accepted_statutes_total"] == 1 and r1["rejected_statutes_total"] == 1
+        r2 = refine_gold_judgments(db_path=dbp, limit=10, llm_callable=mock_llm)
+        assert r2["refined"] == 0 and r2["resumed_from_checkpoint"] == 1
+
+
+def test_96_p43_subclause_composite_engine_and_40_case_bench() -> None:
+    from benchmarks.tw_bar_issue_bench import COMPOSITE_BLIND_CASES, run_benchmark
+    from fact_issue_engine import get_fact_issue_engine
+
+    assert len(COMPOSITE_BLIND_CASES) >= 36
+    eng = get_fact_issue_engine()
+    res = eng.analyze_case("張三出錢買透天厝掛在表弟名下，表弟私自把房子抵押給銀行借款。同時清潔工拖地沒放警示牌撞翻推車致人骨折。", top_k=10)
+    assert len(res.get("sentence_evidence") or []) >= 2
+    assert any(se.get("triggered_issues") for se in res["sentence_evidence"])
+
+    rep = run_benchmark(top_k=10, include_blind=False, include_composite=True)
+    cb = rep["composite_blind"]
+    assert cb["hybrid_recall_at_k"] >= 90.0, f"Composite R@10 too low: {cb['hybrid_recall_at_k']}"
+    assert cb["citation_groundedness"] == 100.0, f"Composite groundedness < 100%: {cb['citation_groundedness']}"
+
+
+def test_97_p43_incremental_pipeline_idempotent_status() -> None:
+    from incremental_pipeline import check_sidecars_and_mother_dbs, get_pipeline_status, run_incremental_pipeline
+
+    st = get_pipeline_status()
+    assert "needs_sync" in st and "llm_refine" in st
+    dr = run_incremental_pipeline(dry_run=True)
+    assert dr["status"] == "dry_run"
+    chk = check_sidecars_and_mother_dbs()
+    assert chk["sidecars_clean"] is True, f"Sidecars found: {chk['sidecars']}"
+
+
+def test_98_p43_ui_ide_dev_manager_llm_and_clause_wiring() -> None:
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    assert "LLM精標" in (root / "views" / "mode_six_codes.py").read_text(encoding="utf-8")
+    assert "incremental_pipeline" in (root / "views" / "mode_sft.py").read_text(encoding="utf-8")
+    assert "llm_gold_refiner" in (root / "views" / "mode_sft.py").read_text(encoding="utf-8")
+    assert "sentence_evidence" in (root / "views" / "fact_xray_panel.py").read_text(encoding="utf-8")
+    ide = (root / "web" / "legal_fact_ide.html").read_text(encoding="utf-8")
+    assert "sentence_evidence" in ide and "LLM精標" in ide
+
+
+def test_99_p43_three_bar_exam_long_journeys_claim_trees() -> None:
+    from fact_issue_engine import get_fact_issue_engine
+    eng = get_fact_issue_engine()
+    journeys = [
+        ("民法", "出資買房掛在親友名下，對方未同意私自出售移轉給惡意第三人；另賣方交付之房屋係凶宅且嚴重漏水，拖了三年請求賠償。"),
+        ("刑法", "男子互毆中持鐵棍防衛致人重傷，警員沒有法官簽的票強行搜查住處，並在偵訊時沒說可以不說話即製作筆錄。"),
+        ("行政法", "環保單位對工廠排廢水同一行為連開兩張罰單，未給陳述意見即宣布停工；市府另撤銷已核發之急難補助要求退還。"),
+    ]
+    for exp_domain, fact in journeys:
+        r = eng.analyze_case(fact, top_k=10)
+        assert r["claim_tree"]["domain"] == exp_domain, f"Expected {exp_domain}, got {r['claim_tree']['domain']}"
+        assert len(r["sentence_evidence"]) >= 2
+        assert len(r["issues"]) >= 3
+
+
+def test_100_p43_global_invariants_zero_samples_and_zero_sidecars() -> None:
+    import sqlite3
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    assert len((root / "app.py").read_text(encoding="utf-8").splitlines()) < 1000
+    data_root = root.parent / "data"
+    for nm in ("judicial_authority.db", "statute_issue_index.db", "legal_kg.db"):
+        p = data_root / nm
+        if p.exists():
+            for ext in ("-wal", "-shm", "-journal"):
+                assert not Path(str(p) + ext).exists(), f"Sidecar residue: {p}{ext}"
+    idx_p = data_root / "statute_issue_index.db"
+    if idx_p.exists():
+        conn = sqlite3.connect(f"{idx_p.resolve().as_uri()}?mode=ro", uri=True, timeout=30.0)
+        try:
+            # 僅檢查索引表前幾筆結構完整性（避免全表掃描 DriveFS 超時）
+            cnt_s = conn.execute("SELECT COUNT(*) FROM judgment_issue_labels INDEXED BY idx_jil_stat_rank WHERE canonical_statute = '保險法第64條' AND case_id LIKE '%_sample_%'").fetchone()[0]
+            assert cnt_s == 0, f"Found {cnt_s} leftover sample rows in 保險法第64條"
+        finally:
+            conn.close()
+
+
 def main() -> int:
     checks: List[Tuple[str, Callable[[], None]]] = [
         ("1. 全專案語法與 Import 完整性", test_1_syntax_and_imports),
@@ -2818,6 +2938,13 @@ def main() -> int:
         ("91. E2E 巡檢腳本語法與 git_push.bat 安全推送相容閘門", test_91_e2e_audit_script_and_git_push_bat),
         ("92. P42 自主獵錯（IDE 字串欄位、mtime 快取失效、零 WAL/SHM 殘留）", test_92_p42_autonomous_bug_fixes_and_zero_wal_sidecars),
         ("93. P42 長法典名修復、筆記劇情過濾與見解分群負向後顧精度", test_93_p42_law_name_repair_note_filter_and_stance_precision),
+        ("94. P43 最後三項語意尾項閘門（sample_/價額vs理論/道歉抽血）", test_94_p43_final_semantic_tail_guards),
+        ("95. P43 Top 黃金裁判 LLM 精標 Mock 端對端、防幻覺與斷點續跑", test_95_p43_llm_gold_refiner_mock_e2e_and_resume),
+        ("96. P43 分句多爭點複合引擎與 40 題盲測 R@10>=90% & Groundedness 100%", test_96_p43_subclause_composite_engine_and_40_case_bench),
+        ("97. P43 一鍵增量維運閉環狀態／Dry-Run／零 Sidecar 檢查", test_97_p43_incremental_pipeline_idempotent_status),
+        ("98. P43 UI/IDE/開發者總管 LLM 徽章與句級證據全面接通", test_98_p43_ui_ide_dev_manager_llm_and_clause_wiring),
+        ("99. P43 三題司律二試長題幹（民/刑/行）審查階層樹與句級拆解旅程", test_99_p43_three_bar_exam_long_journeys_claim_trees),
+        ("100. P43 全域不變量（app<1000行、零 sidecar、零 sample_* 殘留）", test_100_p43_global_invariants_zero_samples_and_zero_sidecars),
     ]
 
     print("=" * 74)

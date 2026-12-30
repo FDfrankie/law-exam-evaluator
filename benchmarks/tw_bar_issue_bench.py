@@ -55,6 +55,50 @@ BLIND_PLAIN_CASES: List[Dict[str, Any]] = [
     {"id": "BLIND-32", "subject": "商事法", "fact": "公司董事長自己名下的土地高價賣給公司，簽買賣合約時沒有請監事出面代表公司簽字，股東覺得損害公司利益。", "expected_issues": ["董事自我交易"], "expected_statutes": ["公司法第223條"]},
 ]
 
+# 多爭點複合盲測集（40 題）：零爭點名、零條號，涵蓋民/民訴/刑/刑訴/憲/行/商/勞 2-3 爭點交錯
+COMPOSITE_BLIND_CASES: List[Dict[str, Any]] = [
+    {"id": "COMP-01", "subject": "民法", "fact": "張三出錢買透天厝掛在表弟名下，表弟卻私自把房子抵押給銀行借款後跑路。", "expected_issues": ["借名登記", "無權處分", "抵押權"]},
+    {"id": "COMP-02", "subject": "民法", "fact": "清潔工拖地沒放警示牌又撞翻推車導致顧客骨折，顧客要求賣場跟清潔工一起負責，並已拖了三年對方拒不賠。", "expected_issues": ["僱用人侵權責任", "侵權行為", "消滅時效"]},
+    {"id": "COMP-03", "subject": "民法", "fact": "老大沒跟老二商量就把共有農地賣給建商，老二主張優先購買；同時建商發現地下埋滿廢棄物要求退錢。", "expected_issues": ["共有物處分", "物之瑕疵擔保"]},
+    {"id": "COMP-04", "subject": "刑法", "fact": "男子喝到爛醉還堅持開車撞飛騎士，警方沒經法院許可叫醫院抽血驗酒精，筆錄也沒先告知可以不說話。", "expected_issues": ["原因自由行為", "強制抽血", "傳聞法則"]},
+    {"id": "COMP-05", "subject": "公司法", "fact": "董事長把自家舊工廠高價賣給自家公司且沒請監事代表；後來董事會召開程序也有問題，股東抗議撤銷決議。", "expected_issues": ["董事自我交易", "股東會決議撤銷"]},
+    {"id": "COMP-06", "subject": "商事法", "fact": "投保人填問卷時隱瞞三年前看診紀錄，後來車禍受傷請求給付；同時對方主張簽發的支票不能領。", "expected_issues": ["保險據實說明義務", "票據無因性"]},
+    {"id": "COMP-07", "subject": "行政法", "fact": "環保單位同一天對工廠排同一管酸水連開兩張罰單，而且沒先給說明機會就直接宣布停工。", "expected_issues": ["一行為不二罰", "授益行政處分撤銷"]},
+    {"id": "COMP-08", "subject": "民法", "fact": "買家發現新買公寓曾經發生不幸事件而且浴室整片壁癌滲水，賣家卻把唯一資產無償轉給配偶躲債。", "expected_issues": ["物之瑕疵擔保", "詐害債權"]},
+    {"id": "COMP-09", "subject": "刑法", "fact": "男子持壞掉打不開的玩具槍搶超商，同夥在店門外幫忙留意警察，兩人辯稱根本不可能傷人。", "expected_issues": ["不能未遂", "共同正犯"]},
+    {"id": "COMP-10", "subject": "民事訴訟法", "fact": "上一場官司告房客討租金，房客拿裝潢費相抵卻被駁回確定；結果房客隔月又去另一家法院再告同一筆裝潢費。", "expected_issues": ["既判力", "重複起訴禁止"]},
+    {"id": "COMP-11", "subject": "民法", "fact": "未成年高中生沒獲父母同意買重機，同時父母把名下房子假裝賣給朋友避免被查封求償。", "expected_issues": ["限制行為能力人", "通謀虛偽"]},
+    {"id": "COMP-12", "subject": "行政法", "fact": "騎士在市區馬路因為路面大坑沒燈摔癱想向政府要錢，同時市府撤銷他先前領取的急難補助要求退回。", "expected_issues": ["國家賠償", "授益行政處分撤銷"]},
+    {"id": "COMP-13", "subject": "民法", "fact": "包商挖路不小心挖斷電纜害工廠停工三天少賺五百萬；同時誤匯款項給陌生人沒討回。", "expected_issues": ["純粹經濟上損失", "不當得利"]},
+    {"id": "COMP-14", "subject": "民法", "fact": "隔壁工地起火屋主不在，鄰居破門幫忙救火燒壞外套；屋主事後卻把房屋私自移轉給朋友躲債。", "expected_issues": ["無因管理", "詐害債權"]},
+    {"id": "COMP-15", "subject": "民法", "fact": "夫妻離婚要求算清楚婚後股票房產財產差額，但其中一筆土地早已掛在親友名下。", "expected_issues": ["夫妻剩餘財產分配", "借名登記"]},
+    {"id": "COMP-16", "subject": "民法", "fact": "建商承攬工程碰上全球原物料漲價三倍想調整合約價金；同時買方主張地下室嚴重漏水要求退費。", "expected_issues": ["情事變更原則", "物之瑕疵擔保"]},
+    {"id": "COMP-17", "subject": "民法", "fact": "司機送貨闖紅燈撞傷行人被要求跟貨運公司連帶負責；拖了三年對方沒賠還說已經過了請求年限。", "expected_issues": ["僱用人侵權責任", "消滅時效"]},
+    {"id": "COMP-18", "subject": "民法", "fact": "朋友寄放名錶被私下轉讓給不知情第三人；屋主同時發現家裡浴室管線壁癌滲水。", "expected_issues": ["無權處分", "物之瑕疵擔保"]},
+    {"id": "COMP-19", "subject": "民事訴訟法", "fact": "手術病患休克變植物人且病歷都在醫院形成武器不平等；同時原告又去另一家法院再告一次相同請求。", "expected_issues": ["舉證責任倒置", "重複起訴禁止"]},
+    {"id": "COMP-20", "subject": "民事訴訟法", "fact": "前案拿債權相抵被法官認定不成立確定，後案卻又提起同一訴求且未通知另一共有人行使優先購買。", "expected_issues": ["既判力", "共有物處分"]},
+    {"id": "COMP-21", "subject": "刑法", "fact": "兩人在停車場互罵後互相推打致重傷，警方到場未經同意進門翻箱倒櫃找出證物。", "expected_issues": ["正當防衛", "違法搜索"]},
+    {"id": "COMP-22", "subject": "刑法", "fact": "槍手晚上埋伏看錯人殺死路人；事後警方沒有法官簽的票就強行搜查住處。", "expected_issues": ["客體錯誤", "違法搜索"]},
+    {"id": "COMP-23", "subject": "刑法", "fact": "會計冒名簽字偷刻老闆印章轉走公司錢，同夥還在外面幫忙留意警察把風。", "expected_issues": ["偽造私文書", "共同正犯"]},
+    {"id": "COMP-24", "subject": "刑法", "fact": "男子喝到神智不清仍開車撞死行人，而且警察偵訊時沒說可以不說話就直接做筆錄。", "expected_issues": ["原因自由行為", "傳聞法則"]},
+    {"id": "COMP-25", "subject": "刑事訴訟法", "fact": "目擊證人移民國外拒絕出庭發問，檢方仍想用警局筆錄；同時嫌犯律師在審判前不給閱卷看卷宗。", "expected_issues": ["傳聞法則", "羈押審查"]},
+    {"id": "COMP-26", "subject": "刑事訴訟法", "fact": "警員未持搜索票也沒有急迫危險就擅自闖入租屋處搜毒，之後偵訊還偷偷錄音並刑求逼供。", "expected_issues": ["違法搜索", "刑求"]},
+    {"id": "COMP-27", "subject": "刑事訴訟法", "fact": "檢方聲請羈押不給閱卷，而且另一名證人已出國拒絕出庭接受詰問。", "expected_issues": ["羈押審查", "傳聞法則"]},
+    {"id": "COMP-28", "subject": "憲法", "fact": "法院判網紅敗訴除賠錢外還要強制登報聲明道歉，同時警察對昏迷駕駛沒問法官就直接插針抽血。", "expected_issues": ["強制道歉", "強制抽血"]},
+    {"id": "COMP-29", "subject": "行政法", "fact": "高中生因朝會服裝不整被記過兩次提起救濟，同時工廠排酸水在同一天遭連開兩張罰單。", "expected_issues": ["特別權力關係", "一行為不二罰"]},
+    {"id": "COMP-30", "subject": "行政法", "fact": "市府撤銷已核發的急難補助追回款項，而且先前未給陳述意見機會就直接宣布停工。", "expected_issues": ["授益行政處分撤銷", "行政處分"]},
+    {"id": "COMP-31", "subject": "行政法", "fact": "夜間騎士因道路大坑沒放三角錐摔傷向市府請求賠錢，同時主管機關對同一違規罰鍰重複處罰。", "expected_issues": ["國家賠償", "一行為不二罰"]},
+    {"id": "COMP-32", "subject": "商事法", "fact": "主管提前知道併購內線消息搶先買股；同時董事長將自有土地高價賣給自家公司未請監事代表。", "expected_issues": ["內線交易", "董事自我交易"]},
+    {"id": "COMP-33", "subject": "商事法", "fact": "投保人填問卷隱瞞病史後來申請住院理賠被拒；同時股東會召開程序瑕疵被訴請撤銷。", "expected_issues": ["保險據實說明義務", "股東會決議撤銷"]},
+    {"id": "COMP-34", "subject": "商事法", "fact": "收票人明知未交貨仍低價受讓支票要求付款；同時賣家把唯一資產免費過戶給太太脫產。", "expected_issues": ["票據無因性", "詐害債權"]},
+    {"id": "COMP-35", "subject": "勞動法", "fact": "公司沒安排訓練也沒有警告就直接開除員工不給資遣費；同時員工離職時被發現先前假冒老闆簽字領款。", "expected_issues": ["解僱最後手段性", "偽造私文書"]},
+    {"id": "COMP-36", "subject": "民法", "fact": "高中生偽造身分證簽約買車；同時店員在路上送貨闖紅燈撞傷路人要求連帶賠償。", "expected_issues": ["限制行為能力人", "僱用人侵權責任"]},
+    {"id": "COMP-37", "subject": "民法", "fact": "老友把土地設定抵押給銀行後只拍掉土地要求把房子拆掉搬走；同時另外兩人未通知老三就賣掉共有農地。", "expected_issues": ["抵押權實行", "共有物處分"]},
+    {"id": "COMP-38", "subject": "民法", "fact": "雙方串通假裝交易將房屋過戶給弟弟；後來弟弟將房屋寄放的古董拿去賣給不知情鄰居。", "expected_issues": ["通謀虛偽", "無權處分"]},
+    {"id": "COMP-39", "subject": "刑法", "fact": "男子拿壞掉的玩具槍行搶失敗，警方在未經同意進門搜出證物時還沒有說可以不說話。", "expected_issues": ["不能未遂", "違法搜索"]},
+    {"id": "COMP-40", "subject": "行政法", "fact": "學校記過處分學生不服，同時市政府撤銷補助要求退還且沒給答辯機會。", "expected_issues": ["行政處分", "授益行政處分撤銷"]},
+]
+
 GOLD_BAR_CASES: List[Dict[str, Any]] = [
     {
         "id": "TW-CIV-01",
@@ -448,7 +492,7 @@ def _compute_mrr_ndcg5(exp_issues: List[str], preds_k: List[Dict[str, Any]]) -> 
     return mrr, ndcg5
 
 
-def run_benchmark(top_k: int = 10, *, include_blind: bool = True) -> Dict[str, Any]:
+def run_benchmark(top_k: int = 10, *, include_blind: bool = True, include_composite: bool = True) -> Dict[str, Any]:
     from fact_issue_engine import get_fact_issue_engine
 
     engine = get_fact_issue_engine()
@@ -546,6 +590,35 @@ def run_benchmark(top_k: int = 10, *, include_blind: bool = True) -> Dict[str, A
             "delta_ndcg_at_5": round(blind_hyb["ndcg_at_5"] - blind_bm25["ndcg_at_5"], 4),
         }
 
+    composite_out: Dict[str, Any] = {}
+    if include_composite:
+        c_bm_rec, c_hy_rec, c_hy_mrr, c_hy_lat = [], [], [], []
+        c_g_ok, c_g_tot = 0, 0
+        for cc in COMPOSITE_BLIND_CASES:
+            res_cb = _bm25_baseline(cc["fact"], engine.docs, bm25_idx, top_k=top_k)
+            res_ch = engine.analyze_case(cc["fact"], top_k=top_k)
+            exp_i = cc["expected_issues"]
+            c_bm_rec.append(sum(1 for e in exp_i if _match_issue(e, res_cb["issues"])) / max(1, len(exp_i)))
+            c_hy_rec.append(sum(1 for e in exp_i if _match_issue(e, res_ch["issues"])) / max(1, len(exp_i)))
+            mv, _ = _compute_mrr_ndcg5(exp_i, res_ch["issues"])
+            c_hy_mrr.append(mv)
+            c_hy_lat.append(res_ch["latency_ms"])
+            for st in res_ch["statutes"]:
+                c_g_tot += 1
+                if _is_statute_strictly_grounded(st):
+                    c_g_ok += 1
+        c_ls = sorted(c_hy_lat)
+        composite_out = {
+            "cases_count": len(COMPOSITE_BLIND_CASES),
+            "bm25_recall_at_k": round(statistics.mean(c_bm_rec) * 100.0, 2),
+            "hybrid_recall_at_k": round(statistics.mean(c_hy_rec) * 100.0, 2),
+            "delta_recall_at_k": round((statistics.mean(c_hy_rec) - statistics.mean(c_bm_rec)) * 100.0, 2),
+            "hybrid_mrr": round(statistics.mean(c_hy_mrr), 4),
+            "citation_groundedness": round((c_g_ok / max(1, c_g_tot)) * 100.0, 2),
+            "p50_latency_ms": round(statistics.median(c_hy_lat), 2),
+            "p95_latency_ms": round(c_ls[min(len(c_ls) - 1, int(len(c_ls) * 0.95))], 2),
+        }
+
     native_llm: Dict[str, Any] = {"mode": "Native LLM (Gemini 2.5 Flash)", "status": "skipped_no_api_key"}
     try:
         from config import get_gemini_api_key
@@ -555,13 +628,14 @@ def run_benchmark(top_k: int = 10, *, include_blind: bool = True) -> Dict[str, A
         native_llm = {"mode": "Native LLM", "status": f"unavailable: {_exc}"}
 
     return {
-        "benchmark": "TW-BarIssueBench v3.0 (100 Gold + 32 Blind Plain-Language)",
+        "benchmark": "TW-BarIssueBench v4.0 (100 Gold + 32 Single Blind + 40 Composite Blind)",
         "top_k": top_k,
         "cases_count": len(GOLD_BAR_CASES),
         "baseline": baseline,
         "native_llm": native_llm,
         "hybrid": hybrid,
         "blind_test": blind_out,
+        "composite_blind": composite_out,
         "delta_issue_recall_at_k": round(hybrid["issue_recall_at_k"] - baseline["issue_recall_at_k"], 2),
         "delta_statute_recall": round(hybrid["statute_recall"] - baseline["statute_recall"], 2),
     }
@@ -599,6 +673,18 @@ def write_benchmark_report(res: Dict[str, Any], out_path: Optional[Path] = None)
             f"| **{bh['mode']}** | **{bh['issue_recall_at_5']}%** | **{bh['issue_recall_at_k']}%** | **{bh['statute_recall']}%** | **{bh['mrr']}** | **{bh['ndcg_at_5']}** | **{bh['citation_groundedness']}%** | **{bh['p50_latency_ms']} / {bh['p95_latency_ms']}** |",
             "",
             f"- **Blind Recall@10 淨提升**：`{bt['delta_issue_recall_at_k']:+.2f}%`｜**MRR**：`{bt['delta_mrr']:+.4f}`｜**NDCG@5**：`{bt['delta_ndcg_at_5']:+.4f}`",
+            "",
+        ])
+    cb = res.get("composite_blind") or {}
+    if cb:
+        lines.extend([
+            f"## 3. 多爭點複合盲測子集（{cb['cases_count']} 題，零爭點名／零條號／跨 2–3 爭點）",
+            "",
+            "| 指標 | BM25 Baseline | 4-Layer Sub-Clause Hybrid | 淨提升 |",
+            "|---|---:|---:|---:|",
+            f"| Composite Recall@10 | {cb['bm25_recall_at_k']}% | **{cb['hybrid_recall_at_k']}%** | **{cb['delta_recall_at_k']:+.2f}%** |",
+            f"| MRR / Strict Groundedness | — | **{cb['hybrid_mrr']} / {cb['citation_groundedness']}%** | — |",
+            f"| P50 / P95 延遲 (ms) | — | **{cb['p50_latency_ms']} / {cb['p95_latency_ms']}** | — |",
             "",
         ])
     target = out_path or (Path(__file__).resolve().parent.parent / "BENCHMARK_REPORT.md")

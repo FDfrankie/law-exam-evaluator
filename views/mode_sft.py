@@ -991,5 +991,39 @@ def render(ctx: Dict[str, Any]) -> None:
             st.header("🛠️ 開發者檔案庫總管")
             st.warning("🔒 【開發者模式已鎖定】此功能專供系統管理員與開發者進行法學講義筆記在線檢視、考科組織與依內容智慧重命名。請於左側邊欄輸入開發者金鑰解鎖。")
         else:
+            with st.expander("🛠️ 一鍵增量維運閉環 ＆ Top 黃金裁判 LLM 精標控制台", expanded=False):
+                _c_inc, _c_llm = st.columns(2)
+                with _c_inc:
+                    st.markdown("**🔄 一鍵增量維運閉環 (`incremental_pipeline.py`)**")
+                    try:
+                        from incremental_pipeline import get_pipeline_status
+                        _pstat = get_pipeline_status()
+                        st.caption(
+                            f"上次同步：`{_pstat.get('last_run_at')}`｜"
+                            f"需同步：`{'是' if _pstat.get('needs_sync') else '否'}`｜"
+                            f"Sidecar：`{'乾淨' if (_pstat.get('integrity') or {}).get('sidecars_clean') else '有殘留'}`"
+                        )
+                    except Exception as _pe:
+                        st.caption(f"狀態載入失敗：{_pe}")
+                    if st.button("🚀 執行增量維運（淨化→KG→GRPO）", key="btn_dev_run_incremental", width="stretch"):
+                        with st.spinner("正在執行增量淨化、四維圖譜與 GRPO 更新..."):
+                            from incremental_pipeline import run_incremental_pipeline
+                            st.json(run_incremental_pipeline(force=True))
+                with _c_llm:
+                    st.markdown("**✨ 黃金裁判 LLM 精標 (`llm_gold_refiner.py`)**")
+                    try:
+                        from llm_gold_refiner import get_llm_refine_status
+                        _lstat = get_llm_refine_status()
+                        st.caption(
+                            f"已精標：`{_lstat.get('llm_verified_rows', 0):,}` 筆｜"
+                            f"檢查點：`{_lstat.get('checkpoint_rows', 0):,}` 筆"
+                        )
+                    except Exception as _le:
+                        st.caption(f"狀態載入失敗：{_le}")
+                    _llm_lim = st.number_input("單批上限筆數", min_value=5, max_value=5000, value=50, step=25, key="inp_dev_llm_refine_lim")
+                    if st.button("✨ 啟動 LLM 精標（自動檢查 API Key）", key="btn_dev_run_llm_refine", width="stretch"):
+                        with st.spinner("正在執行黃金裁判 LLM 精標..."):
+                            from llm_gold_refiner import refine_gold_judgments
+                            st.json(refine_gold_judgments(limit=int(_llm_lim)))
             from developer_file_manager import render_developer_file_manager
             render_developer_file_manager()

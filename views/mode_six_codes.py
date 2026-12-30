@@ -1023,10 +1023,12 @@ def render(ctx: Dict[str, Any]) -> None:
                                 ):
                                     if rep_obj:
                                         ref_b = "【官方具參考價值】" if rep_obj.get("is_reference_worthy") else ""
+                                        llm_b = " ✨LLM精標" if rep_obj.get("llm_verified") else ""
+                                        disp_quote = str(rep_obj.get("llm_summary") or rep_obj.get("holding_quote") or "")[:180]
                                         st.markdown(
-                                            f"- {rep_lbl}：**{rep_obj.get('case_id')}** (`{rep_obj.get('case_date') or '日期未詳'}`) {ref_b} "
+                                            f"- {rep_lbl}：**{rep_obj.get('case_id')}** (`{rep_obj.get('case_date') or '日期未詳'}`) {ref_b}{llm_b} "
                                             f"｜ 權威 `{rep_obj.get('authority_score')}`\n"
-                                            f"  > {str(rep_obj.get('holding_quote') or '')[:180]}"
+                                            f"  > {disp_quote}"
                                         )
                                 others = sg.get("others", [])
                                 if others:

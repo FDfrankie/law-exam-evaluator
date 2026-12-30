@@ -1074,11 +1074,27 @@ def repair_and_purify_index_incremental(
                 stats["deleted_orphan_or_mismatch_labels"] += max(0, c_l.rowcount or 0)
             stats["deleted_noisy_issues"] = len(bad_iids)
 
-        # 4) 單次掃描清除已知跨題錯配與孤兒標籤（非授益撤銷、贓物罪、報案專線、意定代理跨法域塌縮）
+        # 4) 單次掃描清除測試假樣本、訴訟標的價額/理論錯配、強制道歉/抽血跨案、授益撤銷、贓物罪、報案專線、意定代理及孤兒標籤
         cm = conn.execute(
             """
             DELETE FROM judgment_issue_labels
             WHERE issue_id NOT IN (SELECT issue_id FROM issues_catalog)
+               OR case_id LIKE '%_sample_%'
+               OR case_id LIKE '核實實務判決_%'
+               OR jid LIKE '%_sample_%'
+               OR (issue_id IN (SELECT issue_id FROM issues_catalog WHERE title LIKE '%訴訟標的理論%')
+                   AND (holding_quote LIKE '%訴訟標的價額%' OR holding_quote LIKE '%訴訟標的金額%'
+                        OR holding_quote LIKE '%裁判費%' OR holding_quote LIKE '%補繳%')
+                   AND holding_quote NOT LIKE '%二分肢%'
+                   AND holding_quote NOT LIKE '%舊訴訟標的%'
+                   AND holding_quote NOT LIKE '%新訴訟標的%')
+               OR (issue_id IN (SELECT issue_id FROM issues_catalog WHERE title LIKE '%強制道歉%')
+                   AND holding_quote NOT LIKE '%道歉%' AND holding_quote NOT LIKE '%回復名譽%'
+                   AND holding_quote NOT LIKE '%不表意%' AND holding_quote NOT LIKE '%公開道歉%')
+               OR (issue_id IN (SELECT issue_id FROM issues_catalog WHERE title LIKE '%強制抽血%')
+                   AND holding_quote NOT LIKE '%抽血%' AND holding_quote NOT LIKE '%採血%'
+                   AND holding_quote NOT LIKE '%血液%' AND holding_quote NOT LIKE '%酒精%'
+                   AND holding_quote NOT LIKE '%酒測%')
                OR (issue_id IN (SELECT issue_id FROM issues_catalog WHERE title LIKE '%授益行政處分撤銷%')
                    AND holding_quote NOT LIKE '%授益%' AND holding_quote NOT LIKE '%撤銷補助%'
                    AND holding_quote NOT LIKE '%追回補助%' AND holding_quote NOT LIKE '%信賴保護%'
@@ -1094,6 +1110,11 @@ def repair_and_purify_index_incremental(
             """
         )
         stats["deleted_orphan_or_mismatch_labels"] += max(0, cm.rowcount or 0)
+        try:
+            from llm_gold_refiner import ensure_llm_refiner_schema
+            ensure_llm_refiner_schema(conn)
+        except Exception as _llm_exc:
+            logger.debug("llm refiner schema sync skipped: %s", _llm_exc)
 
         # 5) 清理殘缺 law_name in statute_issues_map
         conn.execute(
@@ -1466,6 +1487,9 @@ def classify_and_score_corpus(
         nk = norm_key_override or normalize_case_key(case_id or jid, court_hint=court)
         if skip_fts_row and nk in _chunk_seen_nks and nk not in ref_map:
             return
+        # 排除測試假樣本案號（如 核實實務判決_sample_* / *_sample_*）
+        if "_sample_" in case_id or case_id.startswith("核實實務判決_") or "_sample_" in str(jid):
+            return
         ref_info = ref_map.get(nk)
         is_ref = 1 if ref_info else 0
         official_hold = str(ref_info.get("official_holding") or "") if ref_info else ""
@@ -1523,6 +1547,10 @@ def classify_and_score_corpus(
                     continue
                 if "強制抽血" in title_s and not any(k in match_window for k in ("抽血", "採血", "血液", "酒精", "酒測")):
                     continue
+                # 互斥閘門：訴訟標的價額／金額／裁判費不得誤配「訴訟標的理論之爭鳴」
+                if "訴訟標的理論" in title_s and any(k in match_window for k in ("訴訟標的價額", "訴訟標的金額", "核定裁判費", "補繳裁判費", "未據上訴人繳納")):
+                    if not any(k in match_window for k in ("二分肢", "舊訴訟標的", "新訴訟標的")):
+                        continue
                 # 寬泛憲法／訴訟法條或個人筆記專屬節點需具備實質專有詞交集
                 is_broad_st = bool(_BROAD_ARTICLE_PREFIX_RE.match(st))
                 if iss_obj["origin"] == "USER_NOTE" and kw_hits_cand < (2 if is_broad_st else 1):
@@ -2202,17 +2230,23 @@ def get_statute_fused_issues_and_reps(
                 if kw_low not in blob:
                     continue
             # 強制帶入 canonical_statute 以命中複合覆蓋索引 idx_jil_stat_rank(canonical_statute, issue_id, final_rank_score DESC)
-            j_sql = """
+            j_cols_existing = {r[1] for r in conn.execute("PRAGMA table_info(judgment_issue_labels)").fetchall()}
+            extra_llm_sel = (
+                ", llm_verified, llm_issue_name, llm_stance, llm_superseded, llm_superseded_reason, llm_summary"
+                if "llm_summary" in j_cols_existing
+                else ", llm_verified"
+            )
+            j_sql = f"""
                 SELECT norm_key, case_id, court, case_date, authority_score, holding_score,
                        is_substantive_holding, is_reference_worthy, citation_count,
-                       final_rank_score, stance_cluster, holding_quote, source_db
+                       final_rank_score, stance_cluster, holding_quote, source_db{extra_llm_sel}
                 FROM judgment_issue_labels
                 WHERE canonical_statute = ? AND issue_id = ?
             """
             j_params: List[Any] = [canon, iid]
             if only_reference_worthy:
                 j_sql += " AND is_reference_worthy = 1"
-            j_sql += " ORDER BY final_rank_score DESC LIMIT ?"
+            j_sql += " ORDER BY llm_verified DESC, final_rank_score DESC LIMIT ?"
             j_params.append(max(20, int(per_issue_limit)))
             j_rows = [dict(x) for x in conn.execute(j_sql, j_params).fetchall()]
             if only_reference_worthy and not j_rows:

@@ -100,6 +100,18 @@ def render_fact_xray_panel(
         if res["claim_order"]:
             st.markdown("**🧭 建議請求權基礎／審查順序：** " + " → ".join(res["claim_order"][:5]))
 
+        sev = res.get("sentence_evidence") or []
+        if sev and any(x.get("triggered_issues") for x in sev):
+            with st.container(border=True):
+                st.markdown("**🧩 子句級證據對應（Sentence → Triggered Issues & Statutes）**")
+                for _sv in sev[:6]:
+                    if _sv.get("triggered_issues"):
+                        st.caption(
+                            f"子句 #{_sv['clause_index'] + 1}：{_sv['text'][:48]}… → "
+                            f"爭點：{'、'.join(_sv['triggered_issues'][:3])}｜"
+                            f"法條：{'、'.join(_sv['triggered_statutes'][:4]) or '-'}"
+                        )
+
         ctree = res.get("claim_tree") or {}
         if ctree.get("tiers"):
             with st.container(border=True):

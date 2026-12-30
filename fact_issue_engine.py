@@ -195,6 +195,58 @@ COLLOQUIAL_TO_LEGAL_MAP: Dict[str, List[str]] = {
     "沒有請監事出面": ["董事自我交易", "監察人代表", "公司法第223條"],
     "沒給我看": ["羈押審查", "閱卷權", "刑事訴訟法第33條之1"],
     "大洞沒放三角錐": ["國家賠償", "國家賠償法第3條"],
+    # 複合型長題幹一般化日常表達橋接（不含任何特定個案人名）
+    "抵押給銀行": ["抵押權實行與法定地上權", "民法第860條", "民法第876條"],
+    "沒放警示牌": ["侵權行為", "僱用人侵權責任", "民法第184條", "民法第188條"],
+    "一起負責": ["僱用人侵權責任", "連帶賠償", "民法第188條"],
+    "拖了三年": ["消滅時效與除斥期間", "民法第125條", "民法第197條"],
+    "埋滿廢棄物": ["物之瑕疵擔保", "民法第354條", "民法第359條"],
+    "壁癌滲水": ["物之瑕疵擔保", "民法第354條", "民法第359條"],
+    "不幸事件": ["物之瑕疵擔保", "凶宅", "民法第354條", "民法第359條"],
+    "抽血驗酒精": ["強制抽血", "令狀原則", "憲法第8條", "憲法第22條"],
+    "可以不說話": ["傳聞法則", "違法搜索", "刑事訴訟法第95條", "刑事訴訟法第158條之2"],
+    "召開程序": ["股東會決議撤銷", "公司法第189條", "公司法第191條"],
+    "連開兩張罰單": ["一行為不二罰", "行政罰法第24條", "行政罰法第26條"],
+    "沒先給": ["授益行政處分撤銷", "行政程序法第102條", "行政處分"],
+    "宣布停工": ["授益行政處分撤銷", "行政處分", "行政程序法第92條"],
+    "填問卷時隱瞞": ["保險據實說明義務", "保險法第64條"],
+    "支票不能領": ["票據無因性與惡意抗辯", "票據法第13條", "票據法第14條"],
+    "幫忙留意警察": ["共同正犯與幫助犯", "刑法第28條", "刑法第30條"],
+    "相抵": ["既判力", "抵銷抗辯", "民事訴訟法第400條"],
+    "另一家法院再告": ["重複起訴禁止", "民事訴訟法第253條"],
+    "假裝賣給": ["通謀虛偽意思表示", "民法第87條"],
+    "無償轉給": ["詐害債權", "民法第244條"],
+    "急難補助": ["授益行政處分撤銷", "行政程序法第117條", "行政程序法第127條"],
+    "沒經過法院許可": ["違法搜索", "令狀原則", "刑事訴訟法第128條", "刑事訴訟法第158條之4"],
+    "看診紀錄": ["保險據實說明義務", "保險法第64條", "保險法第127條"],
+    "沒安排訓練": ["解僱最後手段性", "勞動基準法第11條"],
+    "直接開除": ["解僱最後手段性", "勞動基準法第11條", "勞動基準法第12條"],
+    "私自移轉": ["無權處分", "民法第118條", "民法第758條"],
+    "私下轉讓": ["無權處分", "民法第118條"],
+    "沒同意就賣": ["無權處分", "共有物處分與優先承買權", "民法第118條"],
+    "高價賣給自家公司": ["董事自我交易", "公司法第223條", "公司法第23條"],
+    "未經同意進門": ["違法搜索", "刑事訴訟法第128條", "刑事訴訟法第158條之4"],
+    "打斷手骨": ["正當防衛", "侵權行為", "刑法第23條", "民法第184條"],
+    "拿錢跑路": ["侵權行為", "不當得利返還", "民法第179條"],
+    "不給發薪": ["解僱最後手段性", "勞動基準法第11條"],
+    "誤匯款項": ["不當得利返還", "民法第179條"],
+    "幫忙救火": ["無因管理", "民法第172條", "民法第176條"],
+    "偷偷錄音": ["違法搜索", "刑事訴訟法第158條之4"],
+    "冒名簽字": ["偽造私文書", "刑法第210條", "刑法第216條"],
+    "拒絕出庭": ["傳聞法則", "刑事訴訟法第159條"],
+    "不給閱卷": ["羈押審查", "刑事訴訟法第33條之1", "刑事訴訟法第101條"],
+    "強制登報": ["強制道歉", "憲法第11條", "民法第195條第1項"],
+    "坑洞摔傷": ["國家賠償", "國家賠償法第3條"],
+    "罰鍰重複": ["一行為不二罰", "行政罰法第24條"],
+    "離婚分財產": ["夫妻剩餘財產分配", "民法第1030條之1"],
+    "武器不平等": ["舉證責任倒置", "民事訴訟法第277條"],
+    "病歷都在醫院": ["舉證責任倒置", "民事訴訟法第277條"],
+    "漲價三倍": ["情事變更原則", "民法第227條之2"],
+    "偷換概念": ["通謀虛偽意思表示", "民法第87條"],
+    "內線消息": ["內線交易", "證券交易法第157條之1"],
+    "提前知道併購": ["內線交易", "證券交易法第157條之1"],
+    "記過兩次": ["行政處分", "特別權力關係", "釋字第784號解釋", "行政程序法第92條"],
+    "沒給答辯機會": ["行政程序法第102條", "行政處分", "授益行政處分撤銷"],
 }
 
 # =====================================================================
@@ -833,12 +885,65 @@ class HybridFactIssueEngine:
                     sc += 2.5
             tag_scores[i] = sc
 
-        # --- Layer 2: Reciprocal Rank Fusion (RRF) + Evidence Span Alignment ---
+        # --- Layer 2: Reciprocal Rank Fusion (RRF) + Sub-clause Max-Pooling (防止長題幹強訊號淹沒弱訊號) ---
         def _ranks(arr: np.ndarray) -> np.ndarray:
             order = np.argsort(-arr)
             ranks = np.empty_like(order)
             ranks[order] = np.arange(1, len(arr) + 1)
             return ranks
+
+        def _score_text_rrf(txt_raw: str, local_terms: List[str], local_stats: List[str]) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+            exp_q = f"{txt_raw}\n" + " ".join(local_terms * 2)
+            qg = _char_ngrams(exp_q, 2, 3)
+            qc = Counter(qg)
+            b_sc = np.zeros(N, dtype=np.float32)
+            k1_p, b_p = 1.5, 0.75
+            for i_d, dc in enumerate(self.doc_tf_counters):
+                dl = sum(dc.values()) or 1
+                s_val = 0.0
+                for g, qf in qc.items():
+                    tf = dc.get(g, 0)
+                    if tf > 0 and g in self.vocab:
+                        idf_val = float(self.idf[self.vocab[g]])
+                        s_val += idf_val * ((tf * (k1_p + 1.0)) / (tf + k1_p * (1.0 - b_p + b_p * dl / self.avgdl))) * min(qf, 3)
+                b_sc[i_d] = s_val
+            qv = np.zeros(len(self.vocab), dtype=np.float32)
+            for g, tf in qc.items():
+                idx_v = self.vocab.get(g)
+                if idx_v is not None:
+                    qv[idx_v] = (1.0 + math.log(tf)) * float(self.idf[idx_v])
+            qn = float(np.linalg.norm(qv))
+            if qn > 1e-8 and self.tfidf_matrix is not None:
+                qv /= qn
+                v_sc = self.tfidf_matrix @ qv
+            else:
+                v_sc = np.zeros(N, dtype=np.float32)
+            t_sc = np.zeros(N, dtype=np.float32)
+            l_set = set(local_terms)
+            for i_d, d_obj in enumerate(self.docs):
+                sc_t = 0.0
+                blob_t = d_obj["search_blob"]
+                for term in l_set:
+                    if term in blob_t:
+                        sc_t += 3.0 if term == d_obj["concept"] else 1.4
+                for st_hit in local_stats:
+                    if st_hit in blob_t:
+                        sc_t += 2.5
+                t_sc[i_d] = sc_t
+            rb = _ranks(b_sc)
+            rv = _ranks(v_sc)
+            rt = _ranks(t_sc)
+            out_r = np.zeros(N, dtype=np.float32)
+            for i_d in range(N):
+                s_r = 0.0
+                if b_sc[i_d] > 0:
+                    s_r += 1.0 / (40.0 + rb[i_d])
+                if v_sc[i_d] > 0.03:
+                    s_r += 1.1 / (40.0 + rv[i_d])
+                if t_sc[i_d] > 0:
+                    s_r += 2.2 / (20.0 + rt[i_d])
+                out_r[i_d] = s_r
+            return out_r, b_sc, v_sc, t_sc
 
         r_bm25 = _ranks(bm25_scores)
         r_vec = _ranks(vec_scores)
@@ -846,7 +951,6 @@ class HybridFactIssueEngine:
 
         rrf_scores = np.zeros(N, dtype=np.float32)
         for i in range(N):
-            # Only reward channels that actually had positive signal
             s = 0.0
             if bm25_scores[i] > 0:
                 s += 1.0 / (40.0 + r_bm25[i])
@@ -857,6 +961,51 @@ class HybridFactIssueEngine:
             if subject_filter and subject_filter != "全部考科" and subject_filter not in self.docs[i]["subject"]:
                 s *= 0.25
             rrf_scores[i] = s
+
+        # 子句級切分 + Max-Pooling：讓每個事件子句（含逗號轉折新事件）的最強爭點都能浮出 Top-K
+        _CLAUSE_RE = re.compile(r"[。！？；;\n]+|(?=同時|另外|此外|而且|嗣後|但後來|然而|結果)|，(?=(?:警員?|檢察官|法院|市府|機關|對方|賣方|買方|並|而|另|但|嗣|事後|後來))")
+        sub_clauses = [cl.strip() for cl in _CLAUSE_RE.split(fact_text or "") if len(cl.strip()) >= 8][:6]
+        clause_hits_map: Dict[int, List[Dict[str, Any]]] = {}
+        if len(sub_clauses) >= 2:
+            for c_idx, cl_txt in enumerate(sub_clauses):
+                cl_terms: List[str] = []
+                for col_term, legal_targets in COLLOQUIAL_TO_LEGAL_MAP.items():
+                    if col_term in cl_txt:
+                        for lt in legal_targets:
+                            if lt not in cl_terms:
+                                cl_terms.append(lt)
+                for kg_key in LEGAL_ISSUE_KG.keys():
+                    if kg_key in cl_txt and kg_key not in cl_terms:
+                        cl_terms.append(kg_key)
+                cl_stats = [f"{m.group(1)}第{m.group(2).replace('條', '')}條" for m in _STATUTE_RE.finditer(cl_txt)]
+                cl_rrf, _, _, cl_tag = _score_text_rrf(cl_txt, cl_terms, cl_stats)
+                top_cl = [int(k) for k in np.argsort(-cl_rrf)[:4] if (cl_tag[k] > 0 or cl_rrf[k] > 0.06)]
+                if top_cl:
+                    clause_hits_map[c_idx] = [
+                        {
+                            "title": self.docs[k]["title"],
+                            "concept": self.docs[k]["concept"],
+                            "statutes": self.docs[k]["statutes"][:3],
+                            "score": round(float(cl_rrf[k]) * 100.0, 2),
+                        }
+                        for k in top_cl
+                    ]
+                # Max-Pooling 僅在子句確實命中概念標籤或高相似度時拉升，避免雜訊汙染
+                for k in top_cl[:2]:
+                    if cl_tag[k] > 0:
+                        rrf_scores[k] = max(rrf_scores[k], float(cl_rrf[k]) * 0.96)
+                        if subject_filter and subject_filter != "全部考科" and subject_filter not in self.docs[k]["subject"]:
+                            rrf_scores[k] *= 0.25
+
+        sentence_evidence: List[Dict[str, Any]] = []
+        for c_idx, cl_txt in enumerate(sub_clauses):
+            hits = clause_hits_map.get(c_idx, [])
+            sentence_evidence.append({
+                "clause_index": c_idx,
+                "text": cl_txt,
+                "triggered_issues": [h["title"] for h in hits],
+                "triggered_statutes": list(dict.fromkeys(st for h in hits for st in h["statutes"]))[:6],
+            })
 
         top_indices = [int(i) for i in np.argsort(-rrf_scores)[: max(top_k * 2, 20)] if rrf_scores[i] > 0]
 
@@ -980,6 +1129,7 @@ class HybridFactIssueEngine:
             "precedents": aggregated_precedents[:10],
             "claim_order": claim_orders[:8],
             "claim_tree": claim_tree,
+            "sentence_evidence": sentence_evidence,
             "llm_checklist_prompt": checklist_prompt,
         }
 

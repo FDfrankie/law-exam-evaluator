@@ -210,6 +210,7 @@
       if (!lastResult) return;
       const fg = lastResult.fact_graph || {};
       const spans = fg.sentences || [];
+      const sev = lastResult.sentence_evidence || [];
       const norms = fg.expanded_legal_terms || [];
       const issues = lastResult.issues || [];
       let html = "";
@@ -222,7 +223,14 @@
             return `<span class="chip">${escapeHtml(src)}${dst ? " → " + escapeHtml(dst) : ""}</span>`;
           }).join("") + `</div>`;
       }
-      if (!spans.length) {
+      if (sev.length && sev.some(x => (x.triggered_issues || []).length > 0)) {
+        html += `<div style="margin-bottom:10px;"><strong>🧩 子句級證據對應：</strong>` +
+          sev.map(sv => `<div class="sentence-card" onclick="selectSentence(${sv.clause_index})">
+            <div style="font-size:0.78rem;color:#64748b;margin-bottom:2px;">子句 #${sv.clause_index + 1}</div>
+            <div>${escapeHtml(sv.text)}</div>
+            <div style="margin-top:4px;">${(sv.triggered_issues || []).slice(0,3).map(t => `<span class="chip">${escapeHtml(t)}</span>`).join("")}</div>
+          </div>`).join("") + `</div>`;
+      } else if (!spans.length) {
         html += `<div class="sentence-card">${escapeHtml(document.getElementById("factsInput").value)}</div>`;
       } else {
         spans.forEach((sp, i) => {
@@ -318,9 +326,11 @@
     function renderRepCard(cls, icon, rep) {
       if (!rep) return "";
       const refTag = rep.is_reference_worthy ? `<span class="chip ref">🌟 官方具參考價值</span>` : "";
+      const llmTag = rep.llm_verified ? `<span class="chip note">✨ LLM精標</span>` : "";
+      const txt = rep.llm_summary || rep.holding_quote || "";
       return `<div class="rep-box ${cls}">
-        <div><strong>${icon} ${escapeHtml(rep.case_id)}</strong> (${escapeHtml(rep.case_date || "日期未詳")}) ${refTag}</div>
-        <div style="margin-top:3px;color:#334155;">${escapeHtml(rep.holding_quote || "")}</div>
+        <div><strong>${icon} ${escapeHtml(rep.case_id)}</strong> (${escapeHtml(rep.case_date || "日期未詳")}) ${refTag} ${llmTag}</div>
+        <div style="margin-top:3px;color:#334155;">${escapeHtml(txt)}</div>
       </div>`;
     }
 
