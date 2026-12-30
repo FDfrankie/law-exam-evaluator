@@ -67,7 +67,8 @@ def _infer_subject_from_filename(name: str) -> str:
 
 def sync_all_notes_and_media_manifest(
     *,
-    max_new_pdfs: int = 80,
+    max_new_pdfs: int = 20,
+    max_pdf_mb: float = 20.0,
     update_cache: bool = True,
 ) -> Dict[str, Any]:
     """
@@ -96,9 +97,12 @@ def sync_all_notes_and_media_manifest(
     pdf_parsed_count = 0
 
     try:
-        import fitz  # PyMuPDF
+        import pymupdf as fitz  # PyMuPDF (>=1.24 無 deprecation warning)
     except ImportError:
-        fitz = None
+        try:
+            import fitz
+        except ImportError:
+            fitz = None
 
     for sdir in existing_dirs:
         for fp in sorted(sdir.rglob("*")):
@@ -107,18 +111,13 @@ def sync_all_notes_and_media_manifest(
             ext = fp.suffix.lower()
             if ext not in (_TEXT_EXTS | _IMAGE_EXTS | {".pdf"}):
                 continue
-            try:
-                fsha = _sha256_file(fp)
-            except OSError:
-                continue
-            if fsha in seen_sha_session:
-                skipped_dup += 1
-                continue
-            seen_sha_session.add(fsha)
-
             subj = _infer_subject_from_filename(fp.name)
             rel_path = str(fp)
-            size_mb = round(fp.stat().st_size / (1024 * 1024), 3)
+            try:
+                size_bytes = fp.stat().st_size
+            except OSError:
+                continue
+            size_mb = round(size_bytes / (1024 * 1024), 3)
 
             if ext in _IMAGE_EXTS:
                 unocr_items.append({
@@ -128,13 +127,37 @@ def sync_all_notes_and_media_manifest(
                     "kind": "image",
                     "pages": 1,
                     "size_mb": size_mb,
-                    "sha256": fsha,
+                    "sha256": "",
                     "ocr_status": "pending_ocr",
                 })
                 continue
 
-            if fsha in known_sha or fp.name in cache_obj:
+            # DriveFS 加速：已收錄檔名直接跳過全檔 SHA-256 讀取（避免數百 MB 重複拉取）
+            if fp.name in cache_obj:
+                skipped_dup += 1
                 continue
+
+            if ext == ".pdf" and size_mb > max_pdf_mb:
+                unocr_items.append({
+                    "filename": fp.name,
+                    "path": rel_path,
+                    "subject": subj,
+                    "kind": "pdf_large_deferred",
+                    "pages": 0,
+                    "size_mb": size_mb,
+                    "sha256": "",
+                    "ocr_status": "deferred_large_pdf",
+                })
+                continue
+
+            try:
+                fsha = _sha256_file(fp)
+            except OSError:
+                continue
+            if fsha in seen_sha_session or fsha in known_sha:
+                skipped_dup += 1
+                continue
+            seen_sha_session.add(fsha)
 
             if ext in _TEXT_EXTS:
                 try:
@@ -331,4 +354,3 @@ def collect_aux_corpus_summary() -> Dict[str, Any]:
     if cc_dir.exists():
         stats["constitutional_cases_files"] = sum(1 for f in cc_dir.glob("*.json"))
     return stats
-
