@@ -472,9 +472,10 @@ with st.sidebar:
 
 
 # ==============================================================================
-# 模組化功能模式分流路由 (12 Modes -> views/mode_*.py)
+# 模組化功能模式分流路由 (12 Modes -> views/mode_*.py, 強型別 AppContext 白名單注入)
 # ==============================================================================
-_ctx = dict(globals())
+from services.app_context import build_app_context as _build_app_context
+_ctx = _build_app_context(globals(), app_mode=str(app_mode or ""), drive_notes=globals().get("drive_notes"))
 
 if app_mode == MODE_HOME:
     from views.mode_home import render as _render_mode_home

@@ -270,28 +270,57 @@ def train_grpo_model(
     return {"status": "trained", "output_dir": output_dir}
 
 
+_CASE_NO_STRIP_RE = re.compile(
+    r"(?:最高法院|最高行政法院|憲法法庭|臺灣高等法院[^\s]{0,6})?\s*\d{2,3}\s*年度?[^\s，。]{1,8}字第\s*\d+\s*號(?:判決|裁定)?"
+)
+_RULING_LEAK_RE = re.compile(r"(?:上訴(?:應予)?(?:駁回|為有理由)|抗告駁回|原判決廢棄|發回更審|聲請駁回|訴訟費用由[^。]+負擔)")
+
+
+def _extract_de_leaked_fact(title: str, excerpt: str, holding: str) -> str:
+    """從裁判原文或案由抽取事實題幹，剝除判決案號與結論式主文，防止 RLVR Target Leakage。"""
+    src = str(excerpt or "").strip()
+    m_fact = re.search(r"(?:事實及理由|事實|案情|兩造不爭執事項|緣原告|原告主張|上訴人主張)([\s\S]{30,900})", src)
+    raw_fact = m_fact.group(1) if m_fact else src[:800]
+    if len(raw_fact.strip()) < 35:
+        raw_fact = f"關於「{str(title or '').strip()}」爭議：{str(holding or '')[:320]}"
+    raw_fact = _CASE_NO_STRIP_RE.sub("", raw_fact)
+    raw_fact = _RULING_LEAK_RE.sub("", raw_fact)
+    raw_fact = re.sub(r"(?:裁判案號|判決案號|要旨摘要|案號)[：:][^\n]{0,60}", "", raw_fact)
+    raw_fact = re.sub(r"\s+", " ", raw_fact).strip()
+    return raw_fact[:900]
+
+
 def build_grpo_dataset_from_local_dbs(
     out_jsonl: Optional[str | Path] = None,
     *,
+    eval_jsonl: Optional[str | Path] = None,
     max_ref_cases: int = 800,
     max_labeled_cases: int = 1200,
 ) -> Dict[str, Any]:
-    """整合 100 題黃金案例集＋官方具參考價值裁判＋實質標註判決，產出 `data/grpo_train_dataset.jsonl`。"""
+    """
+    嚴格切分 Train / Eval 產出無洩漏 GRPO 資料集：
+    - `GOLD_BAR_CASES` 獨立輸出至 `grpo_eval_gold.jsonl`，**嚴禁混入 `grpo_train_dataset.jsonl`**（內建防洩漏斷言）
+    - 訓練題幹一律剝除 `case_id` 與結論式 `holding_quote` 主文，防止 Target Leakage
+    """
     import sqlite3
     from config import DATA_DIR
     from benchmarks.tw_bar_issue_bench import GOLD_BAR_CASES
     from crawler_reference_judgments import get_statute_issue_db_path
 
     base_dir = Path(__file__).resolve().parent
-    target_out = Path(out_jsonl) if out_jsonl else (
-        Path(DATA_DIR) / "grpo_train_dataset.jsonl"
-        if Path(DATA_DIR).exists()
-        else base_dir / "data" / "grpo_train_dataset.jsonl"
-    )
+    data_root = Path(DATA_DIR) if Path(DATA_DIR).exists() else (base_dir / "data")
+    target_out = Path(out_jsonl) if out_jsonl else (data_root / "grpo_train_dataset.jsonl")
+    target_eval = Path(eval_jsonl) if eval_jsonl else (target_out.parent / "grpo_eval_gold.jsonl")
     target_out.parent.mkdir(parents=True, exist_ok=True)
+    target_eval.parent.mkdir(parents=True, exist_ok=True)
 
-    combined_cases: List[Dict[str, Any]] = list(GOLD_BAR_CASES)
-    seen_ids = {str(c.get("id") or "") for c in combined_cases}
+    # 1) 獨立輸出 Gold Eval 集（永不進入 Train）
+    eval_res = export_grpo_dataset(GOLD_BAR_CASES, target_eval)
+    gold_ids = {str(c.get("id") or "") for c in GOLD_BAR_CASES}
+    gold_facts = {re.sub(r"\s+", "", str(c.get("fact") or "")) for c in GOLD_BAR_CASES if c.get("fact")}
+
+    train_cases: List[Dict[str, Any]] = []
+    seen_ids: Set[str] = set()
 
     idx_db = get_statute_issue_db_path()
     if idx_db.exists():
@@ -301,20 +330,25 @@ def build_grpo_dataset_from_local_dbs(
             tbls = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
             if "reference_judgments" in tbls:
                 for row in conn.execute(
-                    "SELECT ref_id, case_no, title, official_holding, related_statutes FROM reference_judgments "
+                    "SELECT ref_id, case_no, title, official_holding, full_text_excerpt, related_statutes FROM reference_judgments "
                     "WHERE length(official_holding) >= 40 ORDER BY authority_tier DESC, case_date DESC LIMIT ?",
                     (int(max_ref_cases),),
                 ).fetchall():
                     rid = str(row["ref_id"])
-                    if rid in seen_ids:
+                    case_id_key = f"REF::{row['case_no']}"
+                    if rid in seen_ids or case_id_key in seen_ids or case_id_key in gold_ids:
+                        continue
+                    fact_clean = _extract_de_leaked_fact(row["title"], row["full_text_excerpt"], row["official_holding"])
+                    if len(fact_clean) < 35 or re.sub(r"\s+", "", fact_clean) in gold_facts:
                         continue
                     seen_ids.add(rid)
+                    seen_ids.add(case_id_key)
                     stats = json.loads(row["related_statutes"] or "[]")
-                    combined_cases.append(
+                    train_cases.append(
                         {
-                            "id": f"REF::{row['case_no']}",
+                            "id": case_id_key,
                             "subject": str(row["title"] or "官方具參考價值裁判")[:40],
-                            "fact": f"案由：{row['title'] or ''}\n實務案例事實與裁判核心：{str(row['official_holding'])[:900]}",
+                            "fact": f"案由：{str(row['title'] or '').strip()}\n案情事實：{fact_clean}",
                             "expected_issues": [str(row["title"] or "核心法律爭點")[:40]],
                             "expected_statutes": [str(s) for s in stats[:8]],
                             "expected_precedents": [str(row["case_no"])],
@@ -340,14 +374,19 @@ def build_grpo_dataset_from_local_dbs(
                     (int(max_labeled_cases),),
                 ).fetchall():
                     nk = str(row["norm_key"])
-                    if nk in seen_ids:
+                    lbl_id = f"LBL::{row['case_id']}"
+                    if nk in seen_ids or lbl_id in seen_ids or lbl_id in gold_ids:
+                        continue
+                    fact_clean = _extract_de_leaked_fact(row["subject"], "", row["holding_quote"])
+                    if len(fact_clean) < 35 or re.sub(r"\s+", "", fact_clean) in gold_facts:
                         continue
                     seen_ids.add(nk)
-                    combined_cases.append(
+                    seen_ids.add(lbl_id)
+                    train_cases.append(
                         {
-                            "id": f"LBL::{row['case_id']}",
+                            "id": lbl_id,
                             "subject": str(row["subject"] or "實務判決"),
-                            "fact": f"判決案號：{row['case_id']}\n要旨摘要：{row['holding_quote']}",
+                            "fact": f"實務爭點情境：{fact_clean}",
                             "expected_issues": [str(row["issue_title"] or row["canonical_statute"] or "實質爭點")],
                             "expected_statutes": [str(row["canonical_statute"])] if row["canonical_statute"] else [],
                             "expected_precedents": [str(row["case_id"])],
@@ -356,9 +395,17 @@ def build_grpo_dataset_from_local_dbs(
         finally:
             conn.close()
 
-    res = export_grpo_dataset(combined_cases, target_out)
-    res["gold_bar_cases"] = len(GOLD_BAR_CASES)
-    res["total_source_cases"] = len(combined_cases)
+    # 嚴格防洩漏斷言：Train 絕不含任何 Gold Benchmark ID 或相同題幹
+    train_ids = {str(c.get("id") or "") for c in train_cases}
+    leak_ids = train_ids & gold_ids
+    assert not leak_ids, f"GRPO Train/Eval leakage detected: {sorted(leak_ids)[:5]}"
+    assert all(str(c.get("id") or "") not in gold_ids for c in train_cases)
+
+    res = export_grpo_dataset(train_cases, target_out)
+    res["eval_path"] = str(target_eval)
+    res["eval_gold_cases"] = eval_res.get("exported", len(GOLD_BAR_CASES))
+    res["train_gold_overlap"] = len(leak_ids)
+    res["total_source_cases"] = len(train_cases)
     return res
 
 

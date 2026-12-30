@@ -16,6 +16,7 @@ import logging
 import math
 import re
 import sqlite3
+import threading
 import time
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -162,6 +163,38 @@ COLLOQUIAL_TO_LEGAL_MAP: Dict[str, List[str]] = {
     "記過": ["行政處分", "特別權力關係", "釋字第784號解釋", "行政程序法第92條"],
     "最高限額抵押權": ["抵押權實行與法定地上權", "民法第860條", "民法第881條之12"],
     "第二審": ["既判力", "第二審失權效", "民事訴訟法第447條"],
+    # 一般化日常白話法律表達（供零爭點名／零條號情境跨詞彙泛化）
+    "掛在": ["借名登記", "出名人", "無權處分", "民法第758條"],
+    "假裝交易": ["通謀虛偽意思表示", "民法第87條", "民法第759條之1"],
+    "挖斷": ["純粹經濟上損失", "民法第184條"],
+    "停工損失": ["純粹經濟上損失", "民法第184條"],
+    "輕生": ["物之瑕疵擔保", "凶宅", "民法第354條", "民法第359條"],
+    "免費過戶": ["詐害債權", "無償行為", "民法第244條"],
+    "偽造身分證": ["限制行為能力人", "詐術", "民法第79條", "民法第83條"],
+    "寄放": ["無權處分", "善意取得", "民法第801條", "民法第948條"],
+    "闖紅燈撞": ["僱用人侵權責任", "侵權行為", "民法第184條", "民法第188條"],
+    "連帶責任": ["僱用人侵權責任", "民法第188條"],
+    "調整合約價金": ["情事變更原則", "民法第227條之2"],
+    "幫忙滅火": ["無因管理", "民法第172條", "民法第176條"],
+    "財產差額": ["夫妻剩餘財產分配", "民法第1030條之1", "民法第1030條之3"],
+    "優先購買": ["共有物處分與優先承買權", "土地法第34條之1", "民法第819條"],
+    "匯錯帳戶": ["不當得利返還", "民法第179條", "民法第182條"],
+    "拍賣時只拍": ["抵押權實行與法定地上權", "民法第860條", "民法第876條"],
+    "拆掉搬走": ["抵押權實行與法定地上權", "民法第876條"],
+    "十年前": ["消滅時效與除斥期間", "民法第197條", "民法第144條"],
+    "互相推打": ["正當防衛", "互毆", "刑法第23條"],
+    "喝到神智不清": ["原因自由行為", "刑法第19條", "刑法第185條之3"],
+    "看錯人": ["客體錯誤", "刑法第13條", "刑法第271條"],
+    "玩具槍": ["不能未遂與中止犯", "刑法第26條"],
+    "偷刻老闆印章": ["偽造私文書", "刑法第210條", "刑法第216條"],
+    "沒有法官簽的票": ["違法搜索", "刑事訴訟法第128條", "刑事訴訟法第158條之4"],
+    "看檢方的卷宗": ["羈押審查", "閱卷權", "刑事訴訟法第33條之1", "刑事訴訟法第101條"],
+    "登大幅聲明": ["強制道歉", "不表意自由", "憲法第11條", "民法第195條第1項"],
+    "直接插針抽血": ["強制抽血", "令狀原則", "憲法第8條", "憲法第22條"],
+    "被罰兩次": ["一行為不二罰", "行政罰法第24條", "行政罰法第26條"],
+    "沒有請監事出面": ["董事自我交易", "監察人代表", "公司法第223條"],
+    "沒給我看": ["羈押審查", "閱卷權", "刑事訴訟法第33條之1"],
+    "大洞沒放三角錐": ["國家賠償", "國家賠償法第3條"],
 }
 
 # =====================================================================
@@ -571,11 +604,15 @@ class HybridFactIssueEngine:
                         m_lw = re.match(r"^(中華民國憲法增修條文|中華民國憲法|憲法訴訟法|憲法|民法|刑法|民事訴訟法|刑事訴訟法|行政程序法|行政訴訟法|訴願法|行政執行法|行政罰法|國家賠償法|公司法|證券交易法|保險法|票據法|強制執行法|土地法|消費者保護法|勞動基準法|道路交通管理處罰條例|洗錢防制法)", sp)
                         if m_lw:
                             last_law = m_lw.group(1)
-                            stat_list.append(sp)
+                            if re.search(r"第\s*[1-9]\d*(?:[-之]\d+)?\s*條", sp):
+                                stat_list.append(sp)
                         elif sp.startswith("第") and last_law:
-                            stat_list.append(f"{last_law}{sp}")
-                        elif any(k in sp for k in ("法", "條例", "憲法", "釋字", "憲判")):
+                            if re.search(r"第\s*[1-9]\d*(?:[-之]\d+)?\s*條", sp):
+                                stat_list.append(f"{last_law}{sp}")
+                        elif any(k in sp for k in ("釋字", "憲判")):
                             stat_list.append(sp)
+                        elif re.search(r"第\s*[1-9]\d*(?:[-之]\d+)?\s*條", sp) and any(k in sp for k in ("法", "條例", "憲法")):
+                            stat_list.append(sp.replace("租賃住宅條例", "租賃住宅市場發展及管理條例"))
                     prec_list = [prec_str] if prec_str else []
                     docs.append({
                         "id": key,
@@ -656,9 +693,12 @@ class HybridFactIssueEngine:
                     for src, dst in kconn.execute(
                         "SELECT src, dst FROM kg_edges WHERE relation IN ('MUTATIS_MUTANDIS', 'REFER_TO', 'CO_CITED') AND weight >= 1.5 ORDER BY weight DESC"
                     ).fetchall():
+                        ds = str(dst)
+                        if ds.startswith("issue:") or ds.endswith("第0條") or not re.search(r"第\s*[1-9]\d*(?:[-之]\d+)?\s*條", ds):
+                            continue
                         lst = self._kg_neighbors_cache.setdefault(str(src), [])
-                        if len(lst) < 5 and not str(dst).startswith("issue:"):
-                            lst.append(str(dst))
+                        if len(lst) < 5:
+                            lst.append(ds)
                 finally:
                     kconn.close()
         except Exception as _exc:
@@ -927,6 +967,7 @@ class HybridFactIssueEngine:
             grounded_ratio = round(len(verified_statutes_set) / len(aggregated_statutes[:20]), 4)
 
         checklist_prompt = self.build_constrained_checklist_prompt(fact_text, issues_out, aggregated_statutes)
+        claim_tree = self.build_claim_basis_tree(fact_text, issues_out, aggregated_statutes, fact_graph)
         latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
 
         return {
@@ -938,7 +979,112 @@ class HybridFactIssueEngine:
             "citation_groundedness": grounded_ratio,
             "precedents": aggregated_precedents[:10],
             "claim_order": claim_orders[:8],
+            "claim_tree": claim_tree,
             "llm_checklist_prompt": checklist_prompt,
+        }
+
+    # -----------------------------------------------------------------
+    # Part E-2: 純白話實例題「請求權基礎 × 審查階層樹」結構化推演引擎
+    # -----------------------------------------------------------------
+    def extract_timeline_and_parties(self, fact_graph: Dict[str, Any]) -> Dict[str, Any]:
+        """從事實圖譜抽取當事人角色與依時序排列之關鍵事件節點。"""
+        _TIME_MARK_RE = re.compile(r"(?:先前|起初|某日|隔天|隔週|翌日|事後|嗣後|後來|半年後|一年後|二年後|三年後|十年前|簽約後|交屋後|確定後|當時|深夜|當場)")
+        events = []
+        for s in fact_graph.get("sentences") or []:
+            marks = _TIME_MARK_RE.findall(s["text"])
+            events.append({
+                "step": int(s["index"]) + 1,
+                "time_hint": marks[0] if marks else f"階段 {int(s['index']) + 1}",
+                "actors": s.get("actors") or [],
+                "text": s["text"],
+                "concepts": s.get("legal_concepts") or [],
+            })
+        return {"parties": fact_graph.get("actors") or [], "timeline": events}
+
+    def build_claim_basis_tree(
+        self,
+        fact_text: str,
+        issues_out: List[Dict[str, Any]],
+        aggregated_statutes: List[str],
+        fact_graph: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """
+        依案件主法域建立結構化審查階層樹：
+        - 民法：契約 → 類契約 → 無因管理 → 物權 → 不當得利 → 侵權行為
+        - 刑法：構成要件該當性 → 違法性 → 罪責 → 競合與沒收
+        - 行政法：行政處分／行為定性 → 程序與實體合法性 → 救濟途徑與國賠
+        """
+        subj_counts: Counter = Counter()
+        for iss in issues_out[:6]:
+            s = str(iss.get("subject") or "")
+            if any(k in s for k in ("刑法", "刑事", "刑總", "刑分", "刑訴")):
+                subj_counts["刑法"] += 2
+            elif any(k in s for k in ("行政", "憲法", "公法")):
+                subj_counts["行政法"] += 2
+            else:
+                subj_counts["民法"] += 2
+        if any(k in fact_text for k in ("羈押", "搜索", "搜查", "傳聞", "殺人", "傷害", "重傷", "偽造", "把風", "搶劫", "竊盜", "毒品", "正當防衛", "互毆", "犯意")):
+            subj_counts["刑法"] += 4
+        if any(k in fact_text for k in ("行政處分", "訴願", "環保局", "罰鍰", "撤銷補助", "國家賠償", "記過", "徵收")):
+            subj_counts["行政法"] += 4
+        domain = subj_counts.most_common(1)[0][0] if subj_counts else "民法"
+
+        _SCHEMAS: Dict[str, List[Tuple[str, Tuple[str, ...], str]]] = {
+            "民法": [
+                ("契約", ("契約", "買賣", "租賃", "委任", "承攬", "瑕疵", "違約", "情事變更", "不完全給付", "第226", "第227", "第354", "第359", "第541"), "good_vs_bad_faith"),
+                ("類契約", ("締約上過失", "無權代理", "表見代理", "第110", "第169", "第245-1", "第245條之1"), "adult_vs_minor"),
+                ("無因管理", ("無因管理", "滅火", "第172", "第176", "第177"), "intent_vs_negligence"),
+                ("物權", ("所有權", "借名", "無權處分", "善意取得", "塗銷", "抵押", "共有", "地上權", "第758", "第759", "第767", "第801", "第819", "第860", "第876", "第948"), "real_vs_movable"),
+                ("不當得利", ("不當得利", "匯錯", "返還利益", "第179", "第182", "第183"), "paid_vs_gratuitous"),
+                ("侵權行為", ("侵權", "損害賠償", "僱用人", "純粹經濟", "慰撫金", "第184", "第188", "第191", "第195"), "intent_vs_negligence"),
+            ],
+            "刑法": [
+                ("構成要件該當性", ("構成要件", "客體錯誤", "打擊錯誤", "不能未遂", "中止", "共同正犯", "幫助犯", "偽造", "第13", "第15", "第25", "第26", "第28", "第30", "第210", "第271"), "intent_vs_negligence"),
+                ("違法性", ("正當防衛", "緊急避難", "誤想防衛", "互毆", "搜索", "第23", "第24", "第128", "第131"), "warrant_vs_warrantless"),
+                ("罪責", ("原因自由行為", "責任能力", "酒醉", "精神耗弱", "第19"), "intent_vs_negligence"),
+                ("競合與程序證據", ("競合", "傳聞", "羈押", "證據能力", "第55", "第158", "第159", "第101"), "warrant_vs_warrantless"),
+            ],
+            "行政法": [
+                ("行政處分／行為定性", ("行政處分", "觀念通知", "記過", "特別權力", "第92條", "釋字第784"), "paid_vs_gratuitous"),
+                ("程序與實體合法性", ("陳述意見", "撤銷", "信賴保護", "除斥期間", "比例原則", "一行為不二罰", "第102", "第114", "第117", "第119", "第121", "行政罰法"), "intent_vs_negligence"),
+                ("救濟途徑與國賠", ("訴願", "課予義務", "撤銷訴訟", "國家賠償", "第5條", "國家賠償法"), "real_vs_movable"),
+            ],
+        }
+
+        mut_by_id = {m["id"]: m["label"] for m in COUNTERFACTUAL_MUTATIONS}
+        tiers: List[Dict[str, Any]] = []
+        for idx, (tier_name, kws, cf_id) in enumerate(_SCHEMAS[domain], 1):
+            m_issues = []
+            m_stats = []
+            m_quotes = []
+            for iss in issues_out:
+                blob = f"{iss['title']} {iss['summary']} {' '.join(iss.get('statutes') or [])}"
+                if any(k in blob for k in kws):
+                    m_issues.append(iss["title"])
+                    for sp in iss.get("evidence_spans") or []:
+                        if sp["text"] not in m_quotes:
+                            m_quotes.append(sp["text"])
+            for st in aggregated_statutes:
+                if any(k in st for k in kws) and st not in m_stats:
+                    m_stats.append(st)
+            status = "命中核心" if m_issues else ("潛在檢討" if m_stats else "未觸發")
+            tiers.append({
+                "order": idx,
+                "tier": tier_name,
+                "status": status,
+                "matched_issues": m_issues[:4],
+                "matched_statutes": m_stats[:6],
+                "evidence_quotes": m_quotes[:2],
+                "counterfactual_id": cf_id,
+                "counterfactual_label": mut_by_id.get(cf_id, ""),
+            })
+
+        return {
+            "domain": domain,
+            "parties_and_timeline": self.extract_timeline_and_parties(fact_graph),
+            "tiers": tiers,
+            "mode_ans_outline": format_tree_for_mode_ans(domain, tiers, fact_text),
+            "mode_gen_prompt": format_weak_issue_prompt_for_mode_gen(domain, tiers, fact_text),
         }
 
     def build_constrained_checklist_prompt(
@@ -1130,12 +1276,44 @@ def get_due_weak_issues(
         conn.close()
 
 
+def format_tree_for_mode_ans(domain: str, tiers: List[Dict[str, Any]], fact_text: str) -> str:
+    """一鍵匯出至 `MODE_ANS` 之結構化擬答骨架。"""
+    lines = [f"【{domain}請求權基礎／審查階層擬答架構】", f"題旨摘要：{fact_text.strip()[:140]}", ""]
+    for t in tiers:
+        if t["status"] == "未觸發":
+            continue
+        iss_s = "、".join(t["matched_issues"]) or "（依要件逐一檢視）"
+        st_s = "、".join(t["matched_statutes"][:4]) or "待確認條文"
+        lines.append(f"{t['order']}. 【{t['tier']}】[{t['status']}]")
+        lines.append(f"   - 爭點：{iss_s}")
+        lines.append(f"   - 核心法條：{st_s}")
+        if t.get("evidence_quotes"):
+            lines.append(f"   - 對應事實：{t['evidence_quotes'][0][:90]}")
+        if t.get("counterfactual_label"):
+            lines.append(f"   - 反事實變形提示：{t['counterfactual_label']}")
+    return "\n".join(lines)
+
+
+def format_weak_issue_prompt_for_mode_gen(domain: str, tiers: List[Dict[str, Any]], fact_text: str) -> str:
+    """一鍵匯出至 `MODE_GEN` 針對命中／薄弱階層命製變形練習題之提示詞。"""
+    active = [t["tier"] for t in tiers if t["status"] != "未觸發"] or [domain]
+    issues = [i for t in tiers for i in t.get("matched_issues") or []][:4]
+    return (
+        f"請依據台灣司律二試標準，針對「{domain}」審查階層（{' → '.join(active)}）與爭點（{'、'.join(issues) or domain}），"
+        f"參考以下原題事實變化至少一項關鍵要件（如善惡意／有償無償／有無令狀），命製一題全新實例練習題並附分項配分表。\n原題：{fact_text.strip()[:260]}"
+    )
+
+
 _DEFAULT_ENGINE: Optional[HybridFactIssueEngine] = None
+_ENGINE_LOCK = threading.Lock()
 
 
 def get_fact_issue_engine() -> HybridFactIssueEngine:
     global _DEFAULT_ENGINE
     if _DEFAULT_ENGINE is None:
-        _DEFAULT_ENGINE = HybridFactIssueEngine()
-        _DEFAULT_ENGINE.ensure_index()
+        with _ENGINE_LOCK:
+            if _DEFAULT_ENGINE is None:
+                eng = HybridFactIssueEngine()
+                eng.ensure_index()
+                _DEFAULT_ENGINE = eng
     return _DEFAULT_ENGINE

@@ -269,6 +269,18 @@
       if (claims.length) {
         html += `<div style="margin-bottom:8px;padding:6px 8px;background:#eff6ff;border-radius:6px;font-size:0.82rem;"><strong>⛓️ 請求權審查順序：</strong>${claims.map(c => escapeHtml(c)).join(" ➔ ")}</div>`;
       }
+      const ctree = lastResult.claim_tree || {};
+      if (ctree.tiers && ctree.tiers.length) {
+        html += `<details class="issue-card" open><summary>🏛️ ${escapeHtml(ctree.domain || "")} 請求權基礎／審查階層樹</summary>` +
+          ctree.tiers.map(t => {
+            const cls = t.status === "命中核心" ? "ref" : (t.status === "潛在檢討" ? "note" : "");
+            return `<div style="padding:4px 6px;border-bottom:1px dashed #e2e8f0;font-size:0.82rem;">
+              <b>${t.order}. ${escapeHtml(t.tier)}</b> <span class="chip ${cls}">${escapeHtml(t.status)}</span>
+              ${t.matched_statutes && t.matched_statutes.length ? `<div style="color:#475569;">法條：${escapeHtml(t.matched_statutes.slice(0,4).join("、"))}</div>` : ""}
+              ${t.counterfactual_label ? `<div style="color:#92400e;">變形敏感度：${escapeHtml(t.counterfactual_label)}</div>` : ""}
+            </div>`;
+          }).join("") + `</details>`;
+      }
       issues.forEach((iss, i) => {
         const stats = (iss.statutes || []).map(st =>
           `<span class="chip" onclick="event.stopPropagation();loadStatute('${escapeHtml(st)}')">📜 ${escapeHtml(st)}</span>`
@@ -313,6 +325,18 @@
         <div style="font-weight:700;margin-bottom:4px;">📜 ${escapeHtml(b.canonical_statute)}</div>
         <div style="font-size:0.88rem;line-height:1.55;white-space:pre-wrap;">${escapeHtml(b.article_text || "（現行六法條文載入中或尚無內文）")}</div>
       </div>`;
+      const evo = b.evolution_timeline || {};
+      if (evo.total_cases > 0) {
+        const warnHtml = evo.has_outdated_risk
+          ? `<div style="background:#fef2f2;color:#991b1b;padding:5px 8px;border-radius:4px;margin-top:4px;font-size:0.8rem;font-weight:600;">${escapeHtml(evo.warning_badge || "⚠️ 已有較新統一見解／請核對最新大法庭")}（${(evo.warnings||[]).length} 筆舊見解）</div>`
+          : "";
+        const unif = (evo.unification_nodes && evo.unification_nodes[0]) ? evo.unification_nodes[0].case_no : "尚無";
+        html += `<div style="border:1px solid #cbd5e1;border-left:4px solid #2563eb;border-radius:6px;padding:8px 10px;margin-bottom:10px;background:#f8fafc;font-size:0.82rem;">
+          <strong>📈 實務見解演變譜系（${evo.total_cases} 篇）</strong><br>
+          開創：<b>${escapeHtml((evo.origin && evo.origin.case_no) || "-")}</b> → 統一節點：<b>${escapeHtml(unif)}</b> → 最新：<b>${escapeHtml((evo.latest && evo.latest.case_no) || "-")}</b>
+          ${warnHtml}
+        </div>`;
+      }
 
       const issues = b.issues || [];
       if (!issues.length) {

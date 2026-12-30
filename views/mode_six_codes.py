@@ -937,6 +937,26 @@ def render(ctx: Dict[str, Any]) -> None:
                         st.markdown(st.session_state[ai_cache_key])
                 with tab_fused_issues:
                     st.markdown(f"#### 🌟 【{lname} {ano_disp}】筆記融合爭點 × 三代表實務精選")
+                    try:
+                        from jurisprudence_evolution import get_statute_evolution_report
+                        _evo = get_statute_evolution_report(lname, clean_ano_num, max_records=40)
+                        if _evo.get("total_cases", 0) > 0:
+                            if _evo.get("has_outdated_risk"):
+                                st.warning(
+                                    f"{_evo.get('warning_badge')} — 偵測到 **{len(_evo.get('warnings') or [])}** 筆早期見解已有較新大法庭／決議／憲判節點"
+                                )
+                            _unifs = _evo.get("unification_nodes") or []
+                            _div_c = {k: len(v) for k, v in (_evo.get("divergence_clusters") or {}).items() if v}
+                            with st.container(border=True):
+                                st.caption(
+                                    f"📈 **實務見解演變譜系**（共 {_evo['total_cases']} 篇）｜"
+                                    f"開創：`{(_evo.get('origin') or {}).get('case_no') or '-'}` → "
+                                    f"分歧分群：{('、'.join(f'{k} {v}' for k, v in _div_c.items()) or '單一主軸')} → "
+                                    f"統一節點：`{(_unifs[0].get('case_no') if _unifs else '尚無')}` → "
+                                    f"最新：`{(_evo.get('latest') or {}).get('case_no') or '-'}`"
+                                )
+                    except Exception as _evo_exc:
+                        logger.debug("six_codes evolution skipped: %s", _evo_exc)
                     fi_c1, fi_c2, fi_c3 = st.columns([2.2, 1.0, 1.0])
                     with fi_c1:
                         fi_kw = st.text_input("關鍵字／白話詞篩選爭點：", value="", key=f"six_fi_kw_{idx}")

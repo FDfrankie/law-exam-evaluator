@@ -17,6 +17,7 @@ Antigravity、Gemini CLI 與外部 LLM 直接調用台灣司律備考與百萬�
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import re
@@ -29,19 +30,20 @@ BASE_DIR = Path(__file__).resolve().parent
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
-from config import DATA_DIR, JUDICIAL_1M_DIR
-from crawler_reference_judgments import (
-    extract_related_statutes,
-    get_statute_issue_db_path,
-    normalize_article_no,
-    normalize_case_key,
-    normalize_law_name,
-    open_issue_index_db,
-)
-from legal_issue_labeller import (
-    get_statute_fused_issues_and_reps,
-    search_fused_issues_and_judgments,
-)
+with contextlib.redirect_stdout(sys.stderr):
+    from config import DATA_DIR, JUDICIAL_1M_DIR
+    from crawler_reference_judgments import (
+        extract_related_statutes,
+        get_statute_issue_db_path,
+        normalize_article_no,
+        normalize_case_key,
+        normalize_law_name,
+        open_issue_index_db,
+    )
+    from legal_issue_labeller import (
+        get_statute_fused_issues_and_reps,
+        search_fused_issues_and_judgments,
+    )
 
 logger = logging.getLogger(__name__)
 
@@ -259,6 +261,11 @@ def tool_get_issues_for_statute(
         only_reference_worthy=bool(only_reference_worthy),
         extra_limit=max(1, min(int(extra_limit or 20), 50)),
     )
+    try:
+        from jurisprudence_evolution import get_statute_evolution_report
+        res["evolution_timeline"] = get_statute_evolution_report(lw, ano)
+    except Exception as exc:
+        logger.debug("evolution timeline skipped: %s", exc)
     res["law_name"] = lw
     res["article_no"] = ano
     res["article_text"] = article_text
@@ -438,7 +445,9 @@ def dispatch_mcp_request(req: Dict[str, Any]) -> Optional[Dict[str, Any]]:
                 "error": {"code": -32601, "message": f"Unknown tool: {tname}"},
             }
         try:
-            payload = TOOL_REGISTRY[tname]["handler"](**targs)
+            # 全程保護 stdout 僅輸出純淨 JSON-RPC 2.0，防止底層套件 print/warning 污染協定流
+            with contextlib.redirect_stdout(sys.stderr):
+                payload = TOOL_REGISTRY[tname]["handler"](**targs)
             return {
                 "jsonrpc": "2.0",
                 "id": req_id,

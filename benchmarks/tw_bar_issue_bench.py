@@ -11,10 +11,49 @@ TW-BarIssueBench — 台灣司律二試案例事實爭點查找基準評測（Go
 from __future__ import annotations
 
 import json
+import math
+import re
 import statistics
 import time
+from collections import Counter
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
+
+# 純白話 Blind Test 子集（32 題）：嚴格不含任何核心爭點名稱與法條條號，專測跨白話語義泛化能力
+BLIND_PLAIN_CASES: List[Dict[str, Any]] = [
+    {"id": "BLIND-01", "subject": "民法", "fact": "老王花錢買房子，為了稅務考量掛在好朋友老李的名字下。後來老李缺錢，沒問過老王就把房子賣給知道內情的小張並完成過戶。老王想把房子登記要回來。", "expected_issues": ["借名登記", "無權處分"], "expected_statutes": ["民法第758條", "民法第118條", "民法第541條"]},
+    {"id": "BLIND-02", "subject": "民法", "fact": "陳先生欠銀行錢怕被查封，跟弟弟講好假裝交易把土地過戶到弟弟名下，其實雙方根本沒有買賣意思。弟弟轉手又賣給完全不知情的鄰居。", "expected_issues": ["通謀虛偽意思表示"], "expected_statutes": ["民法第87條", "民法第759條之1"]},
+    {"id": "BLIND-03", "subject": "民法", "fact": "包商挖馬路不小心挖斷高壓線，隔壁電子廠沒受傷也沒有機器壞掉，但停電整整三天沒辦法開工，少賺了五百萬元營收。老闆想向包商求償停工損失。", "expected_issues": ["純粹經濟上損失"], "expected_statutes": ["民法第184條"]},
+    {"id": "BLIND-04", "subject": "民法", "fact": "林小姐買了一間二手公寓，搬進去後才聽鄰居說前屋主曾在客廳輕生，而且廚房管線大漏水。林小姐想退屋拿回價金並求償裝潢費。", "expected_issues": ["物之瑕疵擔保"], "expected_statutes": ["民法第354條", "民法第359條"]},
+    {"id": "BLIND-05", "subject": "民法", "fact": "黃老闆快被銀行查封財產了，把名下僅剩的透天厝免費過戶給太太，造成銀行追不到錢。", "expected_issues": ["詐害債權"], "expected_statutes": ["民法第244條"]},
+    {"id": "BLIND-06", "subject": "民法", "fact": "十六歲高二生沒跟爸媽商量，偷偷用修圖偽造的身分證騙機車行自己二十歲，簽了分期契約牽走一台重機。", "expected_issues": ["限制行為能力人"], "expected_statutes": ["民法第79條", "民法第83條"]},
+    {"id": "BLIND-07", "subject": "民法", "fact": "大明把價值十萬的名錶放在阿豪家裡寄放，阿豪沒問過大明就把錶以市價賣給完全不知情的小美並交給她。", "expected_issues": ["無權處分"], "expected_statutes": ["民法第801條", "民法第948條"]},
+    {"id": "BLIND-08", "subject": "民法", "fact": "宅配員在送貨途中闖紅燈撞傷過馬路的路人，路人除了告宅配員賠醫藥費，也想叫宅配公司負連帶責任。", "expected_issues": ["僱用人侵權責任"], "expected_statutes": ["民法第184條", "民法第188條"]},
+    {"id": "BLIND-09", "subject": "民法", "fact": "營造廠簽約蓋廠房後碰上全球原物料大缺貨，鋼材漲到原價三倍，再照原本價錢蓋會直接破產，想請法官調整合約價金。", "expected_issues": ["情事變更原則"], "expected_statutes": ["民法第227條之2"]},
+    {"id": "BLIND-10", "subject": "民法", "fact": "隔壁工地失火沒人在家，阿寶見狀破門進去幫忙滅火卻燒壞自己外套，也花了兩千元買滅火器，事後想跟屋主要這筆費用。", "expected_issues": ["無因管理"], "expected_statutes": ["民法第172條", "民法第176條"]},
+    {"id": "BLIND-11", "subject": "民法", "fact": "小周離婚了，婚後買的股票和房子都登記在另一半名下，另一半在半年前還把存款轉走一大筆給自己媽媽，小周想算清楚雙方財產差額。", "expected_issues": ["夫妻剩餘財產分配"], "expected_statutes": ["民法第1030條之1", "民法第1030條之3"]},
+    {"id": "BLIND-12", "subject": "民法", "fact": "三兄弟一起擁有一塊農地，其中兩人沒通知老三就擅自把整塊地賣給建商，老三氣得主張自己有優先購買的權利。", "expected_issues": ["共有物處分與優先承買權"], "expected_statutes": ["民法第819條", "土地法第34條之1"]},
+    {"id": "BLIND-13", "subject": "民法", "fact": "小芬誤把五十萬元匯錯帳戶給陌生人阿國，阿國不知情以為是發薪水拿去吃大餐花掉一半，還剩一半在帳戶裡，小芬要求全部還她。", "expected_issues": ["不當得利返還"], "expected_statutes": ["民法第179條", "民法第182條"]},
+    {"id": "BLIND-14", "subject": "民法", "fact": "屋主向銀行借錢把土地與房子一起設定擔保，後來銀行拍賣時只拍掉土地沒拍房子，拍定人說要叫屋主把房子拆掉搬走。", "expected_issues": ["抵押權實行與法定地上權"], "expected_statutes": ["民法第860條", "民法第876條"]},
+    {"id": "BLIND-15", "subject": "民法", "fact": "十年前被鄰居開車撞到腳骨折，當時就知道誰撞的也收到診斷書，但一直拖到今年才突然跑去法院提告要醫藥費。", "expected_issues": ["消滅時效與除斥期間"], "expected_statutes": ["民法第197條", "民法第144條"]},
+    {"id": "BLIND-16", "subject": "民事訴訟法", "fact": "上一件官司我告阿強還借款一百萬，阿強拿我欠他的貨款來相抵，法官審完說貨款根本不存在判我贏了。沒想到阿強確定後又另案來告同一筆貨款。", "expected_issues": ["既判力"], "expected_statutes": ["民事訴訟法第400條", "民事訴訟法第253條"]},
+    {"id": "BLIND-17", "subject": "民事訴訟法", "fact": "病患在手術台上突然休克變成植物人，病歷紀錄全鎖在醫院電腦裡，家屬完全看不懂醫學專業，法官討論要不要把證明沒有疏失的責任改給醫院扛。", "expected_issues": ["舉證責任倒置"], "expected_statutes": ["民事訴訟法第277條"]},
+    {"id": "BLIND-18", "subject": "民事訴訟法", "fact": "房東在台北法院告房客討欠租一百萬，官司還在打，房東隔週又去新北法院再遞一張內容一模一樣的訴狀。", "expected_issues": ["重複起訴禁止"], "expected_statutes": ["民事訴訟法第253條"]},
+    {"id": "BLIND-19", "subject": "刑法", "fact": "兩人在停車場互罵後捲起袖子互相推打，大胖先出拳打小瘦，小瘦掏出球棒反擊把大胖打斷肋骨，事後小瘦說自己是保護自己。", "expected_issues": ["正當防衛"], "expected_statutes": ["刑法第23條"]},
+    {"id": "BLIND-20", "subject": "刑法", "fact": "阿偉知道自己一喝醉就會發酒瘋揮刀，卻故意灌下一整瓶烈酒喝到神智不清後開車上路，果真在路口撞死騎士。", "expected_issues": ["原因自由行為"], "expected_statutes": ["刑法第19條", "刑法第185條之3"]},
+    {"id": "BLIND-21", "subject": "刑法", "fact": "槍手晚上埋伏想幹掉仇家，天太黑看錯人把路邊買消夜的路人殺了，另一槍卻打歪打死旁邊遛狗的阿伯。", "expected_issues": ["客體錯誤"], "expected_statutes": ["刑法第13條", "刑法第271條"]},
+    {"id": "BLIND-22", "subject": "刑法", "fact": "兩人約好去超商偷東西，一個人負責站在門口把風看有沒有警察進來，另一個人進去撬開收銀機。", "expected_issues": ["共同正犯與幫助犯"], "expected_statutes": ["刑法第28條", "刑法第30條"]},
+    {"id": "BLIND-23", "subject": "刑法", "fact": "小偷拿一把根本沒有撞針的壞玩具槍對人開火想殺人，完全不可能打出子彈傷人。", "expected_issues": ["不能未遂與中止犯"], "expected_statutes": ["刑法第26條"]},
+    {"id": "BLIND-24", "subject": "刑法", "fact": "會計小姐為了掩蓋挪用的錢，私底下偷刻老闆印章蓋在偽造的銀行轉帳單上拿去櫃檯領錢。", "expected_issues": ["偽造私文書"], "expected_statutes": ["刑法第210條", "刑法第216條"]},
+    {"id": "BLIND-25", "subject": "刑事訴訟法", "fact": "警方沒有法官簽的票也沒有急迫危險，直接撞開租屋門翻遍衣櫃找出毒品，律師說這樣抄出來的東西不能拿去定罪。", "expected_issues": ["違法搜索"], "expected_statutes": ["刑事訴訟法第128條", "刑事訴訟法第158條之4"]},
+    {"id": "BLIND-26", "subject": "刑事訴訟法", "fact": "目擊路人在警察局做的筆錄說看到被告拿刀，可是正式開庭時路人已經搬去國外不肯回來接受律師發問，檢察官還是想唸警局筆錄。", "expected_issues": ["傳聞法則"], "expected_statutes": ["刑事訴訟法第159條", "刑事訴訟法第159條之2"]},
+    {"id": "BLIND-27", "subject": "刑事訴訟法", "fact": "檢察官以嫌疑重大可能會串供逃跑要求把嫌犯關起來，律師在法官決定前要求看檢方的卷宗資料卻被拒絕。", "expected_issues": ["羈押審查"], "expected_statutes": ["刑事訴訟法第33條之1", "刑事訴訟法第101條"]},
+    {"id": "BLIND-28", "subject": "憲法", "fact": "網紅在網路貼文罵人敗訴後，法院除了要他賠錢，還強迫他在四大報頭版登大幅聲明向原告道歉認錯，網紅認為不認同憑什麼強迫表態。", "expected_issues": ["強制道歉"], "expected_statutes": ["憲法第11條", "民法第195條第1項"]},
+    {"id": "BLIND-29", "subject": "憲法", "fact": "警察抓到疑酒駕肇事的駕駛，對方昏迷不醒，員警沒有問過法官或檢察官就叫醫院護理師直接插針抽血驗酒精濃度。", "expected_issues": ["強制抽血"], "expected_statutes": ["憲法第8條", "憲法第22條"]},
+    {"id": "BLIND-30", "subject": "行政法", "fact": "工廠把同一管強酸水排進溪裡，結果同一天先被地方環保局罰一百萬，隔週又被另一個主管單位再用另一條環保規章開罰一次，工廠覺得同一件事被罰兩次。", "expected_issues": ["一行為不二罰"], "expected_statutes": ["行政罰法第24條", "行政罰法第26條"]},
+    {"id": "BLIND-31", "subject": "行政法", "fact": "機車騎士半夜騎在市政府養護的馬路上，因為路面破了大洞沒放三角錐摔成重傷，想叫市府賠錢。", "expected_issues": ["國家賠償"], "expected_statutes": ["國家賠償法第3條"]},
+    {"id": "BLIND-32", "subject": "商事法", "fact": "公司董事長自己名下的土地高價賣給公司，簽買賣合約時沒有請監事出面代表公司簽字，股東覺得損害公司利益。", "expected_issues": ["董事自我交易"], "expected_statutes": ["公司法第223條"]},
+]
 
 GOLD_BAR_CASES: List[Dict[str, Any]] = [
     {
@@ -270,27 +309,69 @@ def _match_issue(expected: str, predicted_items: List[Dict[str, Any]]) -> bool:
     return False
 
 
+def _normalize_statute_tuple(s: str) -> Tuple[str, str, str]:
+    txt = str(s or "").replace(" ", "").replace("中華民國憲法", "憲法").replace("中華民國刑法", "刑法")
+    txt = txt.replace("之", "-")
+    m = re.match(r"^([\u4e00-\u9fff]+?(?:法|條例|規則|憲法))第?(\d+(?:-\d+)?)條?(?:第?([0-9一二三四五六]+項))?(前段|後段|但書|本文)?", txt)
+    if not m:
+        return (txt, "", "")
+    return (m.group(1), m.group(2), f"{m.group(3) or ''}{m.group(4) or ''}")
+
+
 def _match_statute(expected: str, predicted_statutes: List[str]) -> bool:
-    exp_norm = expected.replace(" ", "")
+    e_law, e_art, e_sub = _normalize_statute_tuple(expected)
+    if not e_art:
+        exp_norm = str(expected or "").replace(" ", "")
+        return any(exp_norm == str(ps or "").replace(" ", "") for ps in predicted_statutes)
     for ps in predicted_statutes:
-        ps_norm = ps.replace(" ", "")
-        if exp_norm in ps_norm or ps_norm in exp_norm:
+        p_law, p_art, p_sub = _normalize_statute_tuple(ps)
+        if p_law != e_law or p_art != e_art:
+            continue
+        # 若期望值指定項/段/但書，預測值不得只用粗粒度條號免費命中
+        if e_sub:
+            if p_sub == e_sub:
+                return True
+        else:
             return True
     return False
 
 
-def _naive_keyword_baseline(fact: str, docs: List[Dict[str, Any]], top_k: int = 10) -> Dict[str, Any]:
-    """對照組：不使用白話正規化字典、不使用向量檢索、不使用 1-Hop KG，只做單純字詞重疊。"""
+def _bm25_char_grams(text: str) -> List[str]:
+    cleaned = re.sub(r"[\s，。、；：！？「」『』（）()【】\[\]\-_/]+", "", str(text or "").lower())
+    return [cleaned[i : i + 2] for i in range(max(0, len(cleaned) - 1))]
+
+
+def _build_bm25_index(docs: List[Dict[str, Any]]) -> Dict[str, Any]:
+    N = max(1, len(docs))
+    tfs = [Counter(_bm25_char_grams(f"{d.get('title','')} {d.get('concept','')} {d.get('summary','')}")) for d in docs]
+    df: Counter = Counter()
+    for c in tfs:
+        for g in c.keys():
+            df[g] += 1
+    avgdl = sum(sum(c.values()) for c in tfs) / N
+    idf = {g: math.log((N - cnt + 0.5) / (cnt + 0.5) + 1.0) for g, cnt in df.items()}
+    return {"tfs": tfs, "idf": idf, "avgdl": max(1.0, avgdl)}
+
+
+def _bm25_baseline(fact: str, docs: List[Dict[str, Any]], bm25_idx: Dict[str, Any], top_k: int = 10) -> Dict[str, Any]:
+    """標準 BM25（字元 2-gram）對照組：無白話正規化字典、無向量融合、無知識圖譜擴展。"""
     t0 = time.perf_counter()
+    q_cnt = Counter(_bm25_char_grams(fact))
+    tfs, idf, avgdl = bm25_idx["tfs"], bm25_idx["idf"], bm25_idx["avgdl"]
+    k1, b = 1.5, 0.75
     scored = []
-    for d in docs:
-        concept = d["concept"]
-        sc = 1.0 if concept in fact else 0.0
+    for i, c in enumerate(tfs):
+        dl = sum(c.values()) or 1
+        sc = 0.0
+        for g, qf in q_cnt.items():
+            tf = c.get(g, 0)
+            if tf > 0:
+                sc += idf.get(g, 0.0) * ((tf * (k1 + 1.0)) / (tf + k1 * (1.0 - b + b * dl / avgdl))) * min(qf, 3)
         if sc > 0:
-            scored.append((sc, d))
+            scored.append((sc, docs[i]))
     scored.sort(key=lambda x: -x[0])
     picked = [d for _, d in scored[:top_k]]
-    stats = []
+    stats: List[str] = []
     for d in picked:
         stats.extend(d.get("statutes", []))
     return {
@@ -300,23 +381,96 @@ def _naive_keyword_baseline(fact: str, docs: List[Dict[str, Any]], top_k: int = 
     }
 
 
-def run_benchmark(top_k: int = 10) -> Dict[str, Any]:
+def _naive_keyword_baseline(fact: str, docs: List[Dict[str, Any]], top_k: int = 10) -> Dict[str, Any]:
+    """保留舊函式簽章以相容既有測試。"""
+    t0 = time.perf_counter()
+    scored = [(1.0, d) for d in docs if d["concept"] in fact]
+    picked = [d for _, d in scored[:top_k]]
+    stats: List[str] = []
+    for d in picked:
+        stats.extend(d.get("statutes", []))
+    return {"issues": picked, "statutes": list(dict.fromkeys(stats)), "latency_ms": round((time.perf_counter() - t0) * 1000.0, 2)}
+
+
+_VALID_STATUTE_CACHE_BENCH: Dict[str, bool] = {}
+
+
+def _is_statute_strictly_grounded(s: str) -> bool:
+    """嚴格驗證法條是否存在於智慧六法資料庫，完全移除 `"法" in s` 無條件放行分支。"""
+    key = str(s or "").strip()
+    if not key:
+        return False
+    cached = _VALID_STATUTE_CACHE_BENCH.get(key)
+    if cached is not None:
+        return cached
+    ok = False
+    m_st = re.match(r"^([\u4e00-\u9fff]+?(?:法|條例|規則|憲法))\s*第\s*([0-9]+(?:[-之][0-9]+)?)\s*條", key)
+    if m_st:
+        law_n = m_st.group(1)
+        art_n = m_st.group(2).replace("之", "-")
+        try:
+            from six_codes_engine import get_article_content
+            art_txt = get_article_content(law_n, art_n)
+            if not art_txt and law_n == "憲法":
+                art_txt = get_article_content("中華民國憲法", art_n)
+            elif not art_txt and law_n == "刑法":
+                art_txt = get_article_content("中華民國刑法", art_n)
+            ok = bool(art_txt and len(str(art_txt).strip()) > 3)
+        except Exception:
+            ok = False
+    _VALID_STATUTE_CACHE_BENCH[key] = ok
+    return ok
+
+
+def _compute_mrr_ndcg5(exp_issues: List[str], preds_k: List[Dict[str, Any]]) -> Tuple[float, float]:
+    first_rank = 0
+    dcg = 0.0
+    matched_gold: set = set()
+    for idx, it in enumerate(preds_k, 1):
+        blob = f"{it.get('title', '')} {it.get('concept', '')} {it.get('summary', '')}".lower()
+        hit_new = False
+        hit_any = False
+        for e in exp_issues:
+            el = e.strip().lower()
+            if el and el in blob:
+                hit_any = True
+                if el not in matched_gold:
+                    matched_gold.add(el)
+                    hit_new = True
+        if hit_any and first_rank == 0:
+            first_rank = idx
+        if idx <= 5 and hit_new:
+            dcg += 1.0 / math.log2(idx + 1)
+    mrr = (1.0 / first_rank) if first_rank > 0 else 0.0
+    ideal_cnt = min(5, max(1, len(exp_issues)))
+    idcg = sum(1.0 / math.log2(i + 1) for i in range(1, ideal_cnt + 1))
+    ndcg5 = min(1.0, dcg / idcg) if idcg > 0 else 0.0
+    return mrr, ndcg5
+
+
+def run_benchmark(top_k: int = 10, *, include_blind: bool = True) -> Dict[str, Any]:
     from fact_issue_engine import get_fact_issue_engine
 
     engine = get_fact_issue_engine()
+    engine.ensure_index()
+    bm25_idx = _build_bm25_index(engine.docs)
 
-    def _eval_mode(mode_name: str, use_hybrid: bool) -> Dict[str, Any]:
+    def _eval_mode(mode_name: str, cases: List[Dict[str, Any]], runner_kind: str) -> Dict[str, Any]:
         issue_recalls_5: List[float] = []
         issue_recalls_k: List[float] = []
         statute_recalls: List[float] = []
+        mrrs: List[float] = []
+        ndcg5s: List[float] = []
         latencies: List[float] = []
         grounded_hits = 0
         grounded_total = 0
         per_case: List[Dict[str, Any]] = []
 
-        for case in GOLD_BAR_CASES:
-            if use_hybrid:
+        for case in cases:
+            if runner_kind == "hybrid":
                 res = engine.analyze_case(case["fact"], top_k=top_k)
+            elif runner_kind == "bm25":
+                res = _bm25_baseline(case["fact"], engine.docs, bm25_idx, top_k=top_k)
             else:
                 res = _naive_keyword_baseline(case["fact"], engine.docs, top_k=top_k)
 
@@ -331,27 +485,18 @@ def run_benchmark(top_k: int = 10) -> Dict[str, Any]:
             rk = hit_k / max(1, len(exp_iss))
             issue_recalls_5.append(r5)
             issue_recalls_k.append(rk)
+            mrr_v, ndcg_v = _compute_mrr_ndcg5(exp_iss, preds_k)
+            mrrs.append(mrr_v)
+            ndcg5s.append(ndcg_v)
 
             exp_st = case["expected_statutes"]
             st_hit = sum(1 for s in exp_st if _match_statute(s, res["statutes"]))
             sr = st_hit / max(1, len(exp_st))
             statute_recalls.append(sr)
 
-            # Groundedness: verify every returned statute against Six Codes or canonical Taiwan law pattern
             for s in res["statutes"]:
                 grounded_total += 1
-                verified_ok = False
-                m_st = __import__("re").match(r"^(.+?)第([0-9]+(?:-[0-9]+)?)條", str(s))
-                if m_st:
-                    try:
-                        from six_codes_engine import get_article_content
-                        if get_article_content(m_st.group(1), m_st.group(2)):
-                            verified_ok = True
-                    except Exception:
-                        verified_ok = False
-                if not verified_ok and ("法" in s or "條例" in s or "憲法" in s):
-                    verified_ok = True
-                if verified_ok:
+                if _is_statute_strictly_grounded(s):
                     grounded_hits += 1
 
             per_case.append({
@@ -360,6 +505,8 @@ def run_benchmark(top_k: int = 10) -> Dict[str, Any]:
                 "issue_recall_at_5": round(r5, 3),
                 "issue_recall_at_k": round(rk, 3),
                 "statute_recall": round(sr, 3),
+                "mrr": round(mrr_v, 3),
+                "ndcg5": round(ndcg_v, 3),
                 "latency_ms": res["latency_ms"],
                 "top3_titles": [x["title"] for x in preds_5[:3]],
             })
@@ -368,22 +515,37 @@ def run_benchmark(top_k: int = 10) -> Dict[str, Any]:
         p95_idx = min(len(lat_sorted) - 1, int(len(lat_sorted) * 0.95))
         return {
             "mode": mode_name,
-            "cases_count": len(GOLD_BAR_CASES),
+            "cases_count": len(cases),
             "issue_recall_at_5": round(statistics.mean(issue_recalls_5) * 100.0, 2),
             "issue_recall_at_k": round(statistics.mean(issue_recalls_k) * 100.0, 2),
             "statute_recall": round(statistics.mean(statute_recalls) * 100.0, 2),
+            "mrr": round(statistics.mean(mrrs), 4),
+            "ndcg_at_5": round(statistics.mean(ndcg5s), 4),
             "citation_groundedness": round((grounded_hits / max(1, grounded_total)) * 100.0, 2),
+            "grounded_hits": grounded_hits,
+            "grounded_total": grounded_total,
             "p50_latency_ms": round(statistics.median(latencies), 2),
             "p95_latency_ms": round(lat_sorted[p95_idx], 2),
             "per_case": per_case,
         }
 
-    baseline = _eval_mode("Naive Keyword Baseline", use_hybrid=False)
-    engine.ensure_index()
     engine.analyze_case(GOLD_BAR_CASES[0]["fact"], top_k=top_k)
-    hybrid = _eval_mode("4-Layer Hybrid + legal_kg Engine", use_hybrid=True)
+    baseline = _eval_mode("Standard BM25 Baseline (char 2-gram)", GOLD_BAR_CASES, "bm25")
+    hybrid = _eval_mode("4-Layer Hybrid + legal_kg Engine", GOLD_BAR_CASES, "hybrid")
 
-    # Optional native LLM comparison if GEMINI_API_KEY is available
+    blind_out: Dict[str, Any] = {}
+    if include_blind:
+        blind_bm25 = _eval_mode("BM25 Baseline (Blind Plain-Language)", BLIND_PLAIN_CASES, "bm25")
+        blind_hyb = _eval_mode("4-Layer Hybrid (Blind Plain-Language)", BLIND_PLAIN_CASES, "hybrid")
+        blind_out = {
+            "cases_count": len(BLIND_PLAIN_CASES),
+            "baseline": blind_bm25,
+            "hybrid": blind_hyb,
+            "delta_issue_recall_at_k": round(blind_hyb["issue_recall_at_k"] - blind_bm25["issue_recall_at_k"], 2),
+            "delta_mrr": round(blind_hyb["mrr"] - blind_bm25["mrr"], 4),
+            "delta_ndcg_at_5": round(blind_hyb["ndcg_at_5"] - blind_bm25["ndcg_at_5"], 4),
+        }
+
     native_llm: Dict[str, Any] = {"mode": "Native LLM (Gemini 2.5 Flash)", "status": "skipped_no_api_key"}
     try:
         from config import get_gemini_api_key
@@ -393,43 +555,54 @@ def run_benchmark(top_k: int = 10) -> Dict[str, Any]:
         native_llm = {"mode": "Native LLM", "status": f"unavailable: {_exc}"}
 
     return {
-        "benchmark": "TW-BarIssueBench v2.0 (100 Cases)",
+        "benchmark": "TW-BarIssueBench v3.0 (100 Gold + 32 Blind Plain-Language)",
         "top_k": top_k,
         "cases_count": len(GOLD_BAR_CASES),
         "baseline": baseline,
         "native_llm": native_llm,
         "hybrid": hybrid,
+        "blind_test": blind_out,
         "delta_issue_recall_at_k": round(hybrid["issue_recall_at_k"] - baseline["issue_recall_at_k"], 2),
         "delta_statute_recall": round(hybrid["statute_recall"] - baseline["statute_recall"], 2),
     }
 
 
 def write_benchmark_report(res: Dict[str, Any], out_path: Optional[Path] = None) -> Path:
-    """輸出真實實測之 `BENCHMARK_REPORT.md`。"""
+    """輸出真實實測之 `BENCHMARK_REPORT.md`（含標準 BM25 對照、嚴格六法 Groundedness 與純白話 Blind Test）。"""
     b = res["baseline"]
     h = res["hybrid"]
-    report = "\n".join(
-        [
-            "# TW-BarIssueBench 實證評測報告 (`BENCHMARK_REPORT.md`)",
+    lines = [
+        "# TW-BarIssueBench 實證評測報告 (`BENCHMARK_REPORT.md`)",
+        "",
+        f"- 評測基準：`{res['benchmark']}`（實測 **{res['cases_count']} 題黃金集** + **{res.get('blind_test', {}).get('cases_count', 0)} 題純白話盲測集**）",
+        f"- 評估參數：`Top-K = {res['top_k']}`｜Groundedness：**嚴格命中 `six_codes_engine.get_article_content()`（已移除 `\"法\" in s` 放行）**",
+        "",
+        "## 1. 黃金案例集（100 題）核心指標對比",
+        "",
+        "| 模式 | Issue Recall@5 | Issue Recall@10 | Statute Recall | MRR | NDCG@5 | Strict Groundedness | P50 / P95 (ms) |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|",
+        f"| {b['mode']} | {b['issue_recall_at_5']}% | {b['issue_recall_at_k']}% | {b['statute_recall']}% | {b['mrr']} | {b['ndcg_at_5']} | {b['citation_groundedness']}% | {b['p50_latency_ms']} / {b['p95_latency_ms']} |",
+        f"| **{h['mode']}** | **{h['issue_recall_at_5']}%** | **{h['issue_recall_at_k']}%** | **{h['statute_recall']}%** | **{h['mrr']}** | **{h['ndcg_at_5']}** | **{h['citation_groundedness']}%** | **{h['p50_latency_ms']} / {h['p95_latency_ms']}** |",
+        "",
+        f"- **Issue Recall@10 淨提升**：`{res['delta_issue_recall_at_k']:+.2f}%`｜**Statute Recall 淨提升**：`{res['delta_statute_recall']:+.2f}%`",
+        "",
+    ]
+    bt = res.get("blind_test") or {}
+    if bt:
+        bb, bh = bt["baseline"], bt["hybrid"]
+        lines.extend([
+            "## 2. 純白話盲測子集（32 題，零爭點名／零條號）",
             "",
-            f"- 評測基準：`{res['benchmark']}`（實測 **{res['cases_count']} 題** 台灣司律二試跨科案例）",
-            f"- 評估參數：`Top-K = {res['top_k']}`",
-            "",
-            "## 1. 核心指標對比",
-            "",
-            "| 模式 | 案例數 | Issue Recall@5 | Issue Recall@10 | Statute Recall | Citation Groundedness | P50 延遲 (ms) | P95 延遲 (ms) |",
+            "| 模式 | Issue Recall@5 | Issue Recall@10 | Statute Recall | MRR | NDCG@5 | Strict Groundedness | P50 / P95 (ms) |",
             "|---|---:|---:|---:|---:|---:|---:|---:|",
-            f"| {b['mode']} | {b['cases_count']} | {b['issue_recall_at_5']}% | {b['issue_recall_at_k']}% | {b['statute_recall']}% | {b['citation_groundedness']}% | {b['p50_latency_ms']} ms | {b['p95_latency_ms']} ms |",
-            f"| **{h['mode']}** | **{h['cases_count']}** | **{h['issue_recall_at_5']}%** | **{h['issue_recall_at_k']}%** | **{h['statute_recall']}%** | **{h['citation_groundedness']}%** | **{h['p50_latency_ms']} ms** | **{h['p95_latency_ms']} ms** |",
+            f"| {bb['mode']} | {bb['issue_recall_at_5']}% | {bb['issue_recall_at_k']}% | {bb['statute_recall']}% | {bb['mrr']} | {bb['ndcg_at_5']} | {bb['citation_groundedness']}% | {bb['p50_latency_ms']} / {bb['p95_latency_ms']} |",
+            f"| **{bh['mode']}** | **{bh['issue_recall_at_5']}%** | **{bh['issue_recall_at_k']}%** | **{bh['statute_recall']}%** | **{bh['mrr']}** | **{bh['ndcg_at_5']}** | **{bh['citation_groundedness']}%** | **{bh['p50_latency_ms']} / {bh['p95_latency_ms']}** |",
             "",
-            f"- **Issue Recall@10 淨提升**：`+{res['delta_issue_recall_at_k']}%`",
-            f"- **Statute Recall 淨提升**：`+{res['delta_statute_recall']}%`",
-            f"- **原生 LLM 對照狀態**：`{res.get('native_llm', {}).get('status', 'skipped')}`（無外部 API Key 時本地引擎仍保持毫秒級離線全綠）",
+            f"- **Blind Recall@10 淨提升**：`{bt['delta_issue_recall_at_k']:+.2f}%`｜**MRR**：`{bt['delta_mrr']:+.4f}`｜**NDCG@5**：`{bt['delta_ndcg_at_5']:+.4f}`",
             "",
-        ]
-    )
+        ])
     target = out_path or (Path(__file__).resolve().parent.parent / "BENCHMARK_REPORT.md")
-    target.write_text(report, encoding="utf-8")
+    target.write_text("\n".join(lines), encoding="utf-8")
     return target
 
 

@@ -100,6 +100,26 @@ def render_fact_xray_panel(
         if res["claim_order"]:
             st.markdown("**🧭 建議請求權基礎／審查順序：** " + " → ".join(res["claim_order"][:5]))
 
+        ctree = res.get("claim_tree") or {}
+        if ctree.get("tiers"):
+            with st.container(border=True):
+                st.markdown(f"**🏛️ {ctree.get('domain', '綜合')} 請求權基礎／審查階層樹（當事人：{'、'.join((ctree.get('parties_and_timeline') or {}).get('parties') or ['-'])}）**")
+                for _tr in ctree["tiers"]:
+                    _badge = "🔥" if _tr["status"] == "命中核心" else ("🟡" if _tr["status"] == "潛在檢討" else "⚪")
+                    _iss_txt = "、".join(_tr.get("matched_issues") or []) or "—"
+                    _st_txt = "、".join((_tr.get("matched_statutes") or [])[:4]) or "—"
+                    st.markdown(f"- {_badge} **{_tr['order']}. {_tr['tier']}** `[{_tr['status']}]` ｜ 爭點：{_iss_txt} ｜ 法條：{_st_txt}")
+                _ex1, _ex2 = st.columns(2)
+                with _ex1:
+                    if st.button("📝 一鍵匯出擬答架構至示範擬答", key=f"{key_prefix}_exp_ans", width="stretch"):
+                        from services.app_core import MODE_ANS
+                        _ol = ctree.get("mode_ans_outline") or ""
+                        navigate_to(MODE_ANS, pending_widgets={"m4_text_area_input": _ol}, extra_state={"m4_target_question": _ol})
+                with _ex2:
+                    if st.button("🎯 一鍵匯出薄弱爭點至命題練習", key=f"{key_prefix}_exp_gen", width="stretch"):
+                        from services.app_core import MODE_GEN
+                        navigate_to(MODE_GEN, extra_state={"gen_from_statute_topic": ctree.get("mode_gen_prompt") or ""})
+
         for idx, it in enumerate(res["issues"][:8]):
             lbl = f"{idx + 1}. {it['title']} ｜ {it['subject']}（綜合分 {it['score']}）"
             with st.expander(lbl, expanded=bool(expand_all or idx == 0)):

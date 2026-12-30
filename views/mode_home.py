@@ -131,6 +131,37 @@ def render(ctx: Dict[str, Any]) -> None:
                 st.metric("實務裁判收錄", f"{_jud_cnt:,} 筆")
             if st.button("⚖️ 查閱智慧六法", key="btn_wb_six", width="stretch"):
                 navigate_to(MODE_SIX_CODES)
+        with st.expander("🎯 考點盲區熱力雷達（高頻考點 × 實務變動 × 筆記缺口）", expanded=False):
+            try:
+                from legal_kg_builder import get_blind_spot_radar
+                _radar_rows = get_blind_spot_radar(limit=8, only_note_gap=False)
+            except Exception as _rad_exc:
+                _radar_rows = []
+                logger.debug("blind spot radar skipped: %s", _rad_exc)
+            if not _radar_rows:
+                st.caption("尚未建置四維知識圖譜盲區分數（可執行 `python legal_kg_builder.py --build` 生成）。")
+            else:
+                st.caption("依 `Exam Heat × Practice Volatility × Note Coverage Gap` 排序之優先攻略法條：")
+                for _ri, _rr in enumerate(_radar_rows):
+                    _rc1, _rc2, _rc3 = st.columns([3.5, 1.0, 1.0])
+                    _rm = _rr.get("meta") or {}
+                    with _rc1:
+                        _gap_tag = "📝 筆記缺漏" if float(_rr.get("note_coverage_gap", 0)) >= 0.8 else "✅ 已有筆記"
+                        st.markdown(
+                            f"**{_ri + 1}. {_rr.get('label')}**｜熱力 `{_rr.get('blind_spot_score')}` "
+                            f"（考頻 `{_rr.get('exam_heat')}` / 變動 `{_rr.get('practice_volatility')}` / {_gap_tag} / 參考 `{_rm.get('ref_count', 0)}`）"
+                        )
+                    with _rc2:
+                        if st.button("查條文", key=f"btn_radar_six_{_ri}", width="stretch"):
+                            _lbl = str(_rr.get("label") or "")
+                            _m_rs = re.match(r"^(.+?)第([0-9]+(?:-[0-9]+)?)條$", _lbl)
+                            if _m_rs:
+                                navigate_to(MODE_SIX_CODES, extra_state={"six_codes_search_kw": f"{_m_rs.group(1)}第{_m_rs.group(2)}條"})
+                            else:
+                                navigate_to(MODE_SIX_CODES)
+                    with _rc3:
+                        if st.button("生題練", key=f"btn_radar_gen_{_ri}", width="stretch"):
+                            navigate_to(MODE_GEN, extra_state={"gen_from_statute_topic": str(_rr.get("label") or "")})
         with st.expander("⭐ 我的考前爭點本", expanded=False):
             from views.bookmarks_helper import (
                 get_bookmarks,

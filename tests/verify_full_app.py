@@ -2523,6 +2523,171 @@ def test_82_sm2_evaluator_loop_and_rlvr_rewards():
     assert r_bad["total_reward"] < 0.0
 
 
+def test_83_strict_benchmark_v3_blind_and_ndcg_bounds() -> None:
+    from benchmarks.tw_bar_issue_bench import (
+        BLIND_PLAIN_CASES,
+        _compute_mrr_ndcg5,
+        _is_statute_strictly_grounded,
+        _match_statute,
+    )
+    assert len(BLIND_PLAIN_CASES) >= 30
+    assert _is_statute_strictly_grounded("隨便編造法第9999條") is False
+    assert _is_statute_strictly_grounded("民法第184條") is True
+    # 粗粒度條號不得免費命中特定項/段
+    assert _match_statute("民法第184條第1項前段", ["民法第184條"]) is False
+    assert _match_statute("民法第184條第1項前段", ["民法第184條第1項前段"]) is True
+    # NDCG@5 去重後必落在 [0, 1]
+    mrr, ndcg = _compute_mrr_ndcg5(
+        ["借名登記"],
+        [{"title": "借名登記 A"}, {"title": "借名登記 B"}, {"title": "借名登記 C"}],
+    )
+    assert 0.0 <= ndcg <= 1.0 and mrr == 1.0
+
+
+def test_84_rlvr_train_eval_zero_leakage() -> None:
+    import json
+    from pathlib import Path
+    from benchmarks.tw_bar_issue_bench import GOLD_BAR_CASES
+    from rlvr_issue_trainer import _extract_de_leaked_fact
+
+    cleaned = _extract_de_leaked_fact("借名登記", "事實及理由：甲與乙約定借名登記。最高法院110年度台上字第999號判決。上訴駁回。", "要旨")
+    assert "999號" not in cleaned and "上訴駁回" not in cleaned
+    gold_ids = {str(c.get("id") or "") for c in GOLD_BAR_CASES}
+    data_root = Path(__file__).resolve().parent.parent.parent / "data"
+    train_p = data_root / "grpo_train_dataset.jsonl"
+    eval_p = data_root / "grpo_eval_gold.jsonl"
+    if train_p.exists() and eval_p.exists():
+        train_ids = set()
+        for ln in train_p.read_text(encoding="utf-8").splitlines():
+            if ln.strip():
+                train_ids.add(str(json.loads(ln).get("id") or ""))
+        assert len(train_ids) >= 500
+        assert not (train_ids & gold_ids), f"GRPO leakage: {train_ids & gold_ids}"
+        eval_rows = [ln for ln in eval_p.read_text(encoding="utf-8").splitlines() if ln.strip()]
+        assert len(eval_rows) == len(GOLD_BAR_CASES)
+
+
+def test_85_mcp_pure_jsonrpc_stdout_and_cross_env_doc() -> None:
+    import json, subprocess, sys
+    from pathlib import Path
+
+    cfg_p = Path(__file__).resolve().parent.parent / "mcp_config_examples.json"
+    cfg = json.loads(cfg_p.read_text(encoding="utf-8"))
+    assert "_cross_env_guide" in cfg and "lawexamdata" in cfg["mcpServers"]
+    reqs = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+    ]
+    proc = subprocess.run(
+        [sys.executable, "-B", "lawexam_mcp_server.py"],
+        cwd=str(Path(__file__).resolve().parent.parent),
+        input="\n".join(json.dumps(r) for r in reqs) + "\n",
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=30,
+    )
+    assert proc.returncode == 0
+    lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]
+    assert len(lines) == 2
+    for ln in lines:
+        obj = json.loads(ln)
+        assert obj.get("jsonrpc") == "2.0"
+
+
+def test_86_api_server_and_engine_concurrency_hardening() -> None:
+    from pathlib import Path
+    import api_server
+    import fact_issue_engine
+
+    assert api_server.MAX_POST_BYTES == 2 * 1024 * 1024
+    assert hasattr(api_server, "_BENCHMARK_CACHE_LOCK")
+    src = Path(api_server.__file__).read_text(encoding="utf-8")
+    assert "Connection" in src and "413" in src and "def do_GET" in src and "except Exception" in src
+    assert hasattr(fact_issue_engine, "_ENGINE_LOCK")
+
+
+def test_87_jurisprudence_evolution_timeline_and_warnings() -> None:
+    from jurisprudence_evolution import WARNING_BADGE_TEXT, build_evolution_timeline
+
+    sample = [
+        {"case_no": "99年台上字第100號", "case_date": "2010-03-01", "authority_score": 80, "holding_quote": "採否定說，原則不得請求。", "stance_cluster": "否定說"},
+        {"case_no": "108年度台上大字第1636號", "case_date": "2020-07-01", "authority_score": 95, "is_reference_worthy": True, "holding_quote": "大法庭裁定統一見解認應肯定。", "stance_cluster": "肯定說"},
+        {"case_no": "113年度台上字第500號", "case_date": "2024-05-10", "authority_score": 85, "is_reference_worthy": True, "holding_quote": "依大法庭見解予以肯認。", "stance_cluster": "肯定說"},
+    ]
+    evo = build_evolution_timeline(sample, issue_title="測試爭點", law_name="民法", article_no="184")
+    assert evo["total_cases"] == 3
+    assert evo["origin"]["case_no"] == "99年台上字第100號"
+    assert evo["latest"]["case_no"] == "113年度台上字第500號"
+    assert len(evo["unification_nodes"]) == 1
+    assert evo["has_outdated_risk"] is True
+    assert evo["warning_badge"] == WARNING_BADGE_TEXT
+
+
+def test_88_claim_basis_review_tree_all_domains() -> None:
+    from fact_issue_engine import get_fact_issue_engine
+
+    eng = get_fact_issue_engine()
+    civ = eng.analyze_case("甲出資買A屋借名登記於乙名下，乙擅自出售移轉予惡意丙。", top_k=6)
+    assert civ["claim_tree"]["domain"] == "民法" and len(civ["claim_tree"]["tiers"]) == 6
+    assert "契約" in civ["claim_tree"]["mode_ans_outline"] and len(civ["claim_tree"]["mode_gen_prompt"]) > 20
+    crim = eng.analyze_case("甲互毆中持鐵棍正當防衛反擊乙致重傷，警方無搜索票闖入搜查。", top_k=6)
+    assert crim["claim_tree"]["domain"] == "刑法" and len(crim["claim_tree"]["tiers"]) == 4
+    adm = eng.analyze_case("主管機關未給予陳述意見即撤銷補助並處罰鍰，甲提起訴願及國家賠償。", top_k=6)
+    assert adm["claim_tree"]["domain"] == "行政法" and len(adm["claim_tree"]["tiers"]) == 3
+
+
+def test_89_four_layer_legal_kg_and_blind_spot_radar() -> None:
+    from pathlib import Path
+    from legal_kg_builder import get_blind_spot_radar, get_legal_kg_db_path
+
+    kg_p = get_legal_kg_db_path()
+    assert kg_p.exists()
+    for ext in ("-wal", "-shm", "-journal"):
+        assert not Path(str(kg_p) + ext).exists(), f"Unexpected sidecar: {kg_p}{ext}"
+    radar = get_blind_spot_radar(limit=10)
+    assert len(radar) >= 5
+    assert all(not str(r["node_id"]).endswith("第0條") for r in radar), f"Found invalid 第0條 in radar: {radar[:3]}"
+    assert all(r["blind_spot_score"] > 0 for r in radar)
+
+
+def test_90_app_context_decoupling_and_shared_views_split() -> None:
+    import re
+    from pathlib import Path
+    import services.app_context as ac
+    import views.shared_views as sv
+
+    code_root = Path(__file__).resolve().parent.parent
+    app_src = (code_root / "app.py").read_text(encoding="utf-8")
+    assert "_ctx = dict(globals())" not in app_src
+    assert "_build_app_context" in app_src
+
+    used_keys = set()
+    for p in (code_root / "views").glob("mode_*.py"):
+        for m in re.finditer(r'ctx\.get\("([^"]+)"', p.read_text(encoding="utf-8")):
+            used_keys.add(m.group(1))
+    missing = used_keys - set(ac.APP_CONTEXT_REQUIRED_KEYS)
+    assert not missing, f"Missing keys in APP_CONTEXT_REQUIRED_KEYS: {sorted(missing)}"
+
+    sv_lines = (code_root / "views" / "shared_views.py").read_text(encoding="utf-8").splitlines()
+    assert len(sv_lines) < 60
+    assert callable(sv.render_textbook_learning_view) and callable(sv.render_judgements_ingest_view) and callable(sv.is_developer)
+
+
+def test_91_e2e_audit_script_and_git_push_bat() -> None:
+    import ast
+    from pathlib import Path
+
+    code_root = Path(__file__).resolve().parent.parent
+    e2e_p = code_root / "tests" / "e2e_streamlit_audit.py"
+    assert e2e_p.exists()
+    ast.parse(e2e_p.read_text(encoding="utf-8"))
+
+    bat_txt = (code_root / "git_push.bat").read_text(encoding="utf-8")
+    assert "git add -A" not in bat_txt and "git add ." not in bat_txt
+    assert "origin main" in bat_txt
+
+
 def main() -> int:
     checks: List[Tuple[str, Callable[[], None]]] = [
         ("1. 全專案語法與 Import 完整性", test_1_syntax_and_imports),
@@ -2607,6 +2772,15 @@ def main() -> int:
         ("80. 雙向知識圖譜與 100 題 TW-BarIssueBench Recall/Groundedness/Latency 測試", test_80_legal_kg_and_tw_bar_issue_bench_100),
         ("81. 標準 7 工具 MCP Server 協定契約與三欄式 Legal Fact IDE 測試", test_81_mcp_server_and_three_pane_ide_contracts),
         ("82. SM-2 改考卷漏寫爭點閉環與 RLVR 五維確定性獎勵邊界測試", test_82_sm2_evaluator_loop_and_rlvr_rewards),
+        ("83. TW-BarIssueBench v3.0 嚴格 Groundedness、純白話盲測與 NDCG 邊界", test_83_strict_benchmark_v3_blind_and_ndcg_bounds),
+        ("84. RLVR GRPO Train/Eval 零洩漏隔離與題幹去案號／主文檢查", test_84_rlvr_train_eval_zero_leakage),
+        ("85. MCP Server 純淨 JSON-RPC 2.0 stdout 與跨環境設定契約", test_85_mcp_pure_jsonrpc_stdout_and_cross_env_doc),
+        ("86. API Server 2MB/快取鎖防護與引擎雙重檢查鎖檢查", test_86_api_server_and_engine_concurrency_hardening),
+        ("87. 實務見解演變譜系與推翻／過時見解自動預警測試", test_87_jurisprudence_evolution_timeline_and_warnings),
+        ("88. 民／刑／行請求權基礎與審查階層樹結構化推演測試", test_88_claim_basis_review_tree_all_domains),
+        ("89. 四維異質知識圖譜與考點盲區熱力雷達（零第0條與零 sidecar）", test_89_four_layer_legal_kg_and_blind_spot_radar),
+        ("90. AppContext 強型別解耦與 shared_views 三模組拆分閘門", test_90_app_context_decoupling_and_shared_views_split),
+        ("91. E2E 巡檢腳本語法與 git_push.bat 安全推送相容閘門", test_91_e2e_audit_script_and_git_push_bat),
     ]
 
     print("=" * 74)

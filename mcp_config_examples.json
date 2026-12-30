@@ -1,5 +1,10 @@
 {
   "_comment": "Copy the `lawexamdata` block into Claude Desktop, Cursor (~/.cursor/mcp.json), Antigravity (~/.gemini/antigravity/mcp_config.json), or Gemini CLI settings.",
+  "_cross_env_guide": {
+    "windows": "Replace `command` with your miniconda3/venv python.exe path and set `cwd` to `<LawExamData>/code`.",
+    "macos_linux": "Use `python3` (or `/path/to/venv/bin/python`) and set `cwd` to `/path/to/LawExamData/code`.",
+    "stdout_safety": "lawexam_mcp_server.py wraps imports and tool execution with redirect_stdout(sys.stderr) so stdout remains pure JSON-RPC 2.0."
+  },
   "mcpServers": {
     "lawexamdata": {
       "command": "C:\\Users\\mis\\miniconda3\\python.exe",
