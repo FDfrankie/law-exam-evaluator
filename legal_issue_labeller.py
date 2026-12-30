@@ -60,11 +60,38 @@ BASE_DIR = Path(__file__).resolve().parent
 _SECTION_SPLIT_RE = re.compile(r"(?:^|\n)\s*(?:#{1,4}\s*|[一二三四五六七八九十]+、|（[一二三四五六七八九十]+）|【[^】]{2,32}】|\d+[.)]\s+)")
 _SYMBOL_ART_RE = re.compile(r"§\s*(\d{1,4})(?:\s*[-之]\s*(\d{1,2}))?")
 _GENERIC_ART_RE = re.compile(r"(?<![條法字第\d])第\s*([0-9一二三四五六七八九十百千〇零]+)\s*條(?:\s*之\s*([0-9一二三四五六七八九十]+))?")
-_FAST_LAW_SPLIT_RE = re.compile(r"([\u4e00-\u9fffA-Za-z]{2,20}?)第([0-9]+(?:-[0-9]+)?)條")
+_FAST_LAW_SPLIT_RE = re.compile(r"([\u4e00-\u9fff]{2,18}?(?:法|條例|規則|通則|細則|辦法|標準|憲法))第([0-9]+(?:-[0-9]+)?)條")
+_CANON_STATUTE_STRICT_RE = re.compile(r"^[\u4e00-\u9fff]{2,20}第\d+(?:-\d+)?條$")
+_BAD_LAW_PREFIX_TOKENS = ("是否", "逾越", "審查", "主要", "依據", "違反", "關於", "規定", "主張", "適用", "準用", "認為", "認定", "以及", "或依", "係指", "所謂", "本案", "原審")
 _ISSUE_BOILERPLATE_RE = re.compile(
     r"【(?:案件)?爭執主題】：|涉及主管機關法定構成要件、權利義務歸屬與法條涵攝折衝。?|本案核心在於事實涵攝、法律效果判定及實務見解適用。?"
 )
-_NOISY_ISSUE_TITLE_RE = re.compile(r"^(?:---|==|\d{1,3}\s+[A-Za-z]|什麼都不做|第\s*\d+\s*頁)")
+_NOISY_ISSUE_TITLE_RE = re.compile(
+    r"^(?:---|==|\d{1,3}\s+[A-Za-z]|什麼都不做|第\s*\d+\s*頁|第\s*[一二三四五六七八九十\d]+\s*[章節編]|\d{2,3}\s*年度(?:台上|上易|訴|判|裁)|(?:最高法院|臺灣高等法院|最高行政法院)\s*\d+)|"
+    r"列印時間|頁次|目錄|\.{4,}|…{2,}|R\d{2}[A-Z]\d{4,}|(?:副教授|助理教授|大學法律學院|公法一/|課輔講義|期中|期末)"
+)
+_PDF_NOISE_LINE_RE = re.compile(
+    r"(?:列印時間\s*[:：]?|頁次\s*[:：]?|第\s*\d+\s*/\s*\d+\s*頁|---\s*\[第\s*\d+\s*頁\]\s*---|^\s*第\s*[一二三四五六七八九十\d]+\s*[章節編]\s+.{0,24}$|\.{4,}\s*\d*\s*$)"
+)
+_TITLE_ARTICLE_REF_RE = re.compile(
+    r"(?:(中華民國憲法|憲法增修條文|憲法|行政程序法|行政訴訟法|訴願法|民事訴訟法|刑事訴訟法|中華民國刑法|刑法|民法|公司法|證券交易法|強制執行法|家事事件法|保險法|票據法|勞動基準法|國家賠償法|稅捐稽徵法))?\s*(?:第|§)\s*([0-9]+)(?:\s*[-之]\s*([0-9]+))?\s*條?"
+)
+_DISPOSITION_ONLY_RE = re.compile(
+    r"(?:^|\s|一、|二、)(?:被告.{0,25}給付原告|原判決(?:及第一審判決)?關於.{0,120}(?:廢棄|駁回|發回)|訴願決定.{0,100}撤銷|原處分.{0,100}撤銷|"
+    r"本件(?:聲請|關於.{0,30})?不受理|上訴駁回|抗告駁回|聲請駁回|暫時處分之聲請駁回|第二審訴訟費用.{0,60}負擔|訴訟費用.{0,40}負擔|"
+    r"查本\s*件訴訟標的金\s*額核定為|應徵第[一二三]審裁判費|查決定[)）]關於.{0,120}撤銷|"
+    r"最\s*高\s*行\s*政\s*法\s*院\s*(?:裁\s*定|判\s*決)|臺\s*灣.{0,8}地\s*方\s*法\s*院\s*(?:民事|刑事)?\s*(?:裁\s*定|判\s*決)|未繳納裁判費|補繳裁判費)"
+)
+_SUBSTANTIVE_REASON_RE = re.compile(
+    r"(?:次?按(?!(?:年息|週年|月給付|比例計算|日計算))|惟查|蓋|要之|係指|意旨|立法目的|法理|比例原則|信賴保護|法律保留|正當法律程序|"
+    r"類推適用|目的性限縮|構成要件|違法性|有責性|因果關係|舉證責任|權力分立|平等原則|罪刑法定|不當得利之要件|背於善良風俗|"
+    r"侵權行為|無權處分|善意取得|交互詰問|再審之要件|行政處分(?:之|係指)|溯及力|制度性保障|不得(?:為|認|逕)|自得(?:依|請求|提起)|"
+    r"明文|定有明文|惟(?:所謂|按|查)|查(?!本\s*件訴訟標的))"
+)
+_CRIMINAL_LAWS = ("刑法", "刑事訴訟法", "毒品危害防制條例", "槍砲彈藥刀械管制條例", "懲治走私條例", "洗錢防制法", "藥事法", "貪污治罪條例", "組織犯罪防制條例")
+_CIVIL_LAWS = ("民法", "民事訴訟法", "家事事件法", "強制執行法", "公司法", "證券交易法", "票據法", "保險法", "消費者保護法", "破產法", "涉外民事法律適用法", "勞動基準法")
+_ADMIN_LAWS = ("行政程序法", "行政訴訟法", "訴願法", "行政罰法", "行政執行法", "國家賠償法", "公務人員", "公務員懲戒法", "稅捐稽徵法", "所得稅法", "土地稅法", "房屋稅條例", "都市計畫法", "建築法", "政府採購法")
+_CONST_LAWS = ("中華民國憲法", "憲法增修條文", "憲法訴訟法")
 
 _SUBJECT_DEFAULT_LAW = {
     "民總": "民法",
@@ -96,7 +123,195 @@ _STOP_KEYWORDS = {
     "裁判", "判決", "裁定", "規定", "法律", "適用", "依法", "請求", "主張", "駁回", "上訴",
     "抗告", "聲請", "原告", "被告", "上訴人", "被上訴人", "本院", "原審", "法院", "因此",
     "依此", "顯然", "自應", "足以", "情形", "部分", "理由", "事項", "事實", "證據", "審查",
+    "當事", "當事人", "訴訟", "行為", "其餘", "費用", "前項", "第一", "第二", "第三", "第四",
+    "主文", "廢棄", "發回", "撤銷", "給付", "計算", "利息", "金額", "萬元", "元整", "確定",
+    "審判", "違反", "權利", "義務", "相關", "認定", "結果", "效果", "問題", "關係", "案件",
+    "本件", "系爭", "人民", "機關", "法定", "要件", "成立", "構成", "不合", "應予", "不得",
+    "新臺幣", "新台幣", "訴訟費用", "第一審", "第二審", "第三審", "最高法院", "高等法院", "地方法院",
+    "最高行政", "行政法院", "憲法法庭", "大法官", "解釋", "釋字", "判例", "決議",
 }
+
+
+def _is_valid_canon_statute(canon: str) -> bool:
+    """嚴格驗證正規化法條鍵格式與法名合理性，禁止整句話當法條鍵。"""
+    s = str(canon or "").strip()
+    if not _CANON_STATUTE_STRICT_RE.match(s):
+        return False
+    law_part = s.split("第", 1)[0]
+    if not law_part.endswith(("法", "條例", "規則", "通則", "細則", "辦法", "標準", "憲法")):
+        return False
+    if any(tok in law_part for tok in _BAD_LAW_PREFIX_TOKENS):
+        return False
+    return True
+
+
+def _clean_pdf_noise_lines(text: str) -> str:
+    """於個人筆記切塊前濾除 PDF 頁首頁尾（列印時間、第X章、頁次、目錄點線）。"""
+    if not text:
+        return ""
+    kept: List[str] = []
+    for raw_ln in str(text).splitlines():
+        ln = raw_ln.strip()
+        if not ln:
+            kept.append("")
+            continue
+        if _PDF_NOISE_LINE_RE.search(ln):
+            continue
+        if re.fullmatch(r"[\d\s\-_/頁]+", ln):
+            continue
+        kept.append(ln)
+    return "\n".join(kept).strip()
+
+
+def _detect_case_domain(court: str, case_id: str = "", level: str = "", category: str = "", statutes: Optional[List[str]] = None) -> str:
+    """嚴格判定案件法域：constitutional / admin / criminal / civil / ip。"""
+    blob = f"{court} {case_id} {level} {category}"
+    if any(k in blob for k in ("憲法法庭", "司法院大法官", "釋字", "憲判字", "憲裁字", "CONSTITUTIONAL")):
+        return "constitutional"
+    if any(k in blob for k in ("行政法院", "高等行政", "最高行政", "懲戒法院")):
+        return "admin"
+    if any(k in blob for k in ("刑事", "台非", "台覆", "台聲", "交上", "易字", "侵上", "矚訴", "金重訴", "訴緝")):
+        return "criminal"
+    if any(k in blob for k in ("民事", "家事", "勞上", "重訴", "簡上", "台簡抗", "台抗", "家上", "家抗")):
+        # 若為刑事附帶或明確刑庭，上方已攔截；對最高法院台抗/台上需續看法條
+        if "最高法院" in court and "刑事" not in blob:
+            pass
+        else:
+            return "civil"
+    if statutes:
+        crim_h = sum(1 for s in statutes if s.startswith(_CRIMINAL_LAWS))
+        civ_h = sum(1 for s in statutes if s.startswith(_CIVIL_LAWS))
+        adm_h = sum(1 for s in statutes if s.startswith(_ADMIN_LAWS))
+        con_h = sum(1 for s in statutes if s.startswith(_CONST_LAWS))
+        best = max((("criminal", crim_h), ("civil", civ_h), ("admin", adm_h), ("constitutional", con_h)), key=lambda x: x[1])
+        if best[1] > 0:
+            return best[0]
+    if "智慧財產" in blob or "智商" in blob:
+        if "刑" in blob or "民著" not in blob and "行" in blob:
+            return "admin" if "行" in blob else "civil"
+        return "civil"
+    return "civil"
+
+
+def _detect_issue_domain(subject: str, title: str, canon_statute: str) -> str:
+    """判定爭點／法條歸屬法域。"""
+    if canon_statute.startswith(_CONST_LAWS):
+        return "constitutional"
+    if canon_statute.startswith(_ADMIN_LAWS):
+        return "admin"
+    if canon_statute.startswith(_CRIMINAL_LAWS):
+        return "criminal"
+    if canon_statute.startswith(_CIVIL_LAWS):
+        return "civil"
+    blob = f"{subject} {title}"
+    if any(k in blob for k in ("憲法", "釋字", "基本權", "違憲")):
+        return "constitutional"
+    if any(k in blob for k in ("行政處分", "訴願", "行政訴訟", "公務員", "國賠", "稅捐")):
+        return "admin"
+    if any(k in blob for k in ("刑法", "刑事", "不作為犯", "構成要件", "殺人", "詐欺", "交互詰問", "傳聞", "緩刑")):
+        return "criminal"
+    return "civil"
+
+
+def _is_domain_compatible(case_domain: str, canon_statute: str, iss_obj: Dict[str, Any]) -> bool:
+    """嚴格法域隔離閘門：禁止刑事／行政／憲法案件跨法域坍縮至民法第71條或民事訴訟法第79條。"""
+    title = str(iss_obj.get("title") or "")
+    # 防止刑法量刑/罪名筆記錯掛非刑法條文（如土地法第110條｜最重本刑...）
+    if any(k in title for k in ("最重本刑", "有期徒刑", "專科罰金", "縱火燒毀", "利得沒收")) and not canon_statute.startswith(_CRIMINAL_LAWS):
+        return False
+    iss_dom = _detect_issue_domain(str(iss_obj.get("subject") or ""), title, canon_statute)
+    # 全域禁止將「當事人適格」掛於民法第71條或讓行政/刑事/憲法裁判坍縮到民法第71條／民事訴訟法第79條
+    if case_domain != "civil" and canon_statute in ("民法第71條", "民事訴訟法第79條"):
+        return False
+    if case_domain == "criminal":
+        return iss_dom == "criminal"
+    if case_domain == "admin":
+        return iss_dom in ("admin", "constitutional") and not canon_statute.startswith(("民法", "民事訴訟法", "刑法", "刑事訴訟法"))
+    if case_domain == "constitutional":
+        # 憲法法庭可審各法域違憲規範，但絕不可錯配純民訴程序或特定條號矛盾之個人筆記
+        if canon_statute.startswith(("民事訴訟法",)) and ("當事人適格" in title or "訴訟費用" in title):
+            return False
+        if "當事人適格" in title and canon_statute == "民法第71條":
+            return False
+        return True
+    if case_domain == "civil":
+        if iss_dom == "criminal" or canon_statute.startswith(("刑法", "刑事訴訟法")):
+            return False
+        return True
+    return True
+
+
+def _has_article_mismatch(canon_statute: str, iss_title: str) -> bool:
+    """檢查 `statute_key` 與 `issue_title` 內明確標註之法條條號是否矛盾（如 刑法第4條 vs 【刑法 第 42 條】）。"""
+    sp = _split_statute_pair(canon_statute)
+    if not sp or not iss_title:
+        return False
+
+    def _equiv_law(nm: str) -> str:
+        n = normalize_law_name(nm.strip())
+        if n in ("中華民國刑法", "刑法"):
+            return "刑法"
+        if n in ("中華民國憲法", "憲法"):
+            return "中華民國憲法"
+        return n
+
+    c_law = _equiv_law(sp[0])
+    c_art = sp[1]
+    # 常見明顯誤配模板：「民法第7條｜僱用人侵權責任」、「民法第3條｜無法律上原因」
+    if canon_statute in ("民法第7條", "民法第18條") and "僱用人侵權" in iss_title:
+        return True
+    if canon_statute in ("民法第3條", "民法第5條") and "無法律上原因" in iss_title:
+        return True
+    if canon_statute == "民法第71條" and "當事人適格" in iss_title:
+        return True
+    # 標題若含明確「【XX法 第 Y 條...】」或單一「第Y條」主標記，必須與 canon_statute 吻合
+    m_bracket = re.search(r"【([^】]{1,22}?)\s*第\s*([0-9]+)(?:\s*[-之]\s*([0-9]+))?\s*條", iss_title)
+    if m_bracket:
+        b_law = _equiv_law(m_bracket.group(1))
+        b_art = f"{m_bracket.group(2)}-{m_bracket.group(3)}" if m_bracket.group(3) else m_bracket.group(2)
+        if b_law != c_law or b_art != c_art:
+            return True
+    refs = []
+    for m in _TITLE_ARTICLE_REF_RE.finditer(iss_title):
+        raw_l = m.group(1)
+        art_n = f"{m.group(2)}-{m.group(3)}" if m.group(3) else m.group(2)
+        # 略過明顯非條號（如「第 1 頁」、「第 10 號」）
+        if not raw_l and "§" not in m.group(0) and "條" not in m.group(0):
+            continue
+        if raw_l:
+            n_l = _equiv_law(raw_l)
+            refs.append((n_l, art_n))
+        else:
+            refs.append((c_law, art_n))
+    if refs:
+        # 若標題明列了具體條號清單且完全不包含 canon_statute 的條號，視為條號矛盾
+        same_law_refs = [a for l, a in refs if l == c_law]
+        if same_law_refs and c_art not in same_law_refs:
+            return True
+        if not same_law_refs and len(refs) == 1 and refs[0][0] != c_law:
+            return True
+    return False
+
+
+def _is_substantive_legal_holding(case_id: str, quote: str, core_seg: str, *, is_official_ref: bool = False) -> bool:
+    """精準區分『實質法理核心 (1)』與『純程序主文／金錢給付／費用／駁回／發回摘錄 (0)』。"""
+    q = str(quote or "").strip()
+    if len(q) < 22:
+        return False
+    # 明顯不受理裁定（無實質說理）
+    if ("憲裁字" in case_id or "不受理" in q) and ("本件不受理" in q or "聲請不受理" in q or "均不受理" in q):
+        return False
+    # 僅以實際顯示之要旨摘錄 q 判定是否為純程序主文（避免 core_seg 後段偶發字詞誤抬）
+    q_no_rate = re.sub(r"按(?:年息|週年|月|日)", "", q)
+    has_reason_in_quote = bool(_SUBSTANTIVE_REASON_RE.search(q_no_rate))
+    is_bare_disp = bool(_DISPOSITION_ONLY_RE.search(q))
+    if is_bare_disp and (not has_reason_in_quote or "訴訟標的金" in q or "應徵第" in q or "給付原告" in q):
+        return False
+    if is_official_ref and not is_bare_disp:
+        return True
+    if has_reason_in_quote and len(q) >= 35:
+        return True
+    return False
 
 _STANCE_AFFIRM_MARKERS = ("肯認", "應負", "應予准許", "尚無不合", "採肯定", "有理由", "自得請求", "成立", "構成")
 _STANCE_DENY_MARKERS = ("難認", "不得請求", "應予駁回", "無從", "非可採", "採否定", "不成立", "無理由", "不生效力")
@@ -532,17 +747,25 @@ def build_and_fuse_issues_catalog(conn: sqlite3.Connection) -> Dict[str, Any]:
     for note in notes:
         src_name = note["source"]
         subj = note["subject"]
-        txt = note["text"]
-        # 切成段落級爭點單元（最多取高資訊量前 45 段）
+        txt = _clean_pdf_noise_lines(note["text"])
+        if len(txt) < 45:
+            continue
+        # 切成段落級爭點單元（最多取高資訊量前 40 段）
         raw_secs = [s.strip() for s in _SECTION_SPLIT_RE.split(txt) if len(s.strip()) >= 45]
         if not raw_secs:
             raw_secs = [txt[i: i + 600].strip() for i in range(0, min(len(txt), 6000), 600) if len(txt[i: i + 600].strip()) >= 45]
         fused_this_file = False
 
         for sec in raw_secs[:40]:
-            sec_clean = re.sub(r"\s+", " ", sec[:850]).strip()
-            sec_stats = _normalize_note_statutes(sec_clean, subject_hint=f"{subj} {src_name}")
-            sec_kws = _extract_cjk_keywords(sec_clean, limit=10)
+            sec_clean = _clean_pdf_noise_lines(sec[:950])
+            sec_clean = re.sub(r"\s+", " ", sec_clean).strip()
+            if len(sec_clean) < 45 or "列印時間" in sec_clean[:120] or "頁次" in sec_clean[:60]:
+                continue
+            sec_stats = [
+                st for st in _normalize_note_statutes(sec_clean, subject_hint=f"{subj} {src_name}")
+                if _is_valid_canon_statute(st)
+            ]
+            sec_kws = [kw for kw in _extract_cjk_keywords(sec_clean, limit=12) if len(kw) >= 2 and kw not in _STOP_KEYWORDS]
             if not sec_stats and not sec_kws:
                 continue
 
@@ -552,8 +775,9 @@ def build_and_fuse_issues_catalog(conn: sqlite3.Connection) -> Dict[str, Any]:
                 for iid in stat_to_iids.get(st, []):
                     cand_scores[iid] += 2.5
             for kw in sec_kws:
-                for iid in kw_to_iids.get(kw, []):
-                    cand_scores[iid] += 1.0
+                if len(kw) >= 3:
+                    for iid in kw_to_iids.get(kw, []):
+                        cand_scores[iid] += 1.4
 
             best_iid = None
             best_score = 0.0
@@ -561,7 +785,7 @@ def build_and_fuse_issues_catalog(conn: sqlite3.Connection) -> Dict[str, Any]:
                 best_iid, best_score = max(cand_scores.items(), key=lambda x: x[1])
 
             excerpt = sec_clean[:420]
-            if best_iid and best_score >= 2.5:
+            if best_iid and best_score >= 2.8:
                 row = catalog[best_iid]
                 existing_ex = row["note_excerpt"]
                 if src_name not in row["note_source"]:
@@ -571,24 +795,48 @@ def build_and_fuse_issues_catalog(conn: sqlite3.Connection) -> Dict[str, Any]:
                 if row["has_user_note"] == 0:
                     row["weight"] += 1.0
                 row["has_user_note"] = 1
-                row["statutes"] = list(dict.fromkeys(row["statutes"] + sec_stats))[:20]
+                # 僅允許「同法典且出現在爭點標題／關鍵句 80 字內」且條號不矛盾之條文附加至既有爭點
+                base_laws = {s.split("第", 1)[0] for s in row["statutes"] if "第" in s}
+                anchor_terms = [t for t in ([row["title"][:12]] + [k for k in row["keywords"][:4] if len(k) >= 3]) if t]
+                safe_extra_stats: List[str] = []
                 for st in sec_stats:
-                    if best_iid not in stat_to_iids[st]:
-                        stat_to_iids[st].append(best_iid)
+                    st_law = st.split("第", 1)[0]
+                    if base_laws and st_law not in base_laws:
+                        continue
+                    if _has_article_mismatch(st, row["title"]):
+                        continue
+                    # 確認該條文出現在 sec_clean 內任一爭點錨點前後 80 字範圍
+                    art_num = st.split("第", 1)[1].rstrip("條").replace("-", "之")
+                    pos_candidates = [m.start() for m in re.finditer(rf"(?:第\s*{re.escape(st.split('第',1)[1].rstrip('條'))}|第\s*{re.escape(art_num)}|§\s*{re.escape(st.split('第',1)[1].rstrip('條'))})", sec_clean)]
+                    near_anchor = (st in row["statutes"]) or any(
+                        (anc in sec_clean[max(0, p - 80): p + 80])
+                        for p in pos_candidates
+                        for anc in anchor_terms
+                    )
+                    if near_anchor:
+                        safe_extra_stats.append(st)
+                if safe_extra_stats:
+                    row["statutes"] = list(dict.fromkeys(row["statutes"] + safe_extra_stats))[:20]
+                    for st in safe_extra_stats:
+                        if best_iid not in stat_to_iids[st]:
+                            stat_to_iids[st].append(best_iid)
                 matched_note_sections += 1
                 fused_this_file = True
-            elif sec_stats or len(sec_kws) >= 3:
-                # 筆記獨有爭點 -> 建立 note:: 節點並掛進對應六法條文
+            elif sec_stats or len([k for k in sec_kws if len(k) >= 3]) >= 3:
+                # 筆記獨有爭點 -> 排除 PDF 雜訊標題後建立 note:: 節點並掛進對應六法條文
                 first_line = re.split(r"[。\n]", sec_clean)[0][:72].strip()
+                if len(first_line) < 4 or _NOISY_ISSUE_TITLE_RE.search(first_line) or "列印時間" in first_line:
+                    continue
+                valid_note_stats = [st for st in sec_stats[:12] if _is_valid_canon_statute(st) and not _has_article_mismatch(st, first_line)]
                 nid = "note::" + hashlib.sha1(f"{src_name}:{first_line}".encode("utf-8")).hexdigest()[:10]
-                if nid not in catalog:
+                if nid not in catalog and valid_note_stats:
                     catalog[nid] = {
                         "issue_id": nid,
                         "subject": subj or "個人筆記爭點",
-                        "title": first_line or f"[{src_name}] 筆記爭點",
+                        "title": first_line,
                         "query_text": first_line,
                         "summary": excerpt,
-                        "statutes": sec_stats[:16],
+                        "statutes": valid_note_stats,
                         "keywords": sec_kws,
                         "note_excerpt": f"[{src_name}] {excerpt}"[:950],
                         "note_source": src_name,
@@ -596,10 +844,10 @@ def build_and_fuse_issues_catalog(conn: sqlite3.Connection) -> Dict[str, Any]:
                         "weight": 2.0,
                         "origin": "USER_NOTE",
                     }
-                    for st in sec_stats[:16]:
+                    for st in valid_note_stats:
                         stat_to_iids[st].append(nid)
                     for kw in sec_kws:
-                        if len(kw_to_iids[kw]) < 80:
+                        if len(kw) >= 3 and len(kw_to_iids[kw]) < 60:
                             kw_to_iids[kw].append(nid)
                     new_note_issues += 1
                     fused_this_file = True
@@ -641,11 +889,16 @@ def build_and_fuse_issues_catalog(conn: sqlite3.Connection) -> Dict[str, Any]:
             )
         )
         for st in st_list:
+            if not _is_valid_canon_statute(st):
+                continue
+            if _has_article_mismatch(st, row["title"]):
+                continue
             sp = _split_statute_pair(st)
             if sp:
                 lw, art, canon = sp
-                covered_statutes.add(canon)
-                sim_rows.append((lw, art, canon, row["issue_id"], row["weight"], row["has_user_note"]))
+                if _is_valid_canon_statute(canon):
+                    covered_statutes.add(canon)
+                    sim_rows.append((lw, art, canon, row["issue_id"], row["weight"], row["has_user_note"]))
         search_src = f"{row['subject']} {row['title']} {' '.join(st_list)} {' '.join(kw_list)} {row['note_excerpt'][:300]}"
         fts_rows.append(
             (
@@ -818,13 +1071,14 @@ def _load_inverted_issue_index(conn: sqlite3.Connection) -> Tuple[Dict[str, Dict
             "origin": origin,
         }
         for kw in kws:
-            if len(kw) >= 2:
+            if len(kw) >= 3 and kw not in _STOP_KEYWORDS:
                 kw_to_iids[kw].append(iid)
     for r in conn.execute("SELECT canonical_statute, issue_id FROM statute_issues_map ORDER BY has_user_note DESC, relevance DESC").fetchall():
+        canon_s = str(r[0])
         iid = str(r[1])
-        if iid in issues:
-            stat_to_iids[str(r[0])].append(iid)
-    kw_to_iids = {k: v for k, v in kw_to_iids.items() if len(v) <= 80}
+        if iid in issues and _is_valid_canon_statute(canon_s) and not _has_article_mismatch(canon_s, issues[iid]["title"]):
+            stat_to_iids[canon_s].append(iid)
+    kw_to_iids = {k: v for k, v in kw_to_iids.items() if len(v) <= 40}
     return issues, stat_to_iids, kw_to_iids
 
 
@@ -1018,10 +1272,12 @@ def classify_and_score_corpus(
         if ref_info:
             auth_score = max(auth_score, float(ref_info.get("authority_tier", 90)))
 
-        # 結合結構化法條快速正規化（微秒級）與備援正則
-        statutes = _fast_laws(laws_raw, clean_hint, core_seg, ref_stats)
+        # 結合結構化法條快速正規化（嚴格格式驗證，禁止整句話當法條鍵）
+        statutes = [st for st in _fast_laws(laws_raw, clean_hint, core_seg, ref_stats) if _is_valid_canon_statute(st)]
+        case_domain = _detect_case_domain(court, case_id=case_id, level=level, category=category, statutes=statutes)
+        statutes_set = set(statutes)
 
-        # 選取 Top 候選爭點：同時結合「法條命中」與「關鍵詞語意重疊」及來源可信度，避免單純按法條位置錯配跨科筆記
+        # 選取 Top 候選爭點：嚴格法域隔離 + 條號一致性 + 專有爭點詞語意重疊
         cand_scores: Dict[str, Tuple[float, str]] = {}
         match_window = f"{clean_hint} {core_seg[:700]}"
         for st in statutes:
@@ -1030,44 +1286,57 @@ def classify_and_score_corpus(
                 continue
             in_core = (st in core_seg) or (st in official_hold)
             base_st = 32.0 if in_core else 18.0
-            st_law = st.split("第")[0]
             for iid in iids[:10]:
                 iss_obj = issues.get(iid)
                 if not iss_obj:
                     continue
-                kw_hits_cand = sum(1 for kw in iss_obj["keywords"][:5] if kw in match_window)
-                # 個人筆記專屬節點需具備關鍵詞交集，避免高頻憲法/訴訟法條誤掛冷門筆記；CORE 爭點給予精準加權
+                if not _is_domain_compatible(case_domain, st, iss_obj):
+                    continue
+                if _has_article_mismatch(st, iss_obj["title"]):
+                    continue
+                kw_hits_cand = sum(1 for kw in iss_obj["keywords"][:6] if len(kw) >= 3 and kw not in _STOP_KEYWORDS and kw in match_window)
+                # 個人筆記專屬節點需具備 >=1 個 3 字以上專有詞交集，杜絕高頻法條誤掛冷門筆記
+                if iss_obj["origin"] == "USER_NOTE" and kw_hits_cand == 0:
+                    continue
                 origin_adj = (
                     (14.0 if iss_obj["origin"] in ("CORE", "TAXONOMY", "CURATED") else 0.0)
-                    + (16.0 * kw_hits_cand)
-                    - (26.0 if (iss_obj["origin"] == "USER_NOTE" and kw_hits_cand == 0) else 0.0)
+                    + (18.0 * kw_hits_cand)
                 )
-                if st_law == "中華民國憲法" and any(k in iss_obj["title"] for k in ("刑法 第", "民法 第", "強制抽血")):
-                    origin_adj -= 30.0
                 prev_s, _ = cand_scores.get(iid, (0.0, st))
                 cand_scores[iid] = (prev_s + base_st + origin_adj, st)
 
-        # 僅在候選不足且（高審級或尚未命中任何法條爭點）時補掃 2/3 字視窗，大幅提升百萬級吞吐量
-        need_kw_fallback = (len(cand_scores) < 2 and auth_score >= 60.0) or (len(cand_scores) == 0 and len(statutes) <= 2)
-        if need_kw_fallback and (len(clean_hint) >= 4 or len(core_seg) >= 45):
-            search_txt = f"{clean_hint} {core_seg[:280]}"
+        # 廢除 2 字通用詞暴力灌分：僅當尚未命中法條爭點且具備 >=2 個 >=3 字專有爭點詞時才補掃
+        if not cand_scores and statutes and (len(clean_hint) >= 6 or len(core_seg) >= 60):
+            search_txt = f"{clean_hint} {core_seg[:320]}"
             seen_toks: Set[str] = set()
-            for chunk in re.findall(r"[\u4e00-\u9fff]{2,16}", search_txt):
+            kw_hit_map: Dict[str, int] = defaultdict(int)
+            for chunk in re.findall(r"[\u4e00-\u9fff]{3,16}", search_txt):
                 c_len = len(chunk)
-                for sz in (2, 3):
+                for sz in (3, 4):
                     if c_len < sz:
                         continue
                     for pos in range(c_len - sz + 1):
                         tok = chunk[pos: pos + sz]
-                        if tok in seen_toks:
+                        if tok in seen_toks or tok in _STOP_KEYWORDS:
                             continue
                         seen_toks.add(tok)
                         iids = kw_to_iids.get(tok)
                         if iids:
-                            sc_add = 16.0 if sz >= 3 else 11.0
                             for iid in iids[:3]:
-                                prev_s, prev_st = cand_scores.get(iid, (0.0, ""))
-                                cand_scores[iid] = (prev_s + sc_add, prev_st)
+                                kw_hit_map[iid] += 1
+            for iid, hit_n in kw_hit_map.items():
+                if hit_n < 2:
+                    continue
+                iss_obj = issues.get(iid)
+                if not iss_obj:
+                    continue
+                # 必須使用判決實際引用的相容法條，禁止用 iss["statutes"][0] 覆蓋判決原引法條
+                compat_st = next(
+                    (st for st in statutes if _is_domain_compatible(case_domain, st, iss_obj) and not _has_article_mismatch(st, iss_obj["title"])),
+                    "",
+                )
+                if compat_st and compat_st in statutes_set:
+                    cand_scores[iid] = (18.0 * hit_n, compat_st)
 
         if not cand_scores:
             return
@@ -1077,29 +1346,37 @@ def classify_and_score_corpus(
             if len(_chunk_seen_nks) > 150000:
                 _chunk_seen_nks.clear()
 
-        top_cap = (1 if auth_score < 60.0 else 2) if source_db == "1m_index" else 4
+        top_cap = (1 if auth_score < 60.0 else 2) if source_db == "1m_index" else 3
         top_cands = sorted(cand_scores.items(), key=lambda x: x[1][0], reverse=True)[:top_cap]
         stance = _detect_stance_cluster(core_seg, court=court, auth_score=auth_score)
         quote = _extract_doctrinal_quote(core_seg, official_holding=official_hold)
-        is_proc_dismiss = (
-            ("憲裁字" in case_id or "不受理" in quote or len(quote) <= 24)
-            and ("本件不受理" in quote or "聲請不受理" in quote or "上訴駁回" in quote)
-            and "按" not in quote
-        )
+        is_substantive_int = 1 if _is_substantive_legal_holding(
+            case_id,
+            quote,
+            core_seg,
+            is_official_ref=bool(official_hold),
+        ) else 0
         cit_cnt = cit_boost.get(nk, 0) + (2 if history_raw and len(history_raw) > 5 else 0)
 
         for iid, (raw_match, matched_stat) in top_cands:
             iss = issues.get(iid)
             if not iss:
                 continue
-            kw_hits = sum(1 for kw in iss["keywords"][:8] if kw in core_seg)
-            holding_sc = min(100.0, max(10.0, raw_match) + kw_hits * 15.0 + (20.0 if (official_hold and not is_proc_dismiss) else 0.0))
-            if is_proc_dismiss:
-                holding_sc = min(holding_sc, 32.0)
-            is_substantive = 0 if is_proc_dismiss else (1 if (holding_sc >= 45.0 or (official_hold and not is_proc_dismiss) or kw_hits >= 2) else 0)
-            canon_st = matched_stat or (iss["statutes"][0] if iss["statutes"] else (statutes[0] if statutes else "綜合爭點"))
+            # 嚴禁使用 iss["statutes"][0] 覆蓋判決原引法條，且必須嚴格符合法條格式
+            canon_st = str(matched_stat or "").strip()
+            if not canon_st or canon_st not in statutes_set or not _is_valid_canon_statute(canon_st):
+                continue
+            if not _is_domain_compatible(case_domain, canon_st, iss) or _has_article_mismatch(canon_st, iss["title"]):
+                continue
+            kw_hits = sum(1 for kw in iss["keywords"][:8] if len(kw) >= 3 and kw not in _STOP_KEYWORDS and kw in core_seg)
+            holding_sc = min(100.0, max(10.0, raw_match) + kw_hits * 15.0 + (20.0 if (official_hold and is_substantive_int) else 0.0))
+            if not is_substantive_int:
+                holding_sc = min(holding_sc, 35.0)
+            is_substantive = is_substantive_int
             sp = _split_statute_pair(canon_st)
-            lw, art = (sp[0], sp[1]) if sp else ("", "")
+            if not sp:
+                continue
+            lw, art = sp[0], sp[1]
             final_sc = round(
                 0.42 * auth_score
                 + 0.35 * holding_sc
@@ -1360,14 +1637,15 @@ def classify_and_score_corpus(
 
     _flush_batches()
 
-    # 統一批次建置雙向裁判 FTS5 索引（全納權威庫／核心精華庫 + Top 250,000 1M 高訊號唯一裁判）
-    logger.info("[FTS5] building labeled_judgments_fts index...")
+    # 統一批次建置雙向裁判 FTS5 索引（僅納實質法理 / 官方具參考價值 / 高等以上裁判，大幅瘦身）
+    logger.info("[FTS5] building compact labeled_judgments_fts index...")
     conn.execute("DELETE FROM labeled_judgments_fts;")
     fts_rows_src = conn.execute(
         """
         SELECT norm_key, case_id, court, case_date, canonical_statute, issue_id, subject, stance_cluster, holding_quote
         FROM judgment_issue_labels
         WHERE source_db != '1m_index'
+          AND (is_substantive_holding = 1 OR is_reference_worthy = 1 OR authority_score >= 60)
         """
     ).fetchall()
     fts_rows_1m = conn.execute(
@@ -1375,9 +1653,10 @@ def classify_and_score_corpus(
         SELECT norm_key, case_id, court, case_date, canonical_statute, issue_id, subject, stance_cluster, holding_quote
         FROM judgment_issue_labels
         WHERE source_db = '1m_index'
+          AND (is_substantive_holding = 1 OR is_reference_worthy = 1 OR authority_score >= 60)
         GROUP BY norm_key
-        ORDER BY is_reference_worthy DESC, authority_score DESC, final_rank_score DESC
-        LIMIT 250000
+        ORDER BY is_reference_worthy DESC, is_substantive_holding DESC, authority_score DESC, final_rank_score DESC
+        LIMIT 200000
         """
     ).fetchall()
     seen_fts_keys: Set[Tuple[str, str, str]] = set()
@@ -1411,23 +1690,28 @@ def classify_and_score_corpus(
 
     total_db_labels = conn.execute("SELECT COUNT(*) FROM judgment_issue_labels").fetchone()[0]
     unique_judgments = conn.execute("SELECT COUNT(DISTINCT norm_key) FROM judgment_issue_labels").fetchone()[0]
-    if use_staging:
-        try:
-            conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
-        except sqlite3.Error as _exc:
-            logger.debug("wal checkpoint skipped: %s", _exc)
+    try:
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+        conn.execute("PRAGMA journal_mode = DELETE;")
+        conn.execute("VACUUM;")
+    except sqlite3.Error as _exc:
+        logger.debug("compact/vacuum skipped: %s", _exc)
     conn.close()
 
     if use_staging:
         tmp_dst = target_db.with_name(f"{target_db.name}.tmp")
         shutil.copy2(str(stage_db), str(tmp_dst))
         os.replace(str(tmp_dst), str(target_db))
-        for ext in ("", "-wal", "-shm"):
-            p_clean = Path(str(stage_db) + ext)
-            try:
-                p_clean.unlink(missing_ok=True)
-            except OSError as _exc:
-                logger.debug("temp cleanup skipped: %s", _exc)
+        for ext in ("-wal", "-shm", "-journal"):
+            for base_p in (stage_db, target_db):
+                try:
+                    Path(str(base_p) + ext).unlink(missing_ok=True)
+                except OSError as _exc:
+                    logger.debug("sidecar cleanup skipped: %s", _exc)
+        try:
+            stage_db.unlink(missing_ok=True)
+        except OSError as _exc:
+            logger.debug("temp cleanup skipped: %s", _exc)
 
     return {
         "judgments_scanned": total_judgments_scanned,

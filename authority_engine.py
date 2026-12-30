@@ -16,8 +16,9 @@ import os
 import re
 import sqlite3
 import tempfile
+import threading
 from pathlib import Path
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List, Optional, Tuple
 import logging
 logger = logging.getLogger(__name__)
 
@@ -105,6 +106,8 @@ def _strict_law_article_match(text: str, law_name: str, clean_no: str) -> bool:
 class JudicialAuthorityEngine:
     def __init__(self, db_path: Optional[Path] = None):
         self.db_path = Path(db_path) if db_path else get_authority_db_path()
+        self._law_prec_cache: Dict[tuple, List[Dict[str, Any]]] = {}
+        self._law_prec_lock = threading.RLock()
         _safe_mkdir(self.db_path.parent)
         if not self.db_path.exists() or self.db_path.stat().st_size < 1000:
             self._init_db()
@@ -266,6 +269,9 @@ class JudicialAuthorityEngine:
                 INSERT INTO authority_fts (id, case_no, title, holding, reasoning, laws_cited)
                 VALUES (?, ?, ?, ?, ?, ?)
             """, (rec_id, case_no, title, holding, reasoning, laws))
+        global _REF_KG_CACHE
+        with _REF_KG_LOCK:
+            _REF_KG_CACHE = None
 
     def search_records(self, *args, **kwargs):
         return self.search_authority(*args, **kwargs)
@@ -435,6 +441,10 @@ class JudicialAuthorityEngine:
                 INSERT INTO precedents_fts (id, case_no, title, holding, reasoning, laws_cited)
                 VALUES (?, ?, ?, ?, ?, ?)
             """, (rec_id, case_no, title, holding, reasoning, laws))
+        with self._law_prec_lock:
+            self._law_prec_cache.clear()
+            self._prec_law_inv = None
+            self._prec_rows_by_id = {}
 
     def import_precedents_from_catalog(self, catalog_path: Optional[Path] = None) -> int:
         candidate_paths = [
@@ -539,56 +549,96 @@ class JudicialAuthorityEngine:
         if not clean_law or not clean_no:
             return []
         safe_limit = max(1, int(limit or 15))
-        zhi_no = clean_no.replace("-", "之") if "-" in clean_no else clean_no
+        cache_key = (clean_law, clean_no, safe_limit)
+        with self._law_prec_lock:
+            cached = self._law_prec_cache.get(cache_key)
+            if cached is not None:
+                return [dict(x) for x in cached]
+            inv = getattr(self, "_prec_law_inv", None)
+            rows_map = getattr(self, "_prec_rows_by_id", None) or {}
 
-        law_variants = [clean_law]
-        if clean_law == "刑法":
-            law_variants.append("中華民國刑法")
-        elif clean_law == "中華民國刑法":
-            law_variants.append("刑法")
-        elif clean_law == "憲法":
-            law_variants.append("中華民國憲法")
-        elif clean_law == "中華民國憲法":
-            law_variants.append("憲法")
+        if inv is None:
+            with self._get_conn(read_only=True) as conn:
+                has_data = conn.execute("SELECT 1 FROM precedents LIMIT 1").fetchone()
+            if not has_data:
+                self.import_precedents_from_catalog()
 
-        match_patterns: List[str] = []
-        for lv in law_variants:
-            match_patterns.extend([
-                f"%{lv}第{clean_no}條%",
-                f"%{lv} 第{clean_no}條%",
-                f"%{lv} 第 {clean_no} 條%",
-                f"%{lv}_{clean_no}%",
-            ])
-            if zhi_no != clean_no:
-                match_patterns.extend([
-                    f"%{lv}第{zhi_no}條%",
-                    f"%{lv}第{clean_no.split('-', 1)[0]}條之{clean_no.split('-', 1)[1]}%",
-                ])
+            tmp_inv: Dict[str, List[Tuple[int, str]]] = {}
+            tmp_rows: Dict[str, Dict[str, Any]] = {}
+            try:
+                with self._get_conn(read_only=True) as conn:
+                    # 單次循序掃描輕量摘要欄位並快取於記憶體（10k 筆僅數 MB），避免 DriveFS 隨機讀取
+                    for row in conn.execute(
+                        "SELECT id, case_no, court, year, date, status, sys_type, laws_cited, title, holding FROM precedents"
+                    ).fetchall():
+                        rid = str(row["id"] or "")
+                        if not rid:
+                            continue
+                        yr_raw = row["year"]
+                        if yr_raw:
+                            yr = int(yr_raw)
+                        else:
+                            m_yr = re.match(r"(\d{2,3})\s*年", rid)
+                            yr = int(m_yr.group(1)) if m_yr else 0
+                        d_item = {
+                            "id": rid,
+                            "case_no": str(row["case_no"] or rid),
+                            "court": str(row["court"] or "最高法院"),
+                            "year": row["year"] or (str(yr) if yr else ""),
+                            "date": str(row["date"] or ""),
+                            "status": str(row["status"] or ""),
+                            "sys_type": str(row["sys_type"] or ""),
+                            "laws_cited": str(row["laws_cited"] or ""),
+                            "title": str(row["title"] or ""),
+                            "holding": str(row["holding"] or ""),
+                        }
+                        tmp_rows[rid] = d_item
+                        txt = f"{d_item['laws_cited']} {d_item['title']} {d_item['holding'][:240]}"
+                        seen_kl = set()
+                        for m in re.finditer(r"([\u4e00-\u9fff]{1,14}?(?:法|條例|規則|憲法))\s*第?\s*(\d+(?:[-之]\d+)?)\s*條(?:\s*之\s*(\d+))?", txt):
+                            lw = re.sub(r"^(?:依|依據|按|違反|適用|參照|準用|就|於|及|與|或)", "", m.group(1)).strip()
+                            if not lw:
+                                continue
+                            if lw == "中華民國刑法":
+                                lw = "刑法"
+                            elif lw == "憲法":
+                                lw = "中華民國憲法"
+                            ano = f"{m.group(2).replace('之','-')}-{m.group(3)}" if m.group(3) else m.group(2).replace("之", "-")
+                            key_l = f"{lw}::{ano}"
+                            if key_l not in seen_kl:
+                                seen_kl.add(key_l)
+                                tmp_inv.setdefault(key_l, []).append((yr, rid))
+                for k_l, vals in tmp_inv.items():
+                    vals.sort(reverse=True)
+                with self._law_prec_lock:
+                    self._prec_law_inv = tmp_inv
+                    self._prec_rows_by_id = tmp_rows
+                    inv = tmp_inv
+                    rows_map = tmp_rows
+            except Exception as _exc:
+                logger.warning("prec_law_inv build skipped: %s", _exc)
+                with self._law_prec_lock:
+                    self._prec_law_inv = {}
+                    self._prec_rows_by_id = {}
+                inv = {}
+                rows_map = {}
 
-        with self._get_conn(read_only=True) as conn:
-            has_data = conn.execute("SELECT 1 FROM precedents LIMIT 1").fetchone()
-        if not has_data:
-            self.import_precedents_from_catalog()
-
-        with self._get_conn(read_only=True) as conn:
-            clauses = ["(p.laws_cited LIKE ? OR p.holding LIKE ? OR p.title LIKE ?)"] * len(match_patterns)
-            fetch_cap = max(safe_limit * 5, 60)
-            sql = f"SELECT * FROM precedents p WHERE {' OR '.join(clauses)} ORDER BY p.year DESC LIMIT ?"
-            flat_params: List[Any] = []
-            for pat in match_patterns:
-                flat_params.extend([pat, pat, pat])
-            flat_params.append(fetch_cap)
-
-            rows = conn.execute(sql, flat_params).fetchall()
-            filtered: List[Dict[str, Any]] = []
-            for r in rows:
-                d = dict(r)
-                blob = " ".join([str(d.get("laws_cited") or ""), str(d.get("holding") or ""), str(d.get("title") or "")])
-                if _strict_law_article_match(blob, clean_law, clean_no):
-                    filtered.append(d)
-                    if len(filtered) >= safe_limit:
-                        break
-            return filtered
+        canon_lookup = "刑法" if clean_law == "中華民國刑法" else ("中華民國憲法" if clean_law == "憲法" else clean_law)
+        cand_pairs = (inv or {}).get(f"{canon_lookup}::{clean_no}", [])
+        filtered: List[Dict[str, Any]] = []
+        for _, rid in cand_pairs:
+            d = rows_map.get(rid)
+            if not d:
+                continue
+            blob = f"{d['laws_cited']} {d['holding']} {d['title']}"
+            if _strict_law_article_match(blob, clean_law, clean_no):
+                filtered.append(dict(d))
+                if len(filtered) >= safe_limit:
+                    break
+        with self._law_prec_lock:
+            if len(self._law_prec_cache) < 512:
+                self._law_prec_cache[cache_key] = [dict(x) for x in filtered]
+        return filtered
 
     def get_authority_stats(self, read_only: bool = True) -> Dict[str, Any]:
         with self._get_conn(read_only=read_only) as conn:
@@ -651,42 +701,160 @@ def _extract_cjk_fallback_terms(text: str, max_terms: int = 4) -> List[str]:
     return terms[:max_terms]
 
 
+_REF_KG_LOCK = threading.RLock()
+_REF_KG_CACHE: Optional[Dict[str, Any]] = None
+
+
+def _get_ref_and_kg_cache() -> Dict[str, Any]:
+    """延遲載入官方 3,071 筆具參考價值裁判與 `legal_kg.db` 準用／共現鄰接快取（執行緒安全、單次載入）。"""
+    global _REF_KG_CACHE
+    with _REF_KG_LOCK:
+        if _REF_KG_CACHE is not None:
+            return _REF_KG_CACHE
+        ref_by_statute: Dict[str, List[Dict[str, Any]]] = {}
+        ref_all: List[Dict[str, Any]] = []
+        kg_neighbors: Dict[str, List[str]] = {}
+        try:
+            from crawler_reference_judgments import get_statute_issue_db_path
+            idb = get_statute_issue_db_path()
+            if idb.exists():
+                conn = sqlite3.connect(str(idb), timeout=15.0)
+                conn.row_factory = sqlite3.Row
+                try:
+                    tbls = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+                    if "reference_judgments" in tbls:
+                        for r in conn.execute(
+                            "SELECT case_no, court, case_date, title, official_holding, related_statutes, authority_tier, source_name "
+                            "FROM reference_judgments WHERE length(official_holding) >= 20 ORDER BY authority_tier DESC, case_date DESC"
+                        ).fetchall():
+                            try:
+                                stats = json.loads(r["related_statutes"] or "[]")
+                            except Exception:
+                                stats = []
+                            item = {
+                                "case_no": str(r["case_no"] or ""),
+                                "court": str(r["court"] or "最高法院"),
+                                "date": str(r["case_date"] or ""),
+                                "title": str(r["title"] or ""),
+                                "category": f"官方具參考價值裁判（{r['source_name'] or '司法院'}）",
+                                "holding": str(r["official_holding"] or "")[:260],
+                                "laws_cited": "、".join(stats[:8]) if isinstance(stats, list) else "",
+                                "statutes": stats if isinstance(stats, list) else [],
+                                "authority_tier": int(r["authority_tier"] or 90),
+                                "is_reference_worthy": True,
+                            }
+                            ref_all.append(item)
+                            for st in item["statutes"]:
+                                if isinstance(st, str) and st:
+                                    ref_by_statute.setdefault(st, []).append(item)
+                finally:
+                    conn.close()
+        except Exception as _exc:
+            logger.debug("ref_judgments cache load skipped: %s", _exc)
+
+        try:
+            from legal_kg_builder import get_legal_kg_db_path
+            kg_p = get_legal_kg_db_path()
+            if kg_p.exists():
+                kconn = sqlite3.connect(str(kg_p), timeout=15.0)
+                try:
+                    for src, dst in kconn.execute(
+                        "SELECT src, dst FROM kg_edges WHERE relation IN ('MUTATIS_MUTANDIS', 'REFER_TO', 'CO_CITED') AND weight >= 1.5 ORDER BY weight DESC"
+                    ).fetchall():
+                        ds = str(dst)
+                        if ds.startswith("issue:"):
+                            continue
+                        lst = kg_neighbors.setdefault(str(src), [])
+                        if len(lst) < 6 and ds not in lst:
+                            lst.append(ds)
+                finally:
+                    kconn.close()
+        except Exception as _exc:
+            logger.debug("legal_kg cache load skipped: %s", _exc)
+
+        auth_all: List[Dict[str, Any]] = []
+        try:
+            eng = get_engine()
+            with eng._get_conn(read_only=True) as aconn:
+                for r in aconn.execute(
+                    "SELECT case_no, title, court, date, sub_type, holding, reasoning, laws_cited FROM authority_records ORDER BY date DESC"
+                ).fetchall():
+                    h_txt = str(r["holding"] or r["reasoning"] or "")
+                    auth_all.append({
+                        "case_no": str(r["case_no"] or ""),
+                        "title": str(r["title"] or ""),
+                        "court": str(r["court"] or "憲法法庭/最高法院"),
+                        "date": str(r["date"] or ""),
+                        "category": str(r["sub_type"] or "權威裁決"),
+                        "holding": h_txt[:260],
+                        "laws_cited": str(r["laws_cited"] or ""),
+                    })
+        except Exception as _exc:
+            logger.debug("authority_records cache load skipped: %s", _exc)
+
+        _REF_KG_CACHE = {"ref_by_statute": ref_by_statute, "ref_all": ref_all, "kg_neighbors": kg_neighbors, "auth_all": auth_all}
+        return _REF_KG_CACHE
+
+
 def get_dynamic_legal_grounding(topic_or_facts: str, subject: str = "", limit: int = 5) -> Dict[str, Any]:
     """
     【AI 防字號幻覺動態 Grounding 檢索引擎】
-    支援「第X條之Y / 第X-Y條」法條萃取，並以中文片語切分避免無空白長句查無資料。
+    優先從記憶體快取檢索 3,071 筆官方具參考價值裁判與 `legal_kg.db` 準用／共現法條，
+    不足再回退至 `judicial_authority.db` 與百萬裁判庫；支援「第X條之Y / 第X-Y條」。
     """
     if not topic_or_facts or not topic_or_facts.strip():
-        return {"citations": [], "grounding_prompt_block": ""}
+        return {"citations": [], "grounding_prompt_block": "", "kg_related_statutes": []}
 
     eng = get_engine()
     citations: List[Dict[str, Any]] = []
     seen_ids = set()
+    kg_related: List[str] = []
+    ref_cache = _get_ref_and_kg_cache()
+    ref_by_stat = ref_cache["ref_by_statute"]
+    ref_all = ref_cache["ref_all"]
+    kg_map = ref_cache["kg_neighbors"]
 
     # 1. 萃取法條關鍵字（支援民法/刑法/憲法、第X條之Y與第X-Y條，並排除前置動詞/介詞）
     law_matches = re.findall(
         r"(?:中華民國)?(憲法增修條文|憲法訴訟法|民事訴訟法|刑事訴訟法|行政訴訟法|行政程序法|行政罰法|行政執行法|國家賠償法|勞動基準法|證券交易法|強制執行法|消費者保護法|土地法|公司法|票據法|保險法|海商法|智慧財產案件審理法|著作權法|商標法|專利法|營業秘密法|家事事件法|民法|刑法|憲法|[一-龥]{2,14}(?:法|條例))\s*第?\s*(\d+(?:之\d+|-\d+)?)\s*條(?:\s*之\s*(\d+))?",
         topic_or_facts,
     )
+    parsed_statutes: List[str] = []
     for raw_law_name, art_no, post_sub in law_matches[:3]:
         law_name = re.sub(r"^(?:依|依據|按|違反|適用|參照|準用|就|於|及|與|或)", "", raw_law_name).strip() or raw_law_name
         full_no = f"{art_no}-{post_sub}" if post_sub and ("-" not in art_no and "之" not in art_no) else art_no.replace("之", "-")
-        try:
-            laws_p = eng.get_precedents_by_law(law_name, full_no, limit=2)
-            for p in laws_p:
-                cid = p.get("case_no") or p.get("id")
-                if cid and cid not in seen_ids:
-                    seen_ids.add(cid)
-                    citations.append({
-                        "case_no": p.get("case_no", ""),
-                        "court": p.get("court", "最高法院"),
-                        "date": p.get("date", ""),
-                        "category": f"最高法院{p.get('status', '裁判')}",
-                        "holding": (p.get("holding") or "")[:260],
-                        "laws_cited": p.get("laws_cited", ""),
-                    })
-        except Exception as _exc:
-            logger.debug("suppressed: %s", _exc)
+        canon_st = f"{'中華民國憲法' if law_name == '憲法' else law_name}第{full_no}條"
+        parsed_statutes.append(canon_st)
+        for nb in kg_map.get(canon_st, [])[:4]:
+            if nb not in kg_related and nb not in parsed_statutes:
+                kg_related.append(nb)
+
+        # Priority 0: 官方具參考價值裁判（毫秒級記憶體命中，最高權威）
+        for r_item in ref_by_stat.get(canon_st, [])[:3]:
+            if len(citations) >= limit:
+                break
+            cid = r_item["case_no"]
+            if cid and cid not in seen_ids:
+                seen_ids.add(cid)
+                citations.append({k: v for k, v in r_item.items() if k != "statutes"})
+
+        if len(citations) < limit:
+            try:
+                laws_p = eng.get_precedents_by_law(law_name, full_no, limit=3)
+                for p in laws_p:
+                    cid = p.get("case_no") or p.get("id")
+                    if cid and cid not in seen_ids:
+                        seen_ids.add(cid)
+                        citations.append({
+                            "case_no": p.get("case_no", ""),
+                            "court": p.get("court", "最高法院"),
+                            "date": p.get("date", ""),
+                            "category": f"最高法院{p.get('status', '裁判')}",
+                            "holding": (p.get("holding") or "")[:260],
+                            "laws_cited": p.get("laws_cited", ""),
+                        })
+            except Exception as _exc:
+                logger.debug("suppressed: %s", _exc)
 
     # 2. 萃取法律概念關鍵詞
     common_concepts = [
@@ -699,47 +867,99 @@ def get_dynamic_legal_grounding(topic_or_facts: str, subject: str = "", limit: i
     ]
     concept_kw = [c for c in common_concepts if c in topic_or_facts]
 
+    # Priority 0b: 以概念關鍵詞補掃官方具參考價值裁判要旨（避免長句落入百萬庫 FTS 慢查詢）
+    for c_kw in concept_kw[:3]:
+        if len(citations) >= limit:
+            break
+        for r_item in ref_all:
+            if len(citations) >= limit:
+                break
+            cid = r_item["case_no"]
+            if cid in seen_ids:
+                continue
+            if c_kw in r_item["holding"] or c_kw in r_item["title"]:
+                seen_ids.add(cid)
+                citations.append({k: v for k, v in r_item.items() if k != "statutes"})
+
     search_queries = concept_kw[:3]
     if not search_queries:
         search_queries = _extract_cjk_fallback_terms(topic_or_facts, max_terms=3)
 
+    # Priority 0c: 記憶體權威庫 (1,263 筆) 與已載入判例摘要快取 (10,444 筆) 檢索，徹底消除 DriveFS 隨機 I/O 長尾
+    auth_all = ref_cache.get("auth_all") or []
+    with eng._law_prec_lock:
+        prec_rows_mem = list((getattr(eng, "_prec_rows_by_id", None) or {}).values())
+    sys_t = subject if subject in ["民事", "刑事", "行政"] else ""
+
     for q in search_queries:
         if len(citations) >= limit:
             break
-        try:
-            for r in eng.search_authority(query=q, limit=2):
-                cid = r.get("case_no") or r.get("title")
-                if cid and cid not in seen_ids:
+        if auth_all:
+            for r in auth_all:
+                if len(citations) >= limit:
+                    break
+                cid = r["case_no"] or r["title"]
+                if not cid or cid in seen_ids:
+                    continue
+                if q in r["title"] or q in r["holding"] or q in r["laws_cited"]:
+                    seen_ids.add(cid)
+                    citations.append({k: v for k, v in r.items() if k != "title"})
+        else:
+            try:
+                for r in eng.search_authority(query=q, limit=2):
+                    cid = r.get("case_no") or r.get("title")
+                    if cid and cid not in seen_ids:
+                        seen_ids.add(cid)
+                        citations.append({
+                            "case_no": r.get("case_no", ""),
+                            "court": r.get("court", "憲法法庭/最高法院"),
+                            "date": r.get("date", ""),
+                            "category": r.get("sub_type", "權威裁決"),
+                            "holding": (r.get("holding") or r.get("reasoning", ""))[:260],
+                            "laws_cited": r.get("laws_cited", ""),
+                        })
+            except Exception as _exc:
+                logger.debug("suppressed: %s", _exc)
+
+        if len(citations) >= limit:
+            break
+        if prec_rows_mem:
+            for p in prec_rows_mem:
+                if len(citations) >= limit:
+                    break
+                if sys_t and sys_t not in p.get("sys_type", ""):
+                    continue
+                cid = p["case_no"] or p["id"]
+                if not cid or cid in seen_ids:
+                    continue
+                if q in p["holding"] or q in p["title"] or q in p["laws_cited"]:
                     seen_ids.add(cid)
                     citations.append({
-                        "case_no": r.get("case_no", ""),
-                        "court": r.get("court", "憲法法庭/最高法院"),
-                        "date": r.get("date", ""),
-                        "category": r.get("sub_type", "權威裁決"),
-                        "holding": (r.get("holding") or r.get("reasoning", ""))[:260],
-                        "laws_cited": r.get("laws_cited", ""),
+                        "case_no": p["case_no"],
+                        "court": p["court"],
+                        "date": p["date"],
+                        "category": f"最高法院{p['status'] or '裁判'}",
+                        "holding": p["holding"][:260],
+                        "laws_cited": p["laws_cited"],
                     })
-        except Exception as _exc:
-            logger.debug("suppressed: %s", _exc)
+        else:
+            try:
+                for p in eng.search_precedents(keyword=q, sys_type=sys_t or "全部", limit=2):
+                    cid = p.get("case_no") or p.get("id")
+                    if cid and cid not in seen_ids:
+                        seen_ids.add(cid)
+                        citations.append({
+                            "case_no": p.get("case_no", ""),
+                            "court": p.get("court", "最高法院"),
+                            "date": p.get("date", ""),
+                            "category": f"最高法院{p.get('status', '裁判')}",
+                            "holding": (p.get("holding") or p.get("reasoning", ""))[:260],
+                            "laws_cited": p.get("laws_cited", ""),
+                        })
+            except Exception as _exc:
+                logger.debug("suppressed: %s", _exc)
 
-        try:
-            sys_t = subject if subject in ["民事", "刑事", "行政"] else "全部"
-            for p in eng.search_precedents(keyword=q, sys_type=sys_t, limit=2):
-                cid = p.get("case_no") or p.get("id")
-                if cid and cid not in seen_ids:
-                    seen_ids.add(cid)
-                    citations.append({
-                        "case_no": p.get("case_no", ""),
-                        "court": p.get("court", "最高法院"),
-                        "date": p.get("date", ""),
-                        "category": f"最高法院{p.get('status', '裁判')}",
-                        "holding": (p.get("holding") or p.get("reasoning", ""))[:260],
-                        "laws_cited": p.get("laws_cited", ""),
-                    })
-        except Exception as _exc:
-            logger.debug("suppressed: %s", _exc)
-
-        if len(citations) < limit:
+        if len(citations) < 2:
             try:
                 from build_million_judgments_db import get_million_db_engine
                 m_engine = get_million_db_engine()
@@ -778,6 +998,8 @@ def get_dynamic_legal_grounding(topic_or_facts: str, subject: str = "", limit: i
             lines.append(f"   - 核心裁判要旨：{c['holding']}")
             if c.get("laws_cited"):
                 lines.append(f"   - 適用法條：{c['laws_cited']}")
+        if kg_related:
+            lines.append(f"\n🔗 知識圖譜關聯準用／共現法條：{', '.join(kg_related[:8])}")
         lines.append("\n【嚴格防幻覺遵循指令（極度重要）】：")
         lines.append("1. 本次論理、題目詳解、擬答或評閱中凡提及具體裁判字號者，必須【百分之百嚴格僅限引用上述真實裁判清單】！")
         lines.append("2. 嚴禁自行臆造、捏造或組合任何未包含於上述清單中的案號或字號！")
@@ -787,6 +1009,7 @@ def get_dynamic_legal_grounding(topic_or_facts: str, subject: str = "", limit: i
     return {
         "citations": final_citations,
         "grounding_prompt_block": prompt_block,
+        "kg_related_statutes": kg_related[:8],
     }
 
 

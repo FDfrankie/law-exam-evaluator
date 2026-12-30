@@ -993,11 +993,14 @@ def render(ctx: Dict[str, Any]) -> None:
                 act1, act2, act3, act4, act5 = st.columns(5)
                 with act1:
                     if st.button(f"📝 帶入試卷評分標準", key=f"btn_pass_eval_{idx}", width="stretch"):
-                        st.session_state["question_text_content"] = f"【依據法規審理】：{lname} {ano_disp}\n\n【條文內容】：\n{format_legal_article_text(content)}"
-                        st.session_state["rubric_text_content"] = f"【評分指標與法規依據】：\n1. 正確引述 {lname} {ano_disp} 之構成要件與法律效果。\n2. 參酌相關實務見解與立法理由進行涵攝。"
-                        st.session_state["imported_from_bank_label"] = f"六法條文【{lname} {ano_disp}】"
-                        st.session_state["app_mode"] = MODE_EVAL; st.session_state["nav_sidebar_radio_mode"] = MODE_EVAL
-                        st.rerun()
+                        navigate_to(
+                            MODE_EVAL,
+                            extra_state={
+                                "question_text_content": f"【依據法規審理】：{lname} {ano_disp}\n\n【條文內容】：\n{format_legal_article_text(content)}",
+                                "rubric_text_content": f"【評分指標與法規依據】：\n1. 正確引述 {lname} {ano_disp} 之構成要件與法律效果。\n2. 參酌相關實務見解與立法理由進行涵攝。",
+                                "imported_from_bank_label": f"六法條文【{lname} {ano_disp}】",
+                            },
+                        )
                 with act2:
                     if st.button(f"🔍 帶入法學檢索樞紐", key=f"btn_pass_query_{idx}", width="stretch"):
                         navigate_to(

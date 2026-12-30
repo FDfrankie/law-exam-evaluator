@@ -2394,6 +2394,25 @@ def test_79_judgment_issue_labels_three_reps_and_notes_fusion():
         fts_res = lil.search_fused_issues_and_judgments("純粹經濟", db_path=tmp_db, only_with_notes=True, only_reference_worthy=True)
         assert len(fts_res["issues"]) == 1 and len(fts_res["judgments"]) == 1
 
+    # Negative regression gates (Part A): domain isolation, strict statute key, article mismatch, PDF noise, substantive holding
+    assert not lil._is_valid_canon_statute("主要審查系爭法律或命令規範是否逾越憲法第23條")
+    assert not lil._is_valid_canon_statute("綜合爭點")
+    assert lil._is_valid_canon_statute("民法第184條") and lil._is_valid_canon_statute("刑法第185-3條")
+    assert not lil._is_domain_compatible("criminal", "民法第71條", {"subject": "民事訴訟法", "title": "當事人適格"})
+    assert not lil._is_domain_compatible("admin", "民事訴訟法第79條", {"subject": "民事訴訟法", "title": "訴訟費用"})
+    assert not lil._is_domain_compatible("constitutional", "民法第71條", {"subject": "民事訴訟法", "title": "當事人適格"})
+    assert lil._has_article_mismatch("刑法第4條", "【中華民國刑法 第 42 條・構成要件解釋】")
+    assert lil._has_article_mismatch("民法第7條", "僱用人侵權責任")
+    assert lil._has_article_mismatch("民法第3條", "無法律上原因")
+    assert not lil._has_article_mismatch("刑法第62條", "【中華民國刑法 第 62 條・構成要件解釋】")
+    cleaned_pdf = lil._clean_pdf_noise_lines("第 一 章 通則\n列印時間：114/05/01\n頁次：1/10\n民法第184條構成要件為故意過失侵害權利。")
+    assert "列印時間" not in cleaned_pdf and "頁次" not in cleaned_pdf and "民法第184條" in cleaned_pdf
+    assert not lil._is_substantive_legal_holding("最高法院108年度台上字第1343號", "原判決關於命上訴人再給付新臺幣八十四萬元本息部分廢棄，發回臺灣高等法院。", "")
+    assert not lil._is_substantive_legal_holding("憲法法庭112年憲裁字第122號裁定", "本件不受理。", "")
+    assert not lil._is_substantive_legal_holding("臺灣橋頭地方法院107年度訴字第148號判決", "被告應給付原告新臺幣參拾萬貳仟伍佰參拾元，及自民國106年起計算之利息。", "")
+    assert lil._is_substantive_legal_holding("最高法院113年度台抗字第842號裁定", "按所謂類推適用，係就法律未規定之事項，比附援引與其性質相類似事項之規定。", "", is_official_ref=True)
+    assert "navigate_to(\n                            MODE_EVAL" in (CODE_DIR / "views" / "mode_six_codes.py").read_text(encoding="utf-8")
+
 
 def test_80_legal_kg_and_tw_bar_issue_bench_100():
     """驗證雙向法學知識圖譜與 100 題 TW-BarIssueBench（Recall@10>=95%、Groundedness>=99.9%、P95<100ms）。"""
