@@ -9,6 +9,7 @@
 4. 本機資料庫儲存於 data/judicial_authority.db 的 precedents 表。
 5. 自動掛載與同步 FTS5 全文索引，支援毫秒級法條與關鍵字檢索。
 """
+import logging
 
 import os
 import sys
@@ -26,13 +27,13 @@ from typing import Dict, Any, List, Optional, Tuple
 if hasattr(sys.stdout, "reconfigure"):
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    except Exception:
-        pass
+    except Exception as _exc:
+        logging.getLogger(__name__).debug("suppressed: %s", _exc)
 if hasattr(sys.stderr, "reconfigure"):
     try:
         sys.stderr.reconfigure(encoding="utf-8", errors="replace")
-    except Exception:
-        pass
+    except Exception as _exc:
+        logging.getLogger(__name__).debug("suppressed: %s", _exc)
 
 try:
     import requests

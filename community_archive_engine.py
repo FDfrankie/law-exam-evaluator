@@ -5,6 +5,7 @@
 2. 使用者上傳之所有講義與筆記（手寫/PDF/Word），自動新建獨立檔案收藏至社群筆記庫，並實時注入六法條文註記與筆記大庫。
 3. 支援跨考科分類檢索、即時匯入作答、一鍵命題與二試評分聯動。
 """
+import logging
 import os
 import sys
 import json
@@ -274,15 +275,15 @@ def archive_uploaded_note(
     try:
         from six_codes_engine import clear_six_codes_cache
         clear_six_codes_cache()
-    except Exception:
-        pass
+    except Exception as _exc:
+        logging.getLogger(__name__).debug("suppressed: %s", _exc)
     try:
         iun_mod = sys.modules.get("ingest_user_notes_to_sft")
         if iun_mod is not None:
             iun_mod._DRIVE_NOTES_CACHE = None
             iun_mod._DRIVE_NOTES_CACHE_TIME = 0
-    except Exception:
-        pass
+    except Exception as _exc:
+        logging.getLogger(__name__).debug("suppressed: %s", _exc)
 
     return record
 

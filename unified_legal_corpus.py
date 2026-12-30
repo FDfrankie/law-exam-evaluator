@@ -156,8 +156,8 @@ class UnifiedLegalCorpusEngine:
                         break
             if isinstance(law_map, dict):
                 six_codes_count = len(law_map)
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("suppressed: %s", _exc)
 
         chlaw_count = 0
         if (self.chlaw_path and self.chlaw_path.exists()) or six_codes_count == 0:
@@ -181,8 +181,8 @@ class UnifiedLegalCorpusEngine:
             eng = get_million_db_engine()
             db_mode = getattr(eng, "db_mode", "empty")
             jud_count = eng.get_total_count()
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("suppressed: %s", _exc)
 
         prec_count = 0
         auth_count = 0
@@ -191,8 +191,8 @@ class UnifiedLegalCorpusEngine:
             st = get_engine().get_authority_stats()
             prec_count = int(st.get("total_precedents", 0) or 0)
             auth_count = int(st.get("total_authority", 0) or 0)
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("suppressed: %s", _exc)
         if prec_count <= 0:
             prec_count = len(self._load_precedents())
         if auth_count <= 0:
@@ -228,8 +228,8 @@ class UnifiedLegalCorpusEngine:
             try:
                 with open(self.precedents_path, "r", encoding="utf-8") as f:
                     self._precedents_cache = json.load(f)
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("suppressed: %s", _exc)
         return self._precedents_cache
 
     def _load_coursework(self) -> List[Dict[str, Any]]:
@@ -240,8 +240,8 @@ class UnifiedLegalCorpusEngine:
             try:
                 with open(self.coursework_path, "r", encoding="utf-8") as f:
                     self._coursework_cache = json.load(f)
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("suppressed: %s", _exc)
         return self._coursework_cache
 
     def _load_interpretations(self) -> List[Dict[str, Any]]:
@@ -252,8 +252,8 @@ class UnifiedLegalCorpusEngine:
             try:
                 with open(self.interp_path, "r", encoding="utf-8") as f:
                     self._interp_cache = json.load(f)
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("suppressed: %s", _exc)
         return self._interp_cache
 
     def _search_statutes(self, q_raw: str, q_clean: str, limit: int) -> List[Dict[str, Any]]:
@@ -401,7 +401,7 @@ class UnifiedLegalCorpusEngine:
                     {
                         "category": "MY_NOTES",
                         "badge": f"📒 個人筆記｜{n.get('subject', '')}",
-                        "title": n.get("filename", "未命名筆記"),
+                        "title": n.get("filename", n.get("note_id", "未命名筆記")),
                         "sub_title": f"{n.get('subject', '')} ｜ {n.get('note_id', '')}",
                         "case_id": n.get("note_id", ""),
                         "court": f"個人筆記｜{n.get('subject', '')}",
@@ -412,7 +412,8 @@ class UnifiedLegalCorpusEngine:
                     }
                     for n in note_hits
                 ]
-            except Exception:
+            except Exception as _exc:
+                logger.warning("MY_NOTES search failed: %s", _exc)
                 return []
 
         # 1. 檢索現行法律法條
@@ -447,8 +448,8 @@ class UnifiedLegalCorpusEngine:
                             "status": ap.get("status", "有效判例"),
                             "url": "https://judgment.judicial.gov.tw/FJUD/default.aspx",
                         })
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("suppressed: %s", _exc)
             if len(prec_hits) < bucket_cap:
                 for p in self._load_precedents():
                     c_id = p.get("case_id") or p.get("precedent_id") or ""
@@ -506,8 +507,8 @@ class UnifiedLegalCorpusEngine:
                             "holding": (holding[:160] + "...") if len(holding) > 160 else holding,
                             "url": "https://cons.judicial.gov.tw" if _cat == "CONSTITUTIONAL" else "https://judgment.judicial.gov.tw/FJUD/default.aspx",
                         })
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("suppressed: %s", _exc)
             for interp in self._load_interpretations():
                 c_no = interp.get("case_no") or interp.get("title", "")
                 if not c_no or c_no in seen_const:

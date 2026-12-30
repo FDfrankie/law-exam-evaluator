@@ -68,8 +68,8 @@ def chinese_to_number(ch_str: str) -> int:
     if is_pure_digits and digits:
         try:
             return int(digits)
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("suppressed: %s", _exc)
 
     ch_str = ch_str.translate(FULL_TO_HALF)
     total = 0
@@ -161,8 +161,8 @@ class CaseCitationVerifier:
             try:
                 for f in self.const_dir.glob("*.json"):
                     self._const_file_map[f.name] = f
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("suppressed: %s", _exc)
         return self._const_file_map
 
     def _get_precedents_catalog(self) -> List[Dict[str, Any]]:
@@ -459,8 +459,8 @@ class CaseCitationVerifier:
                                 meta = json.loads(row["extra_meta"] or "{}")
                                 if isinstance(meta, dict):
                                     src_url = str(meta.get("source_url") or "").strip()
-                            except Exception:
-                                pass
+                            except Exception as _exc:
+                                logger.debug("suppressed: %s", _exc)
                             result["is_verified"] = True
                             result["match_source"] = "AUTHORITY_DB_CONSTITUTIONAL"
                             result["case_id"] = c_no
@@ -510,8 +510,8 @@ class CaseCitationVerifier:
                                 meta = json.loads(row["extra_meta"] or "{}")
                                 if isinstance(meta, dict):
                                     src_url = str(meta.get("source_url") or meta.get("data_url") or "").strip()
-                            except Exception:
-                                pass
+                            except Exception as _exc:
+                                logger.debug("suppressed: %s", _exc)
                             result["is_verified"] = True
                             result["match_source"] = "AUTHORITY_DB_INTERPRETATION"
                             result["case_id"] = c_no
@@ -547,8 +547,8 @@ class CaseCitationVerifier:
                         result["laws_cited"] = "、".join(lc_m) if isinstance(lc_m, list) else str(lc_m or "")
                         result["official_url"] = m_res.get("official_url") or self.build_official_judicial_url(result["case_id"], m_res.get("jid", ""))
                         return result
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("suppressed: %s", _exc)
 
         # ---------------------------------------------------------------------
         # 檢驗情境 D: 判例精選庫與最高法院決議/大法庭（嚴格防偽比對）
@@ -627,8 +627,8 @@ class CaseCitationVerifier:
                                 meta = json.loads(auth_row["extra_meta"] or "{}")
                                 if isinstance(meta, dict):
                                     src_url = str(meta.get("source_url") or "").strip()
-                            except Exception:
-                                pass
+                            except Exception as _exc:
+                                logger.debug("suppressed: %s", _exc)
                             result["is_verified"] = True
                             result["match_source"] = "AUTHORITY_DB_RECORDS"
                             result["case_id"] = c_no
@@ -741,8 +741,8 @@ class CaseCitationVerifier:
             cnt = get_million_db_engine().get_total_count()
             if cnt > 0:
                 db_scale_str = f"{cnt:,} 筆"
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("suppressed: %s", _exc)
 
         md_lines = [
             "\n\n---\n",

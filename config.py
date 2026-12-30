@@ -1,3 +1,4 @@
+import logging
 import sys
 import os
 import hmac
@@ -10,8 +11,8 @@ try:
     if env_path.exists():
         try:
             load_dotenv(env_path)
-        except Exception:
-            pass
+        except Exception as _exc:
+            logging.getLogger(__name__).debug("suppressed: %s", _exc)
 except ImportError:
     pass
 
@@ -27,8 +28,8 @@ def _get_streamlit_secret(name: str) -> str:
             )
             if val is not None and str(val).strip():
                 return str(val).strip()
-    except Exception:
-        pass
+    except Exception as _exc:
+        logging.getLogger(__name__).debug("suppressed: %s", _exc)
     return ""
 
 
@@ -46,8 +47,8 @@ def _resolve_gemini_api_key(explicit_key: Optional[str] = None) -> Tuple[str, st
             )
             if val is not None and str(val).strip():
                 return str(val).strip(), "byok"
-    except Exception:
-        pass
+    except Exception as _exc:
+        logging.getLogger(__name__).debug("suppressed: %s", _exc)
 
     secret_key = _get_streamlit_secret("GEMINI_API_KEY")
     if secret_key:
@@ -200,8 +201,8 @@ def get_judgements_dir() -> Path:
             import streamlit as st
             if hasattr(st, "secrets") and "JUDGEMENTS_DIR" in st.secrets:
                 custom_j = str(st.secrets["JUDGEMENTS_DIR"]).strip()
-        except Exception:
-            pass
+        except Exception as _exc:
+            logging.getLogger(__name__).debug("suppressed: %s", _exc)
     if custom_j and Path(custom_j).exists():
         return Path(custom_j)
 

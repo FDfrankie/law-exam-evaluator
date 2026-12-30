@@ -164,8 +164,8 @@ def format_statute_citations_display(laws_input) -> List[str]:
                 parsed = ast.literal_eval(raw_s)
                 if isinstance(parsed, list):
                     tokens = [str(x).strip() for x in parsed if str(x).strip()]
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("suppressed: %s", _exc)
         if not tokens:
             parts = re.split(r'[,、;\n\r]+', raw_s)
             return [p.strip() for p in parts if p.strip()]
@@ -308,8 +308,8 @@ class LegalCrossReferenceEngine:
                 if name:
                     self._orders_cache[name] = item
                     self._orders_name_index.append(name)
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("suppressed: %s", _exc)
 
     def _ensure_stage2_loaded(self):
         """單次預載 authority_records / precedents / exam_judgments_meta 輕量欄位至記憶體，消除跨條文重複 LIKE 全表掃描。"""
@@ -560,8 +560,8 @@ class LegalCrossReferenceEngine:
                     leg_det = sc_mod.get_article_legislative_details(law_name, art_no, content=content)
                     if isinstance(leg_det, dict):
                         reason = leg_det.get("legislative_intent") or leg_det.get("summary_reasons") or ""
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    logger.debug("suppressed: %s", _exc)
 
                 statutes.append({
                     "raw": clean_item,
@@ -842,8 +842,8 @@ class LegalCrossReferenceEngine:
                             "laws_cited": raw_lc or cited_target,
                             "official_url": r.get("official_url") or db_engine.get_official_url(cid, r.get("jid", ""))
                         })
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("suppressed: %s", _exc)
 
         # 4. 排序邏輯 (Sorting)
         if order_by == "date_desc":

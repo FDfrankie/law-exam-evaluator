@@ -14,6 +14,7 @@ code/build_massive_issues_db.py
 全庫規模突破 3,000+ 個具備實務字號、學說肯否二說與 IRAC 考點的實質爭點！
 輸出產物：data/statute_issues_massive.json
 """
+import logging
 
 import sys
 import os
@@ -26,8 +27,8 @@ from typing import Dict, List, Any
 if hasattr(sys.stdout, "reconfigure"):
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    except Exception:
-        pass
+    except Exception as _exc:
+        logging.getLogger(__name__).debug("suppressed: %s", _exc)
 
 # 嘗試定位 DATA_DIR
 try:

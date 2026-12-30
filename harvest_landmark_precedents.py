@@ -8,6 +8,7 @@
 5. 最高法院歷年經典裁判與判例大系
 生成 precedents_catalog.json 以支援「AI 爭點查詢」離線/在線混合超高速檢索。
 """
+import logging
 import os
 import sys
 import json
@@ -19,13 +20,13 @@ from typing import List, Dict, Any, Optional
 if hasattr(sys.stdout, "reconfigure"):
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    except Exception:
-        pass
+    except Exception as _exc:
+        logging.getLogger(__name__).debug("suppressed: %s", _exc)
 if hasattr(sys.stderr, "reconfigure"):
     try:
         sys.stderr.reconfigure(encoding="utf-8", errors="replace")
-    except Exception:
-        pass
+    except Exception as _exc:
+        logging.getLogger(__name__).debug("suppressed: %s", _exc)
 
 
 from config import DATA_DIR, RAW_DATA_DIR
@@ -201,8 +202,8 @@ def build_precedents_catalog():
                     }
                     all_precedents.append(item)
                     const_count += 1
-            except Exception:
-                pass
+            except Exception as _exc:
+                logging.getLogger(__name__).debug("suppressed: %s", _exc)
     print(f"  ✅ 成功索引編纂 {const_count} 份憲法法庭判決與大法官解釋！")
 
     # 3. 儲存至本地與倉庫鏡像（含非空與防截斷保護 + .tmp/os.replace 原子寫入）
@@ -227,8 +228,8 @@ def build_precedents_catalog():
                         f"已拒絕覆寫以防止截斷：{target_path}"
                     )
                     return False
-            except Exception:
-                pass
+            except Exception as _exc:
+                logging.getLogger(__name__).debug("suppressed: %s", _exc)
 
         payload_str = json.dumps(records, ensure_ascii=False, indent=2)
         if not payload_str or len(payload_str.strip()) < 10:

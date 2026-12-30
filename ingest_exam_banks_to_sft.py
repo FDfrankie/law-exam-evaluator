@@ -4,6 +4,7 @@
 2. 完整蒸餾臺大法研所、臺大轉學考、考選部司法官律師等 127 份歷年真題與申論實例試題
 3. 輸出高品質、標準化之 instruction / input / output SFT 訓練語料
 """
+import logging
 import os
 import sys
 import json
@@ -17,8 +18,8 @@ from typing import List, Dict, Any
 if sys.stdout.encoding and sys.stdout.encoding.lower() != 'utf-8':
     try:
         sys.stdout.reconfigure(encoding='utf-8', errors='replace')
-    except Exception:
-        pass
+    except Exception as _exc:
+        logging.getLogger(__name__).debug("suppressed: %s", _exc)
 
 from config import DATA_DIR
 

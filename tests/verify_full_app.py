@@ -26,6 +26,17 @@ if str(CODE_DIR) not in sys.path:
     sys.path.insert(0, str(CODE_DIR))
 
 
+def _read_ui_bundle_text() -> str:
+    """讀取模組化後之 app.py + services/ + views/ + ui/ 全部前端程式原文，供跨模式回歸檢查。"""
+    parts = [(CODE_DIR / "app.py").read_text(encoding="utf-8", errors="ignore")]
+    for sub in ("services", "views", "ui"):
+        d = CODE_DIR / sub
+        if d.exists():
+            for p in sorted(d.glob("*.py")):
+                parts.append(p.read_text(encoding="utf-8", errors="ignore"))
+    return "\n".join(parts)
+
+
 # ---------------------------------------------------------------------------
 # 1. 全專案語法與 Import 完整性
 # ---------------------------------------------------------------------------
@@ -700,7 +711,7 @@ def test_21_database_activation():
 # 22. 文案去 AI 味與無效連結靜態檢核
 # ---------------------------------------------------------------------------
 def test_22_copy_de_ai_static_audit():
-    app_txt = (CODE_DIR / "app.py").read_text(encoding="utf-8", errors="ignore")
+    app_txt = _read_ui_bundle_text()
     for bad in ("多模態神經網路", "煉金工坊", "AI 大法官書記處", "4,088+", "docdata.aspx?fid=38", "docdata.aspx?fid=100"):
         assert bad not in app_txt, f"Forbidden buzzword or broken URL still in app.py: {bad}"
 
@@ -985,7 +996,7 @@ def test_39_ui_components_iframe_and_no_forced_a():
     assert retry["answer_key"]["1"] == ""
     assert "st.iframe" in inspect.getsource(_render_html_iframe)
 
-    app_txt = (CODE_DIR / "app.py").read_text(encoding="utf-8")
+    app_txt = _read_ui_bundle_text()
     for forbidden in (
         "st.components.v1.html",
         "components.v1",
@@ -1138,8 +1149,8 @@ def test_49_sidebar_4_groups_and_all_11_slots():
 def test_50_stage3_tls_auth_and_sft_guard():
     import config
 
-    app_txt = (CODE_DIR / "app.py").read_text(encoding="utf-8")
-    assert "verify=False" not in app_txt, "app.py must not contain verify=False"
+    app_txt = _read_ui_bundle_text()
+    assert "verify=False" not in app_txt, "UI bundle must not contain verify=False"
     assert "_DB_ASSETS_LOCK" in app_txt and "PRAGMA quick_check" in app_txt
 
     idx_tab4 = app_txt.find("        with sft_tab4:")
@@ -1164,7 +1175,7 @@ def test_51_stage3_citation_verifier_and_summarizer():
 
     with tempfile.TemporaryDirectory() as td:
         tmp_auth_db = Path(td) / "auth.db"
-        conn = sqlite3.connect(str(tmp_auth_db))
+        conn = sqlite3.connect(str(tmp_auth_db), timeout=30.0)
         try:
             with conn:
                 conn.execute(
@@ -1377,7 +1388,7 @@ def test_54_v15_v3_features_and_zero_regression():
     assert "html.escape(preset_name)" not in comp_txt, "v15 NameError html.escape must use _html.escape!"
     bm_txt = (CODE_DIR / "views" / "bookmarks_helper.py").read_text(encoding="utf-8")
     assert "user_bookmarks.db" in bm_txt, "v8/v9 user_bookmarks.db isolation regressed!"
-    app_txt = (CODE_DIR / "app.py").read_text(encoding="utf-8")
+    app_txt = _read_ui_bundle_text()
     assert 'subprocess.Popen(["explorer", f"/select,{str(resolved_path)}"])' in app_txt, "v9 explorer fix regressed!"
     assert "[-20:]" in app_txt, "v14 qa_conversation_history cap regressed!"
 
@@ -1486,7 +1497,7 @@ def test_57_master_patch_v18_final_polish():
 
 def test_58_master_patch_v19_cross_audit_zero_defect():
     """Patch v19: 驗證外部跨審計 5 項缺陷全數收斂（Mode 9 方案 B 權限鎖、app.py 3 處 XSS 轉義、900 參數上限分批、dfm 路徑白名單與按需 PDF、零 G: 硬編碼）。"""
-    app_txt = (CODE_DIR / "app.py").read_text(encoding="utf-8")
+    app_txt = _read_ui_bundle_text()
     # 1. Mode 9 Plan B developer lock
     assert "elif not is_developer():" in app_txt and "SFT 筆記蒸餾上傳已鎖定" in app_txt
     # 2. 3x html.escape XSS fixes
@@ -1514,7 +1525,7 @@ def test_58_master_patch_v19_cross_audit_zero_defect():
 
 def test_59_master_patch_v20_app_hardening():
     """Patch v20: 驗證 app.py 社群題庫寫入權限鎖、quick_up 拒絕後不誤重跑、雙處 PDF 15MB 上限與按需載入、up_note_file.getvalue() 防重複讀取空白。"""
-    app_txt = (CODE_DIR / "app.py").read_text(encoding="utf-8")
+    app_txt = _read_ui_bundle_text()
     assert "社群題庫寫入已鎖定" in app_txt
     assert 'key=f"tgl_m8_pdf_{idx}_{m_idx}"' in app_txt
     assert "up_note_file.read()" not in app_txt
@@ -1526,7 +1537,7 @@ def test_59_master_patch_v20_app_hardening():
 
 def test_60_master_patch_v21_summarizer_upload_unification():
     """Patch v21: 驗證 Mode 7 雙處裁判上傳統一改用 parse_document(.getvalue())（零 .read() EOF、支援 Word 表格與 CP950）及教科書進度原子寫入。"""
-    app_txt = (CODE_DIR / "app.py").read_text(encoding="utf-8")
+    app_txt = _read_ui_bundle_text()
     assert "init_uploaded_file.read()" not in app_txt
     assert "docx.Document(init_uploaded_file)" not in app_txt
     assert "parse_document(init_uploaded_file.getvalue(), init_uploaded_file.name)" in app_txt
@@ -1719,8 +1730,8 @@ def test_63_master_patch_v24_deep_audit_p0_closure():
     assert by_cid["最高法院 108 年度台上大字第 1636 號"]["evolution_level"] != "superseded"
     assert by_cid["最高法院 80 年台上字第 100 號判例"]["evolution_level"] == "superseded"
 
-    # 3. app.py P0 regression locks
-    app_txt = (CODE_DIR / "app.py").read_text(encoding="utf-8")
+    # 3. app.py / views P0 regression locks
+    app_txt = _read_ui_bundle_text()
     assert 'if "0級" not in c_pi_dis_lvl' not in app_txt, "10級 contains 0級 bug regressed!"
     assert "calc_i_order.split('：')[1]" not in app_txt, "Inheritance IndexError regressed!"
     assert 'stage1_draft_answers' in app_txt, "Stage 1 hidden-answer persistence missing!"
@@ -1768,7 +1779,7 @@ def test_64_zero_nested_expanders_and_v25_p1_fixes():
 
     assert not nested, f"Nested st.expander detected (StreamlitAPIException risk): {nested[:10]}"
 
-    app_txt = (CODE_DIR / "app.py").read_text(encoding="utf-8")
+    app_txt = _read_ui_bundle_text()
     assert "disability_days=0 if c_occ_death else int(c_occ_dis_days)" in app_txt
     assert 'st.session_state["qa_notice_rev"] = int(st.session_state.get("qa_notice_rev", 0)) + 1' in app_txt
     assert 'subject=str(exam_data.get("subject") or q.get("category") or "法學綜合")' in app_txt
@@ -1779,7 +1790,7 @@ def test_64_zero_nested_expanders_and_v25_p1_fixes():
 
 def test_65_master_patch_v26_p1_closure():
     """Patch v26: 驗證大小寫壓縮檔掃描、清除講義殘留、熱搜跳轉同步、QA 審計卡零引用不亮假綠燈、SFT 空白提取與錯誤不吞沒。"""
-    app_txt = (CODE_DIR / "app.py").read_text(encoding="utf-8")
+    app_txt = _read_ui_bundle_text()
     assert 'f.suffix.lower() in (".rar", ".7z", ".zip", ".json", ".jsonl")' in app_txt
     assert 'st.session_state["chosen_eval_lecture_full_text"] = ""' in app_txt
     assert 'pending_widgets={"ai_query_text_area": active_q}' in app_txt
@@ -1801,7 +1812,7 @@ def test_66_master_patch_v27_consolidation():
     assert core_t.get_issues is comp_t.get_issues
     assert len(compute_text_hash("民法第184條")) == 64
 
-    app_txt = (CODE_DIR / "app.py").read_text(encoding="utf-8")
+    app_txt = _read_ui_bundle_text()
     assert "from core_issues_taxonomy import (" in app_txt
     assert "from config import get_db_path as _config_get_db_path" in app_txt
 
@@ -1821,7 +1832,7 @@ def test_67_master_patch_v28_nav_and_export_errors():
     for idx, expected in enumerate(M5_SUB_MODES):
         assert resolve_m5_sub_mode(idx) == expected, f"Index {idx} mapped to {resolve_m5_sub_mode(idx)} instead of {expected}"
 
-    app_txt = (CODE_DIR / "app.py").read_text(encoding="utf-8")
+    app_txt = _read_ui_bundle_text()
     assert 'st.session_state["m5_sub_mode_idx"] = m5_active_tab' in app_txt
     assert 'st.button("📄 Word 產生中"' not in app_txt
     assert 'st.button("📕 PDF 產生中"' not in app_txt
@@ -1928,7 +1939,7 @@ def test_68_v29_cross_module_contracts_and_ui_wiring():
     disp = infer_disposition_intelligence("最高法院認原判決違背法令，原判決廢棄發回臺灣高等法院更審。")
     assert disp.get("is_reversal") is True and "廢棄發回" in (disp.get("badge") or "")
 
-    app_src = (code_root / "app.py").read_text(encoding="utf-8")
+    app_src = _read_ui_bundle_text()
     assert 'st.session_state.pop("gen_from_statute_topic"' in app_src
     for wkey in [
         'set_pending_widget_value("lb_filter_no_issue_cb", True)',
@@ -1989,8 +2000,8 @@ def test_70_p29_multi_tenant_perf_and_wiring():
     from merge_all_sft_datasets import compute_text_hash
     assert compute_hash("  民法第184條  ") == compute_text_hash("  民法第184條  ")
 
-    # 4. app.py 多租戶、快取、狀態持久化與接線檢查
-    app_src = (code_root / "app.py").read_text(encoding="utf-8")
+    # 4. app.py / services / views 多租戶、快取、狀態持久化與接線檢查
+    app_src = _read_ui_bundle_text()
     for needle in [
         "def _cached_get_full_text(",
         "def _cached_get_order_details(",
@@ -2022,7 +2033,7 @@ def test_71_p31_editorial_ui_and_skill_md():
     # 2. 視覺去 AI 感：禁止 st.balloons 與 linear-gradient
     styles_txt = (code_root / "ui" / "styles.py").read_text(encoding="utf-8")
     comp_txt = (code_root / "ui" / "components.py").read_text(encoding="utf-8")
-    app_txt = (code_root / "app.py").read_text(encoding="utf-8")
+    app_txt = _read_ui_bundle_text()
     cfg_txt = (code_root / ".streamlit" / "config.toml").read_text(encoding="utf-8")
 
     assert "linear-gradient" not in styles_txt, "ui/styles.py 不可含 linear-gradient"
@@ -2032,6 +2043,465 @@ def test_71_p31_editorial_ui_and_skill_md():
     assert "#1B365D" in styles_txt and "Noto Serif TC" in styles_txt
     assert "#FAF9F6" in cfg_txt and "#1B365D" in cfg_txt
     assert "occr.get('funeral_compensation', 0.0)" in app_txt
+
+
+
+def test_72_p32_ai_native_diet_dedup_and_observability():
+    """驗證 P32 app.py 交錯空行瘦身、全站零霓虹藍、單一真源委派與 8 核心模組零靜默 except Exception: pass。"""
+    import ast
+    import re
+
+    code_root = Path(__file__).resolve().parent.parent
+    app_txt = (code_root / "app.py").read_text(encoding="utf-8")
+    app_lines = app_txt.splitlines()
+    assert len(app_lines) < 11500, f"app.py 行數過長 ({len(app_lines)}L)，請維持交錯空行瘦身規範"
+
+    # 1. 全站 UI 零霓虹藍殘留
+    for rel in ("app.py", "ui/styles.py", "ui/components.py"):
+        txt = (code_root / rel).read_text(encoding="utf-8")
+        assert not re.search(r"#2563eb|#1d4ed8|#3b82f6", txt, re.I), f"{rel} 殘留霓虹藍 inline CSS"
+
+    # 2. app.py:get_subject_topics_taxonomy 委派至 core_issues_taxonomy
+    assert "from core_issues_taxonomy import get_subject_topics_taxonomy as _core_get_taxonomy" in app_txt
+
+    # 3. 8 大核心模組零靜默 except Exception: pass
+    hardened = [
+        "app.py",
+        "build_million_judgments_db.py",
+        "ingest_user_notes_to_sft.py",
+        "developer_file_manager.py",
+        "authority_engine.py",
+        "question_bank_engine.py",
+        "six_codes_engine.py",
+        "legal_query_engine.py",
+    ]
+    silent_hits = []
+    for rel in hardened:
+        tree = ast.parse((code_root / rel).read_text(encoding="utf-8"), filename=rel)
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.ExceptHandler)
+                and isinstance(node.type, ast.Name)
+                and node.type.id == "Exception"
+                and len(node.body) == 1
+                and isinstance(node.body[0], ast.Pass)
+            ):
+                silent_hits.append(f"{rel}:{node.lineno}")
+    assert not silent_hits, f"發現未記錄日誌的靜默 except Exception: pass: {silent_hits[:10]}"
+
+
+
+def test_73_p33_harvey_editorial_workspace_ui():
+    """驗證 P33 Harvey AI x Perplexity x Lawsnote AI x Linear 法學工作台 UI 設計系統。"""
+    code_root = Path(__file__).resolve().parent.parent
+    styles_txt = (code_root / "ui" / "styles.py").read_text(encoding="utf-8")
+    comp_txt = (code_root / "ui" / "components.py").read_text(encoding="utf-8")
+    app_txt = _read_ui_bundle_text()
+
+    # 1. Design system tokens & Streamlit chrome cleanup
+    for token in ("#0F0E0D", "stDecoration", "JetBrains Mono", "law-masthead", "stChatMessage", "blockquote"):
+        assert token in styles_txt, f"ui/styles.py 缺少 P33 設計規範項目: {token}"
+
+    # 2. Homepage Harvey dark-ink masthead + 4-card quick workflow launcher
+    assert 'class="law-masthead"' in app_txt, "app.py 缺少 Harvey 深墨色 Masthead"
+    for qkey in ("btn_home_quick_search", "btn_home_quick_six", "btn_home_quick_qa", "btn_home_quick_eval"):
+        assert qkey in app_txt, f"app.py 缺少首頁快速工作流入口: {qkey}"
+
+    # 3. Emoji-free archival timer widgets in ui/components.py
+    for banned in ("📅 司律備考倒數", "🍅 專注衝刺", "☕ 護眼休息", "⏱️ <strong>全真限時配速器</strong>"):
+        assert banned not in comp_txt, f"ui/components.py 仍殘留非專業介面 emoji: {banned}"
+
+
+
+def test_74_p34_project_reorg_docs_and_skills():
+    """驗證 P34 專案整併後之完整 AI-First 文件架構與模組化 Skill 檔案均存在且結構有效。"""
+    code_root = Path(__file__).resolve().parent.parent
+    required_docs = [
+        "README.md",
+        "AGENTS.md",
+        "ARCHITECTURE.md",
+        "DESIGN.md",
+        "RUNBOOK.md",
+        "SKILL.md",
+        "skills/ui-design-system.md",
+        "skills/legal-grounding-qa.md",
+        "skills/sqlite-etl-ops.md",
+    ]
+    for rel in required_docs:
+        fp = code_root / rel
+        assert fp.exists(), f"缺少 P34 必要文件或技能檔: {rel}"
+        txt = fp.read_text(encoding="utf-8")
+        assert len(txt.strip()) >= 200, f"文件內容過短: {rel}"
+
+    skill_txt = (code_root / "SKILL.md").read_text(encoding="utf-8")
+    assert "verify_compile.py" not in skill_txt, "SKILL.md 不應再引用不存在的 verify_compile.py"
+    assert "skills/ui-design-system.md" in skill_txt
+    assert "Automated Gates" in skill_txt
+
+
+
+def test_75_p35_zero_dup_keys_and_observability():
+    """驗證 P35 全站 UI 零重複靜態 widget key、零 Tailwind 霓虹殘留、20 核心執行期模組零靜默吞錯。"""
+    import ast
+    import re
+
+    code_root = Path(__file__).resolve().parent.parent
+
+    # 1. Zero duplicate static Streamlit widget key="..." within each UI file
+    ui_targets = [code_root / "app.py"] + sorted((code_root / "ui").glob("*.py")) + sorted((code_root / "views").glob("*.py"))
+    dup_hits = []
+    for fp in ui_targets:
+        rel = str(fp.relative_to(code_root)).replace("\\", "/")
+        txt = fp.read_text(encoding="utf-8")
+        tree = ast.parse(txt, filename=rel)
+        seen = {}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call):
+                for kw in node.keywords:
+                    if kw.arg == "key" and isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
+                        seen.setdefault(kw.value.value, []).append(node.lineno)
+        for k, lns in seen.items():
+            if len(lns) > 1:
+                dup_hits.append(f"{rel}:{k}@{lns}")
+    assert not dup_hits, f"發現重複靜態 Streamlit widget key: {dup_hits[:10]}"
+
+    # 2. Zero Tailwind neon-green/blue leftovers in UI
+    for rel in ("app.py", "ui/styles.py", "ui/components.py"):
+        txt = (code_root / rel).read_text(encoding="utf-8")
+        assert not re.search(r"#10b981|#2563eb|#1d4ed8|#3b82f6", txt, re.I), f"{rel} 殘留 Tailwind 霓虹色碼"
+
+    # 3. 20 core runtime modules: zero silent except Exception: pass
+    hardened_20 = [
+        "app.py",
+        "build_million_judgments_db.py",
+        "ingest_user_notes_to_sft.py",
+        "developer_file_manager.py",
+        "authority_engine.py",
+        "question_bank_engine.py",
+        "six_codes_engine.py",
+        "legal_query_engine.py",
+        "unified_legal_corpus.py",
+        "case_citation_verifier.py",
+        "distill_samsung_notes.py",
+        "textbook_generator.py",
+        "legal_summarizer_engine.py",
+        "legal_cross_reference_engine.py",
+        "views/bookmarks_helper.py",
+        "legal_qa_engine.py",
+        "mcq_bank_manager.py",
+        "doc_parser.py",
+        "admin_rulings_engine.py",
+        "document_exporter.py",
+    ]
+    silent_hits = []
+    for rel in hardened_20:
+        tree = ast.parse((code_root / rel).read_text(encoding="utf-8"), filename=rel)
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.ExceptHandler)
+                and isinstance(node.type, ast.Name)
+                and node.type.id == "Exception"
+                and len(node.body) == 1
+                and isinstance(node.body[0], ast.Pass)
+            ):
+                silent_hits.append(f"{rel}:{node.lineno}")
+    assert not silent_hits, f"20 核心模組發現靜默 except Exception: pass: {silent_hits[:10]}"
+
+
+
+def test_76_p36_pocket_code_issue_search_and_eval_upgrade():
+    """驗證 P36 小六法收合介面、法條體系網格跳轉、爭點體系速查與進階閱卷診斷升級。"""
+    import views.issue_search_panel as isp
+    from views.six_codes_study_tools import extract_statute_system_links, render_statute_system_network_panel
+
+    code_root = Path(__file__).resolve().parent.parent
+    assert callable(isp.render_issue_search_panel)
+    assert callable(render_statute_system_network_panel)
+
+    # 1. Statute system network extraction works for cross-law, same-law, and adjacent articles
+    links = extract_statute_system_links(
+        "民法",
+        "184",
+        "因故意或過失，不法侵害他人之權利者，負損害賠償責任。依第195條及消費者保護法第7條規定準用之。",
+        precedents=[{"summary": "參照民法第188條、民事訴訟法第277條舉證責任分配"}],
+    )
+    assert ("民法", "195") in links["explicit"] and ("消費者保護法", "7") in links["explicit"]
+    assert ("民法", "183") in links["neighbors"] and ("民法", "185") in links["neighbors"]
+    assert ("民法", "188") in links["co_cited"]
+
+    # 2. Pocket Six Codes CSS & evaluator structured rubric schema
+    styles_txt = (code_root / "ui" / "styles.py").read_text(encoding="utf-8")
+    assert "details[open]" in styles_txt and ".pocket-code-card" in styles_txt
+    eval_txt = (code_root / "evaluator.py").read_text(encoding="utf-8")
+    assert "issue_rubric_table" in eval_txt and "upgrade_sentences" in eval_txt
+
+    # 3. app.py / views wiring & README DEVELOPER_PASSWORD check
+    app_txt = _read_ui_bundle_text()
+    assert "render_statute_system_network_panel(" in app_txt
+    assert "render_issue_search_panel(" in app_txt
+    assert "tgl_six_pocket_expand_all" in app_txt
+    readme_txt = (code_root / "README.md").read_text(encoding="utf-8")
+    assert "DEVELOPER_PASSWORD" in readme_txt and "DEVELOPER_ACCESS_KEY" not in readme_txt
+
+
+
+
+def test_77_p37_nextgen_fact_issue_engine_rlvr_and_api():
+    """[P37] 四層混合爭點引擎、TW-BarIssueBench、裁判自動標註、RLVR 獎勵與 FastAPI IDE 契約檢核"""
+    from benchmarks.tw_bar_issue_bench import run_benchmark, GOLD_BAR_CASES
+    from fact_issue_engine import get_fact_issue_engine
+    from legal_issue_labeller import extract_structured_judgment_labels
+    from rlvr_issue_trainer import compute_rlvr_reward
+
+    rep = run_benchmark(top_k=10)
+    h = rep["hybrid"]
+    assert h["issue_recall_at_5"] >= 95.0, f"Issue Recall@5 too low: {h['issue_recall_at_5']}"
+    assert h["statute_recall"] >= 95.0, f"Statute Recall too low: {h['statute_recall']}"
+    assert h["citation_groundedness"] >= 99.0, f"Groundedness too low: {h['citation_groundedness']}"
+    assert h["p95_latency_ms"] < 250.0, f"P95 latency too high: {h['p95_latency_ms']}"
+
+    eng = get_fact_issue_engine()
+    muts = eng.mutate_case_facts(GOLD_BAR_CASES[0]["fact"])
+    assert len(muts) >= 2, "Counterfactual mutator should generate >=2 variants"
+
+    lbl = extract_structured_judgment_labels(
+        "原審認定之事實：甲借名登記A屋於乙名下，乙擅自出售移轉給丙。\n"
+        "兩造爭執事項：\n(1) 乙擅自處分借名不動產是否為有權處分？\n"
+        "本院之判斷：依最高法院106年度第3次民事庭會議決議及民法第758條、民法第541條...",
+        jid="TEST_JID",
+    )
+    assert lbl["is_silver_ready"] and lbl["disputed_issues"] and lbl["statutes"] and lbl["precedents"]
+
+    r_good = compute_rlvr_reward(
+        [{"issue_title": "借名登記", "statutes_used": ["民法第758條"], "evidence_quote": "借名登記在好友乙名下"}],
+        GOLD_BAR_CASES[0],
+    )
+    r_bad = compute_rlvr_reward(
+        [{"issue_title": "強制道歉", "statutes_used": ["民法第9999條"], "evidence_quote": "捏造"}],
+        GOLD_BAR_CASES[0],
+    )
+    assert r_good["total_reward"] > 1.5 and r_bad["total_reward"] < 0.0
+
+    for rel in ("api_server.py", "web/legal_fact_ide.html", "views/fact_xray_panel.py"):
+        assert (CODE_DIR / rel).exists(), f"Missing P37 deliverable: {rel}"
+
+
+def test_78_reference_judgments_and_modular_app():
+    """驗證官方具參考價值裁判正規化、Exact Join Schema 與 app.py 瘦身 < 1,000 行結構。"""
+    import crawler_reference_judgments as crj
+
+    app_lines = (CODE_DIR / "app.py").read_text(encoding="utf-8").splitlines()
+    assert len(app_lines) < 1000, f"app.py 必須瘦身至 < 1,000 行（目前 {len(app_lines)} 行）"
+    for req_view in ("views/mode_home.py", "views/mode_six_codes.py", "views/mode_eval.py", "services/db_service.py", "services/app_core.py"):
+        assert (CODE_DIR / req_view).exists(), f"Missing modular file: {req_view}"
+
+    assert crj.normalize_case_key("最高法院 115 年度台上字第 879 號判決") == "最高法院:115:台上:879"
+    assert crj.normalize_case_key("司法院釋字第791號") == "釋字::791"
+    assert crj.roc_to_iso_date("民國 115 年 08 月 21 日") == "2026-08-21"
+    stats = crj.extract_related_statutes("依公司法第一百五十八條之四與民法第184條規定")
+    assert "公司法第158-4條" in stats and "民法第184條" in stats
+
+    with tempfile.TemporaryDirectory() as td:
+        tmp_db = Path(td) / "ref_test.db"
+        conn = crj.open_issue_index_db(tmp_db)
+        try:
+            crj.init_reference_judgments_schema(conn)
+            cnt = crj._upsert_ref_rows(
+                conn,
+                [
+                    {
+                        "case_no": "最高法院 115 年度台上字第 879 號判決",
+                        "court": "最高法院",
+                        "case_date": "民國 115 年 08 月 21 日",
+                        "title": "請求侵權行為損害賠償",
+                        "official_holding": "按故意以背於善良風俗之方法加損害於他人者，負損害賠償責任。",
+                        "related_statutes": ["民法第184條"],
+                        "source_name": "TEST_FINT",
+                        "authority_tier": 90,
+                    }
+                ],
+            )
+            assert cnt == 1
+            row = conn.execute("SELECT is_reference_worthy, authority_tier, case_date FROM reference_judgments LIMIT 1").fetchone()
+            assert row["is_reference_worthy"] == 1 and row["authority_tier"] == 90 and row["case_date"] == "2026-08-21"
+        finally:
+            conn.close()
+
+
+def test_79_judgment_issue_labels_three_reps_and_notes_fusion():
+    """驗證權威層級計分順序、具參考價值／最早／最新三代表精選邏輯與雙向 FTS5。"""
+    import crawler_reference_judgments as crj
+    import legal_issue_labeller as lil
+
+    assert lil._compute_authority_score("憲法法庭") == 100.0
+    assert lil._compute_authority_score("最高法院民事大法庭") == 95.0
+    assert lil._compute_authority_score("最高法院", is_ref_worthy=1) == 90.0
+    assert lil._compute_authority_score("最高法院", is_ref_worthy=0) == 80.0
+    assert lil._compute_authority_score("臺灣高等法院") == 60.0
+    assert lil._compute_authority_score("臺灣臺北地方法院") == 40.0
+
+    group = [
+        {"norm_key": "K1", "case_id": "地院早期判例A", "case_date": "2010-01-05", "authority_score": 40, "is_reference_worthy": 0, "final_rank_score": 45.0},
+        {"norm_key": "K2", "case_id": "最高法院具參考價值代表B", "case_date": "2022-05-10", "authority_score": 90, "is_reference_worthy": 1, "final_rank_score": 92.0},
+        {"norm_key": "K3", "case_id": "最新實務見解C", "case_date": "2026-08-01", "authority_score": 80, "is_reference_worthy": 0, "final_rank_score": 78.0},
+        {"norm_key": "K4", "case_id": "其餘保留判決D", "case_date": "2024-03-12", "authority_score": 60, "is_reference_worthy": 0, "final_rank_score": 61.0},
+    ]
+    picked = lil.pick_three_representatives_for_group(group)
+    assert picked["reference_rep"]["norm_key"] == "K2"
+    assert picked["earliest_rep"]["norm_key"] == "K1"
+    assert picked["latest_rep"]["norm_key"] == "K3"
+    assert len(picked["others"]) == 1 and picked["others"][0]["norm_key"] == "K4"
+
+    with tempfile.TemporaryDirectory() as td:
+        tmp_db = Path(td) / "idx_test.db"
+        conn = crj.open_issue_index_db(tmp_db)
+        try:
+            crj.init_reference_judgments_schema(conn)
+            lil.init_statute_issue_index_schema(conn)
+            conn.execute(
+                "INSERT INTO issues_catalog (issue_id, subject, title, statutes_json, note_excerpt, note_source, has_user_note, weight) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                ("iss_184", "民法", "純粹經濟損失侵權責任", '["民法第184條"]', "[筆記] 前段權利保護與後段故意悖俗之區分", "民總筆記.pdf", 1, 3.0),
+            )
+            conn.execute(
+                "INSERT INTO statute_issues_map (law_name, article_no, canonical_statute, issue_id, relevance, has_user_note) VALUES (?, ?, ?, ?, ?, ?)",
+                ("民法", "184", "民法第184條", "iss_184", 3.0, 1),
+            )
+            conn.execute(
+                "INSERT INTO issues_fts (issue_id, subject, title, statutes_text, note_excerpt, search_tokens) VALUES (?, ?, ?, ?, ?, ?)",
+                ("iss_184", "民法", "純粹經濟損失侵權責任", "民法第184條", "前段權利保護", lil._extract_cjk_search_tokens("純粹經濟損失 侵權責任 民法184")),
+            )
+            conn.execute(
+                """
+                INSERT INTO judgment_issue_labels
+                (jid, norm_key, case_id, court, case_date, law_name, article_no, canonical_statute, issue_id, authority_score, holding_score, is_substantive_holding, is_reference_worthy, final_rank_score, stance_cluster, holding_quote, subject, source_db)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                ("J1", "最高法院:115:台上:879", "最高法院 115 年度台上字第 879 號", "最高法院", "2026-08-21", "民法", "184", "民法第184條", "iss_184", 90.0, 90.0, 1, 1, 95.0, "肯定說", "故意背俗加害應負第184條第1項後段責任。", "民事法", "TEST"),
+            )
+            conn.execute(
+                "INSERT INTO labeled_judgments_fts (norm_key, case_id, court, case_date, canonical_statute, issue_id, subject, stance_cluster, holding_quote, search_tokens) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                ("最高法院:115:台上:879", "最高法院 115 年度台上字第 879 號", "最高法院", "2026-08-21", "民法第184條", "iss_184", "民事法", "肯定說", "故意背俗加害", lil._extract_cjk_search_tokens("純粹經濟損失 第184條 故意背俗")),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        fused = lil.get_statute_fused_issues_and_reps("民法", "184", db_path=tmp_db)
+        assert fused["canonical_statute"] == "民法第184條" and len(fused["issues"]) == 1
+        assert fused["issues"][0]["has_user_note"] == 1
+        assert fused["issues"][0]["stance_groups"][0]["reference_rep"]["case_id"] == "最高法院 115 年度台上字第 879 號"
+
+        fts_res = lil.search_fused_issues_and_judgments("純粹經濟", db_path=tmp_db, only_with_notes=True, only_reference_worthy=True)
+        assert len(fts_res["issues"]) == 1 and len(fts_res["judgments"]) == 1
+
+
+def test_80_legal_kg_and_tw_bar_issue_bench_100():
+    """驗證雙向法學知識圖譜與 100 題 TW-BarIssueBench（Recall@10>=95%、Groundedness>=99.9%、P95<100ms）。"""
+    import legal_kg_builder as kgb
+    from benchmarks.tw_bar_issue_bench import GOLD_BAR_CASES, run_benchmark
+
+    assert len(GOLD_BAR_CASES) == 100, f"Expected 100 gold benchmark cases, got {len(GOLD_BAR_CASES)}"
+    rep = run_benchmark(top_k=10)
+    hyb = rep["hybrid"]
+    assert hyb["cases_count"] == 100
+    assert hyb["issue_recall_at_k"] >= 95.0, f"Issue Recall@10 {hyb['issue_recall_at_k']}% < 95%"
+    assert hyb["statute_recall"] >= 95.0, f"Statute Recall {hyb['statute_recall']}% < 95%"
+    assert hyb["citation_groundedness"] >= 99.9, f"Groundedness {hyb['citation_groundedness']}% < 99.9%"
+    assert hyb["p95_latency_ms"] < 100.0, f"P95 latency {hyb['p95_latency_ms']} ms >= 100 ms"
+
+    with tempfile.TemporaryDirectory() as td:
+        tmp_kg = Path(td) / "kg_test.db"
+        conn = kgb._open_kg_db(tmp_kg)
+        try:
+            kgb.init_legal_kg_schema(conn)
+            conn.execute(
+                "INSERT INTO kg_edges (src, dst, relation, weight, evidence_count, sample_source) VALUES (?, ?, ?, ?, ?, ?)",
+                ("民法第227條", "民法第226條", "MUTATIS_MUTANDIS", 3.0, 1, "test"),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        nbs = kgb.get_kg_neighbors("民法第227條", kg_db_path=tmp_kg)
+        assert nbs and nbs[0]["dst"] == "民法第226條"
+
+
+def test_81_mcp_server_and_three_pane_ide_contracts():
+    """驗證標準 7 工具 MCP Server JSON-RPC 協定契約與三欄式 Legal Fact IDE API。"""
+    import lawexam_mcp_server as mcp_srv
+    import api_server
+
+    init_resp = mcp_srv.dispatch_mcp_request({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+    assert init_resp["result"]["protocolVersion"] == mcp_srv.MCP_PROTOCOL_VERSION
+
+    lst_resp = mcp_srv.dispatch_mcp_request({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
+    tool_names = {t["name"] for t in lst_resp["result"]["tools"]}
+    expected_tools = {
+        "search_judgments",
+        "get_judgment_fulltext",
+        "verify_citation",
+        "get_issues_for_statute",
+        "search_labeled_issues",
+        "extract_case_issues",
+        "mutate_case_facts",
+    }
+    assert tool_names == expected_tools, f"MCP tools mismatch: {tool_names}"
+
+    call_ext = mcp_srv.dispatch_mcp_request({
+        "jsonrpc": "2.0",
+        "id": 3,
+        "method": "tools/call",
+        "params": {"name": "extract_case_issues", "arguments": {"facts_text": "甲將A地借名登記於乙名下，乙擅自出售於丙。"}},
+    })
+    assert call_ext["result"]["isError"] is False
+    assert "issues" in call_ext["result"]["structuredContent"]
+
+    call_ver = mcp_srv.dispatch_mcp_request({
+        "jsonrpc": "2.0",
+        "id": 4,
+        "method": "tools/call",
+        "params": {"name": "verify_citation", "arguments": {"text": "依民法第184條與民法第99999條規定"}},
+    })
+    vc_sc = call_ver["result"]["structuredContent"]
+    assert any(v["statute"] == "民法第184條" for v in vc_sc["verified_statutes"])
+    assert "民法第99999條" in vc_sc["missing_statutes"]
+
+    ide_res = api_server.handle_api_analyze({"facts_text": "甲酒駕撞傷行人乙致重傷"})
+    assert "issues" in ide_res and "statute_bundles" in ide_res
+    html_txt = (CODE_DIR / "web" / "legal_fact_ide.html").read_text(encoding="utf-8")
+    for pane_id in ("leftPane", "middlePane", "rightPane"):
+        assert pane_id in html_txt
+
+
+def test_82_sm2_evaluator_loop_and_rlvr_rewards():
+    """驗證改考卷漏寫爭點 SM-2 遺忘曲線閉環與 RLVR 五維確定性獎勵邊界。"""
+    import evaluator
+    from fact_issue_engine import get_due_weak_issues
+    from rlvr_issue_trainer import compute_rlvr_reward
+
+    with tempfile.TemporaryDirectory() as td:
+        sm2_db = Path(td) / "sm2_test.db"
+        res_sync = evaluator.sync_evaluation_to_sm2(
+            {"identified_issues": ["侵權行為因果關係"], "missed_issues": ["借名登記無權處分"]},
+            subject="民法",
+            mastery_db_path=sm2_db,
+        )
+        assert res_sync["recorded_missed"] == 1 and res_sync["recorded_identified"] == 1
+        due = get_due_weak_issues(sm2_db, limit=10)
+        assert due and due[0]["title"] == "借名登記無權處分" and due[0]["misses"] == 1
+
+    gold = {
+        "expected_issues": ["借名登記", "無權處分"],
+        "expected_statutes": ["民法第118條", "民法第758條"],
+    }
+    perfect_pred = [
+        {"issue_title": "借名登記", "statutes_used": ["民法第118條", "民法第758條"], "evidence_quote": "借名登記"},
+        {"issue_title": "無權處分", "statutes_used": ["民法第118條"], "evidence_quote": "借名登記"},
+    ]
+    bad_pred = [{"issue_title": "無關爭點", "statutes_used": ["民法第999條", "釋字第9999號"], "evidence_quote": "捏造"}]
+    r_good = compute_rlvr_reward(perfect_pred, gold, valid_statutes_whitelist={"民法第118條", "民法第758條"})
+    r_bad = compute_rlvr_reward(bad_pred, gold, valid_statutes_whitelist={"民法第118條", "民法第758條"})
+    assert r_good["total_reward"] > r_bad["total_reward"]
+    assert r_bad["total_reward"] < 0.0
 
 
 def main() -> int:
@@ -2107,6 +2577,17 @@ def main() -> int:
         ("69. Master Patch v30 全專案 SQLite 連線逾時防護閘門", test_69_v30_all_sqlite_connects_have_timeout),
         ("70. Master Patch P29 雲端多租戶隔離、熱路徑快取與 UI 持久化全閉環", test_70_p29_multi_tenant_perf_and_wiring),
         ("71. Master Patch P31 去 AI 感法律編輯室 UI、SKILL.md 與 AGENTS.md 閘門", test_71_p31_editorial_ui_and_skill_md),
+        ("72. Master Patch P32 AI-First 空行瘦身、零霓虹藍、單一真源與零靜默吞錯閘門", test_72_p32_ai_native_diet_dedup_and_observability),
+        ("73. Master Patch P33 Harvey x Perplexity x Lawsnote 法學工作台 UI 設計系統閘門", test_73_p33_harvey_editorial_workspace_ui),
+        ("74. Master Patch P34 專案整併、AI-First 文件體系與模組化 Skill 閘門", test_74_p34_project_reorg_docs_and_skills),
+        ("75. Master Patch P35 全站零重複 Key、零霓虹色與 20 核心模組零靜默吞錯閘門", test_75_p35_zero_dup_keys_and_observability),
+        ("76. Master Patch P36 小六法收合體系跳轉、爭點速查與進階閱卷診斷閘門", test_76_p36_pocket_code_issue_search_and_eval_upgrade),
+        ("77. P37 四層混合爭點引擎、TW-BarIssueBench、RLVR 與 IDE 契約測試", test_77_p37_nextgen_fact_issue_engine_rlvr_and_api),
+        ("78. 官方具參考價值裁判同步、Exact Join 與 app.py <1,000 行模組化測試", test_78_reference_judgments_and_modular_app),
+        ("79. 裁判分類打分、具參考價值／最早／最新三代表與筆記雙向 FTS5 測試", test_79_judgment_issue_labels_three_reps_and_notes_fusion),
+        ("80. 雙向知識圖譜與 100 題 TW-BarIssueBench Recall/Groundedness/Latency 測試", test_80_legal_kg_and_tw_bar_issue_bench_100),
+        ("81. 標準 7 工具 MCP Server 協定契約與三欄式 Legal Fact IDE 測試", test_81_mcp_server_and_three_pane_ide_contracts),
+        ("82. SM-2 改考卷漏寫爭點閉環與 RLVR 五維確定性獎勵邊界測試", test_82_sm2_evaluator_loop_and_rlvr_rewards),
     ]
 
     print("=" * 74)

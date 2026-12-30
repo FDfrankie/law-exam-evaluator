@@ -20,6 +20,7 @@
 4. 清洗既有歷史髒資料功能（purge_dirty_constitutional_data）
 5. 支援禮貌延遲與斷點續抓，自動同步 Upsert 寫入 data/judicial_authority.db 與 FTS5
 """
+import logging
 
 import os
 import sys
@@ -39,13 +40,13 @@ import urllib.request
 if hasattr(sys.stdout, "reconfigure"):
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
-    except Exception:
-        pass
+    except Exception as _exc:
+        logging.getLogger(__name__).debug("suppressed: %s", _exc)
 if hasattr(sys.stderr, "reconfigure"):
     try:
         sys.stderr.reconfigure(encoding="utf-8", errors="replace")
-    except Exception:
-        pass
+    except Exception as _exc:
+        logging.getLogger(__name__).debug("suppressed: %s", _exc)
 
 try:
     import requests
@@ -1076,8 +1077,8 @@ class AuthorityCrawler:
                        OR id NOT IN (SELECT id FROM authority_records);
                 """)
                 conn.commit()
-            except Exception:
-                pass
+            except Exception as _exc:
+                logging.getLogger(__name__).debug("suppressed: %s", _exc)
 
             conn.close()
             print(f"[✓] 髒資料清洗完畢：成功剔除 {deleted_cnt} 筆無實質爭點之審裁字/統裁字雜訊！")

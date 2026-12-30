@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LawExamData ｜ 三欄式 Legal Fact X-Ray IDE</title>
+  <style>
+    :root {
+      --bg: #f6f8fb;
+      --card: #ffffff;
+      --ink: #16202a;
+      --muted: #5a6a7e;
+      --border: #dce3ec;
+      --accent: #1d4ed8;
+      --accent-soft: #eff6ff;
+      --gold: #92400e;
+      --gold-bg: #fffbeb;
+      --green: #065f46;
+      --green-bg: #ecfdf5;
+      --red: #991b1b;
+      --red-bg: #fef2f2;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: "Noto Sans TC", "Microsoft JhengHei", system-ui, sans-serif; background: var(--bg); color: var(--ink); }
+    header {
+      background: #0f172a; color: #f8fafc; padding: 12px 20px;
+      display: flex; align-items: center; justify-content: space-between; border-bottom: 2px solid #2563eb;
+    }
+    header h1 { margin: 0; font-size: 1.05rem; letter-spacing: 0.3px; }
+    header .meta { font-size: 0.82rem; color: #cbd5e1; display: flex; gap: 12px; align-items: center; }
+    .toolbar {
+      background: var(--card); border-bottom: 1px solid var(--border); padding: 10px 20px;
+      display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+    }
+    textarea {
+      width: 100%; min-height: 92px; border: 1px solid var(--border); border-radius: 6px;
+      padding: 8px 10px; font-size: 0.92rem; line-height: 1.5; resize: vertical;
+    }
+    button {
+      background: var(--accent); color: #fff; border: none; border-radius: 6px; padding: 7px 13px;
+      font-size: 0.85rem; font-weight: 600; cursor: pointer;
+    }
+    button.secondary { background: #e2e8f0; color: #1e293b; }
+    button.warn { background: #b45309; color: #fff; }
+    .ide-grid {
+      display: grid; grid-template-columns: 1.05fr 1.25fr 1.2fr; gap: 12px;
+      padding: 12px 16px; height: calc(100vh - 180px); min-height: 540px;
+    }
+    .pane {
+      background: var(--card); border: 1px solid var(--border); border-radius: 8px;
+      display: flex; flex-direction: column; overflow: hidden;
+    }
+    .pane-head {
+      padding: 9px 14px; background: #f1f5f9; border-bottom: 1px solid var(--border);
+      font-weight: 700; font-size: 0.9rem; display: flex; justify-content: space-between; align-items: center;
+    }
+    .pane-body { padding: 12px; overflow-y: auto; flex: 1; }
+    .chip {
+      display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.76rem; font-weight: 600;
+      margin: 2px 4px 2px 0; background: var(--accent-soft); color: var(--accent); border: 1px solid #bfdbfe; cursor: pointer;
+    }
+    .chip.ref { background: var(--gold-bg); color: var(--gold); border-color: #fde68a; }
+    .chip.note { background: var(--green-bg); color: var(--green); border-color: #a7f3d0; }
+    .sentence-card {
+      border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 6px;
+      padding: 8px 10px; margin-bottom: 8px; cursor: pointer; transition: background 0.15s;
+    }
+    .sentence-card.active, .sentence-card:hover { background: #eff6ff; border-left-color: #1e40af; }
+    details.issue-card {
+      border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; margin-bottom: 8px; background: #fff;
+    }
+    details.issue-card summary { cursor: pointer; font-weight: 700; font-size: 0.9rem; }
+    .rep-box {
+      border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; margin: 6px 0; font-size: 0.84rem;
+    }
+    .rep-ref { border-left: 4px solid #d97706; background: var(--gold-bg); }
+    .rep-early { border-left: 4px solid #475569; background: #f8fafc; }
+    .rep-late { border-left: 4px solid #059669; background: var(--green-bg); }
+    .diff-add { background: var(--green-bg); color: var(--green); padding: 4px 8px; border-radius: 4px; margin: 4px 0; font-size: 0.84rem; }
+    .diff-rem { background: var(--red-bg); color: var(--red); padding: 4px 8px; border-radius: 4px; margin: 4px 0; font-size: 0.84rem; }
+    .weak-bar { background: #fff7ed; border-bottom: 1px solid #fed7aa; padding: 6px 16px; font-size: 0.82rem; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>⚖️ LawExamData ｜ 三欄式 Legal Fact X-Ray IDE</h1>
+    <div class="meta">
+      <span id="latencyBadge">待命中</span>
+      <button class="secondary" onclick="loadMasteryDue()">🔄 同步 SM-2 今日弱點</button>
+    </div>
+  </header>
+
+  <div class="weak-bar" id="weakBar">
+    <strong>📅 SM-2 今日薄弱爭點：</strong><span id="weakList">載入中...</span>
+  </div>
+
+  <div class="toolbar">
+    <textarea id="factsInput" placeholder="輸入司律二試案例事實或白話敘述...">甲與乙成立借名登記契約，將A地登記於乙名下。嗣乙未得甲同意，以自己名義出賣A地予不知情且完成移轉登記之丙。此外甲曾於三年前因遭乙詐欺而簽立買賣契約，直到昨日才發覺受騙。</textarea>
+    <div style="display:flex; gap:8px; width:100%; align-items:center; flex-wrap:wrap;">
+      <button onclick="runAnalyze()">🔍 執行四層 X 光拆解</button>
+      <button class="warn" onclick="runMutate()">🧪 一鍵反事實變形題 Diff</button>
+      <button class="secondary" onclick="loadSample(0)">範例1：借名+詐欺</button>
+      <button class="secondary" onclick="loadSample(1)">範例2：刑法車禍不能安全駕駛</button>
+      <button class="secondary" onclick="loadSample(2)">範例3：行政處分撤銷訴願</button>
+    </div>
+  </div>
+
+  <div class="ide-grid">
+    <!-- 左欄：案例事實 X 光高亮 -->
+    <section class="pane">
+      <div class="pane-head">
+        <span>🔦 左欄｜案例事實 X 光（點選句子連動右兩欄）</span>
+        <button class="secondary" style="padding:3px 8px;font-size:0.75rem;" onclick="clearSentenceFilter()">顯示全部</button>
+      </div>
+      <div class="pane-body" id="leftPane">請點擊「執行四層 X 光拆解」。</div>
+    </section>
+
+    <!-- 中欄：可收合爭點與請求權樹 + 變形 Diff -->
+    <section class="pane">
+      <div class="pane-head">
+        <span>🌳 中欄｜爭點與請求權基礎樹 ＆ 變形 Diff</span>
+        <span id="issueCountBadge" style="font-size:0.78rem;color:#475569;"></span>
+      </div>
+      <div class="pane-body" id="middlePane">尚未解析。</div>
+    </section>
+
+    <!-- 右欄：即時小六法 ＋ 個人筆記 ＋ 具參考價值／最早／最新抽屜 -->
+    <section class="pane">
+      <div class="pane-head">
+        <span>📖 右欄｜小六法 ＆ 筆記 ＆ 三代表實務</span>
+        <span id="statuteTitleBadge" style="font-size:0.78rem;color:#1d4ed8;"></span>
+      </div>
+      <div class="pane-body" id="rightPane">點選任一條文標籤，立即載入現行法文、個人筆記精華與「具參考價值 × 最開始 × 最新」實務見解。</div>
+    </section>
+  </div>
+
+  <script>
+    const SAMPLES = [
+      "甲與乙成立借名登記契約，將A地登記於乙名下。嗣乙未得甲同意，以自己名義出賣A地予不知情且完成移轉登記之丙。此外甲曾於三年前因遭乙詐欺而簽立買賣契約，直到昨日才發覺受騙。",
+      "甲酒後吐氣酒精濃度達0.35毫克仍開車上路，途中因超速搶快撞傷行人乙致重傷，警詢未告知緘默權即要求甲說明車禍經過。",
+      "主管機關認定甲工廠排放廢水超標，未給予陳述意見機會即課處新台幣一百萬元罰鍰並命停工，甲不服欲提起救濟並聲請停止執行。"
+    ];
+    let lastResult = null;
+    let activeSentenceIdx = null;
+
+    function loadSample(idx) {
+      document.getElementById("factsInput").value = SAMPLES[idx] || SAMPLES[0];
+      runAnalyze();
+    }
+
+    function escapeHtml(s) {
+      return String(s || "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
+    }
+
+    async function loadMasteryDue() {
+      try {
+        const r = await fetch("/api/mastery_due?limit=8");
+        const data = await r.json();
+        const el = document.getElementById("weakList");
+        const items = data.due_issues || [];
+        if (!items.length) {
+          el.textContent = "目前尚無到期弱點（於模擬考改考卷漏寫爭點時會自動記錄）。";
+          return;
+        }
+        el.innerHTML = items.map(it =>
+          `<span class="chip ref" title="錯寫${it.misses}次 / 命中${it.hits}次">${escapeHtml(it.subject)}：${escapeHtml(it.title || it.issue_id)} (錯${it.misses})</span>`
+        ).join("");
+      } catch (e) {
+        document.getElementById("weakList").textContent = "暫時無法讀取 SM-2 資料";
+      }
+    }
+
+    async function runAnalyze() {
+      const facts = document.getElementById("factsInput").value.trim();
+      if (!facts) return;
+      const t0 = performance.now();
+      const resp = await fetch("/api/analyze", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({facts_text: facts, top_k: 10})
+      });
+      lastResult = await resp.json();
+      activeSentenceIdx = null;
+      document.getElementById("latencyBadge").textContent = `本地耗時 ${(performance.now() - t0).toFixed(1)} ms`;
+      renderLeftPane();
+      renderMiddlePane();
+      // 自動載入第一個相關法條到右欄
+      const bundles = lastResult.statute_bundles || {};
+      const keys = Object.keys(bundles);
+      if (keys.length) {
+        renderRightBundle(bundles[keys[0]]);
+      } else {
+        document.getElementById("rightPane").innerHTML = "本次分析未命中可載入之具名法條。";
+      }
+    }
+
+    function clearSentenceFilter() {
+      activeSentenceIdx = null;
+      renderLeftPane();
+      renderMiddlePane();
+    }
+
+    function selectSentence(idx) {
+      activeSentenceIdx = (activeSentenceIdx === idx) ? null : idx;
+      renderLeftPane();
+      renderMiddlePane();
+    }
+
+    function renderLeftPane() {
+      if (!lastResult) return;
+      const fg = lastResult.fact_graph || {};
+      const spans = fg.sentences || [];
+      const norms = fg.expanded_legal_terms || [];
+      const issues = lastResult.issues || [];
+      let html = "";
+      if (norms.length) {
+        html += `<div style="margin-bottom:10px;"><strong>🔄 白話概念轉譯：</strong><br>` +
+          norms.map(n => `<span class="chip">${escapeHtml(n.colloquial || n[0] || n)} → ${escapeHtml(n.legal || n[1] || "")}</span>`).join("") + `</div>`;
+      }
+      if (!spans.length) {
+        html += `<div class="sentence-card">${escapeHtml(document.getElementById("factsInput").value)}</div>`;
+      } else {
+        spans.forEach((sp, i) => {
+          const sentText = typeof sp === "string" ? sp : (sp.sentence || sp.text || "");
+          const activeCls = (activeSentenceIdx === i) ? "active" : "";
+          const hitsList = (typeof sp === "object" && sp.matched_issues) ? sp.matched_issues :
+            issues.filter(iss => (iss.statutes || []).some(st => sentText.includes(st)) || sentText.includes(iss.concept || "")).map(iss => iss.title);
+          const hits = hitsList.slice(0, 4).map(t => `<span class="chip">${escapeHtml(t)}</span>`).join("");
+          html += `<div class="sentence-card ${activeCls}" onclick="selectSentence(${i})">
+            <div style="font-size:0.78rem;color:#64748b;margin-bottom:3px;">句子 #${i + 1}</div>
+            <div>${escapeHtml(sentText)}</div>
+            <div style="margin-top:4px;">${hits}</div>
+          </div>`;
+        });
+      }
+      document.getElementById("leftPane").innerHTML = html;
+    }
+
+    function renderMiddlePane(diffResp) {
+      if (!lastResult) return;
+      let issues = lastResult.issues || [];
+      const fg = lastResult.fact_graph || {};
+      const spans = fg.sentences || [];
+      if (activeSentenceIdx !== null && spans[activeSentenceIdx]) {
+        const sp = spans[activeSentenceIdx];
+        const sentText = typeof sp === "string" ? sp : (sp.sentence || sp.text || "");
+        const filtered = issues.filter(is =>
+          sentText.includes(is.concept || "") ||
+          (is.matched_triggers || []).some(tr => sentText.includes(tr)) ||
+          (is.statutes || []).some(st => sentText.includes(st))
+        );
+        if (filtered.length) issues = filtered;
+      }
+      document.getElementById("issueCountBadge").textContent = `顯示 ${issues.length} 項爭點`;
+      let html = "";
+      const mutList = diffResp && (diffResp.mutations || (diffResp.primary && diffResp.primary.label ? [diffResp.primary] : []));
+      if (mutList && mutList.length) {
+        mutList.slice(0, 3).forEach(m => {
+          html += `<div style="border:1px solid #f59e0b;border-radius:6px;padding:8px 10px;margin-bottom:10px;background:#fffbeb;">
+            <strong>🧪 反事實變形：${escapeHtml(m.label || m.mutation_id || "")}（${escapeHtml(m.applied_change || "")}）</strong>
+            <div style="font-size:0.82rem;margin:4px 0;color:#475569;">${escapeHtml(m.legal_impact || "")}</div>
+            <div style="font-size:0.82rem;margin:4px 0;">變形事實：${escapeHtml(m.mutated_fact || "")}</div>
+            ${(m.added_issues || []).map(a => `<div class="diff-add">＋ 新增爭點：${escapeHtml(a)}</div>`).join("")}
+            ${(m.removed_issues || []).map(r => `<div class="diff-rem">－ 消滅爭點：${escapeHtml(r)}</div>`).join("")}
+          </div>`;
+        });
+      }
+      const claims = lastResult.claim_order || [];
+      if (claims.length) {
+        html += `<div style="margin-bottom:8px;padding:6px 8px;background:#eff6ff;border-radius:6px;font-size:0.82rem;"><strong>⛓️ 請求權審查順序：</strong>${claims.map(c => escapeHtml(c)).join(" ➔ ")}</div>`;
+      }
+      issues.forEach((iss, i) => {
+        const stats = (iss.statutes || []).map(st =>
+          `<span class="chip" onclick="event.stopPropagation();loadStatute('${escapeHtml(st)}')">📜 ${escapeHtml(st)}</span>`
+        ).join("");
+        const claimsArr = iss.claims || [];
+        const claimHtml = claimsArr.length ? `<ul style="margin:6px 0 0 18px;font-size:0.84rem;">${claimsArr.map(c => `<li>${escapeHtml(c)}</li>`).join("")}</ul>` : "";
+        html += `<details class="issue-card" ${i < 3 ? "open" : ""}>
+          <summary>${escapeHtml(iss.subject || "")}｜${escapeHtml(iss.title)} <span style="font-weight:400;color:#64748b;">(score ${Number(iss.score || 0).toFixed(2)})</span></summary>
+          <div style="font-size:0.82rem;color:#475569;margin:4px 0;">${escapeHtml(iss.summary || "")}</div>
+          <div style="margin-top:6px;">${stats}</div>
+          ${claimHtml}
+        </details>`;
+      });
+      document.getElementById("middlePane").innerHTML = html || "尚無符合條件之爭點。";
+    }
+
+    async function loadStatute(canonStatute) {
+      const m = String(canonStatute).match(/^(.+?)第([0-9]+(?:-[0-9]+)?)條$/);
+      if (!m) return;
+      const bundles = (lastResult && lastResult.statute_bundles) || {};
+      if (bundles[canonStatute]) {
+        renderRightBundle(bundles[canonStatute]);
+        return;
+      }
+      const r = await fetch(`/api/statute_detail?law=${encodeURIComponent(m[1])}&article=${encodeURIComponent(m[2])}`);
+      const data = await r.json();
+      renderRightBundle(data);
+    }
+
+    function renderRepCard(cls, icon, rep) {
+      if (!rep) return "";
+      const refTag = rep.is_reference_worthy ? `<span class="chip ref">🌟 官方具參考價值</span>` : "";
+      return `<div class="rep-box ${cls}">
+        <div><strong>${icon} ${escapeHtml(rep.case_id)}</strong> (${escapeHtml(rep.case_date || "日期未詳")}) ${refTag}</div>
+        <div style="margin-top:3px;color:#334155;">${escapeHtml(rep.holding_quote || "")}</div>
+      </div>`;
+    }
+
+    function renderRightBundle(b) {
+      document.getElementById("statuteTitleBadge").textContent = b.canonical_statute || "";
+      let html = `<div style="background:#f8fafc;border:1px solid var(--border);border-radius:6px;padding:10px;margin-bottom:10px;">
+        <div style="font-weight:700;margin-bottom:4px;">📜 ${escapeHtml(b.canonical_statute)}</div>
+        <div style="font-size:0.88rem;line-height:1.55;white-space:pre-wrap;">${escapeHtml(b.article_text || "（現行六法條文載入中或尚無內文）")}</div>
+      </div>`;
+
+      const issues = b.issues || [];
+      if (!issues.length) {
+        html += `<div style="color:#64748b;font-size:0.85rem;">本條尚無融合筆記或標註爭點。</div>`;
+      } else {
+        issues.forEach((iss, idx) => {
+          const noteBadge = iss.has_user_note ? `<span class="chip note">📒 個人筆記融合 (${escapeHtml(iss.note_source)})</span>` : "";
+          html += `<details class="issue-card" ${idx === 0 ? "open" : ""}>
+            <summary>${escapeHtml(iss.title)} ${noteBadge}</summary>`;
+          if (iss.has_user_note && iss.note_excerpt) {
+            html += `<div style="background:var(--green-bg);border-left:3px solid #10b981;padding:7px 9px;margin:6px 0;font-size:0.83rem;border-radius:4px;">
+              <strong>📒 筆記重點：</strong>${escapeHtml(iss.note_excerpt)}
+            </div>`;
+          }
+          (iss.stance_groups || []).forEach(sg => {
+            html += `<div style="margin-top:8px;"><strong>【見解分群：${escapeHtml(sg.stance)}】</strong>（共 ${sg.total_count} 篇）`;
+            html += renderRepCard("rep-ref", "🌟 具參考價值／最高權威代表：", sg.reference_rep);
+            html += renderRepCard("rep-early", "🕰️ 最開始（源頭確立）：", sg.earliest_rep);
+            html += renderRepCard("rep-late", "🆕 最新實務見解：", sg.latest_rep);
+            const others = sg.others || [];
+            if (others.length) {
+              html += `<details style="margin-top:4px;font-size:0.82rem;"><summary>📂 展開其餘 ${others.length} 篇同見解判決</summary>` +
+                others.map(o => `<div style="padding:4px 6px;border-bottom:1px dashed #e2e8f0;">
+                  <b>${escapeHtml(o.case_id)}</b> (${escapeHtml(o.case_date || "-")})｜分=${Number(o.final_rank_score||0).toFixed(1)}<br>
+                  <span>${escapeHtml(o.holding_quote || "")}</span>
+                </div>`).join("") + `</details>`;
+            }
+            html += `</div>`;
+          });
+          html += `</details>`;
+        });
+      }
+      document.getElementById("rightPane").innerHTML = html;
+    }
+
+    async function runMutate() {
+      const facts = document.getElementById("factsInput").value.trim();
+      if (!facts) return;
+      if (!lastResult) await runAnalyze();
+      const resp = await fetch("/api/mutate", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({facts_text: facts})
+      });
+      const diffData = await resp.json();
+      renderMiddlePane(diffData);
+    }
+
+    loadMasteryDue();
+  </script>
+</body>
+</html>

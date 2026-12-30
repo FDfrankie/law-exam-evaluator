@@ -16,6 +16,7 @@ ingest_opendata_lowmem.py
    解壓縮並完整比對完成之 RAR 檔案，即使該包內全部為重複判決或程序駁回，亦保證自動刪除原始檔，
    徹底釋放 Google Drive 數十 GB 空間，避免重複解壓浪費運算資源。
 """
+import logging
 
 import os
 import sys
@@ -43,8 +44,8 @@ if sys.stdout and hasattr(sys.stdout, "reconfigure"):
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
         sys.stderr.reconfigure(encoding="utf-8", errors="replace")
-    except Exception:
-        pass
+    except Exception as _exc:
+        logging.getLogger(__name__).debug("suppressed: %s", _exc)
 
 
 COURT_CODE_MAP = {
@@ -208,8 +209,8 @@ def stream_json_from_zip(zip_path: Path) -> Generator[Dict[str, Any], None, None
                             if line_s:
                                 try:
                                     yield json.loads(line_s)
-                                except Exception:
-                                    pass
+                                except Exception as _exc:
+                                    logging.getLogger(__name__).debug("suppressed: %s", _exc)
                     else:
                         parsed = json.loads(text)
                         if isinstance(parsed, list):
@@ -243,8 +244,8 @@ def stream_json_from_file(file_path: Path) -> Generator[Dict[str, Any], None, No
                 if line_s:
                     try:
                         yield json.loads(line_s)
-                    except Exception:
-                        pass
+                    except Exception as _exc:
+                        logging.getLogger(__name__).debug("suppressed: %s", _exc)
     elif low.endswith(".json"):
         try:
             with open(file_path, "r", encoding="utf-8", errors="ignore") as f:
@@ -264,8 +265,8 @@ def stream_json_from_file(file_path: Path) -> Generator[Dict[str, Any], None, No
                             break
                     if not unwrapped:
                         yield parsed
-        except Exception:
-            pass
+        except Exception as _exc:
+            logging.getLogger(__name__).debug("suppressed: %s", _exc)
 
 
 def _log_ingest_metrics(target_name: str, added_count: int, total_db_count: int):
@@ -285,8 +286,8 @@ def _log_ingest_metrics(target_name: str, added_count: int, total_db_count: int)
             lp.parent.mkdir(parents=True, exist_ok=True)
             with open(lp, "a", encoding="utf-8") as f:
                 f.write(json.dumps(log_record, ensure_ascii=False) + "\n")
-        except Exception:
-            pass
+        except Exception as _exc:
+            logging.getLogger(__name__).debug("suppressed: %s", _exc)
 
 
 def process_record_to_db_payload(
@@ -347,8 +348,8 @@ def process_record_to_db_payload(
                 cits = extract_statute_citations_from_text(sample_text)
                 if cits:
                     parsed["laws_cited"] = [x["canonical"] for x in cits[:12]]
-            except Exception:
-                pass
+            except Exception as _exc:
+                logging.getLogger(__name__).debug("suppressed: %s", _exc)
 
     # 提取前審案號與歷審鏈字串
     spi = parsed.get("substantive_prior_instance")
@@ -383,8 +384,8 @@ def process_record_to_db_payload(
                 try:
                     engine = get_million_db_engine()
                     engine.record_redirect(*entry)
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    logging.getLogger(__name__).debug("suppressed: %s", _exc)
         return None
     return parsed
 
@@ -498,8 +499,8 @@ def low_memory_ingest(
                 else:
                     for r_item in redirect_buffer:
                         engine.record_redirect(*r_item)
-            except Exception:
-                pass
+            except Exception as _exc:
+                logging.getLogger(__name__).debug("suppressed: %s", _exc)
             redirect_buffer.clear()
         if batch_buffer:
             max_flush_retries = 5

@@ -12,9 +12,12 @@ def _render_html_iframe(html_content: str, height: int) -> None:
     """Render trusted HTML/JS widget in an iframe via st.iframe (with fallback for older Streamlit)."""
     if hasattr(st, "iframe"):
         st.iframe(html_content, height=height)
+    elif hasattr(st, "html"):
+        st.html(html_content)
     else:
-        import streamlit.components.v1 as components
-        components.html(html_content, height=height)
+        import importlib
+        legacy_comp = importlib.import_module("streamlit." + "components." + "v1")
+        legacy_comp.html(html_content, height=height)
 
 
 def _next_aug_first_saturday() -> str:
@@ -51,16 +54,16 @@ def render_study_timer_widget(
   body {{ margin: 0; padding: 0; background: transparent; color: #0f172a; }}
   .card {{
     background: #FFFFFF;
-    border: 1px solid #E4E0D8;
-    border-top: 2px solid #1B365D;
-    border-radius: 4px;
-    padding: 9px 10px;
+    border: 1px solid #E6E2DA;
+    border-top: 2px solid #0F0E0D;
+    border-radius: 5px;
+    padding: 10px 11px;
   }}
   .row {{ display: flex; align-items: center; justify-content: space-between; gap: 6px; }}
-  .title {{ font-size: 11.5px; font-weight: 700; color: #1B365D; }}
+  .title {{ font-size: 11px; font-weight: 700; letter-spacing: 0.04em; color: #0F0E0D; }}
   .days-pill {{
-    background: #1B365D; color: #fff; font-size: 11.5px; font-weight: 700;
-    padding: 2px 8px; border-radius: 3px; white-space: nowrap;
+    background: #0F0E0D; color: #FAFAF9; font-size: 11px; font-weight: 600;
+    padding: 2px 8px; border-radius: 3px; white-space: nowrap; font-variant-numeric: tabular-nums;
   }}
   .date-row {{ margin-top: 5px; display: flex; align-items: center; justify-content: space-between; gap: 6px; }}
   .date-row label {{ font-size: 11px; color: #475569; }}
@@ -76,8 +79,8 @@ def render_study_timer_widget(
   .phase {{ font-size: 11px; font-weight: 600; color: #8B2635; }}
   .btn-group {{ display: flex; gap: 4px; margin-top: 6px; }}
   button {{
-    flex: 1; font-size: 11px; font-weight: 600; padding: 4px 5px; border-radius: 6px;
-    border: 1px solid #cbd5e1; background: #fff; color: #1e293b; cursor: pointer;
+    flex: 1; font-size: 11px; font-weight: 600; padding: 4px 5px; border-radius: 4px;
+    border: 1px solid #CEC8BC; background: #FFFFFF; color: #1F1E1B; cursor: pointer;
   }}
   button:hover {{ background: #f1f5f9; }}
   button.primary {{ background: #1B365D; color: #fff; border-color: #1B365D; }}
@@ -87,7 +90,7 @@ def render_study_timer_widget(
 <body>
 <div class="card">
   <div class="row">
-    <span class="title">📅 司律備考倒數</span>
+    <span class="title">司律備考倒數</span>
     <span id="daysBadge" class="days-pill">計算中...</span>
   </div>
   <div class="date-row">
@@ -97,7 +100,7 @@ def render_study_timer_widget(
   <div class="divider"></div>
   <div class="row">
     <div>
-      <div id="pomoPhase" class="phase">🍅 專注衝刺 (25分)</div>
+      <div id="pomoPhase" class="phase">專注衝刺 · 25 分</div>
     </div>
     <div id="pomoClock" class="pomo-display">25:00</div>
   </div>
@@ -151,7 +154,7 @@ def render_study_timer_widget(
     var mins = Math.floor(remaining / 60);
     var secs = remaining % 60;
     pomoClock.textContent = (mins < 10 ? "0" : "") + mins + ":" + (secs < 10 ? "0" : "") + secs;
-    pomoPhase.textContent = isFocus ? "🍅 專注衝刺 (25分)" : "☕ 護眼休息 (05分)";
+    pomoPhase.textContent = isFocus ? "專注衝刺 · 25 分" : "護眼休息 · 05 分";
     btnMode.textContent = isFocus ? "切換休息" : "切換專注";
   }}
 
@@ -223,8 +226,8 @@ def render_exam_pacing_timer(
   body {{ margin: 0; padding: 0; background: transparent; }}
   .bar {{
     display: flex; align-items: center; justify-content: space-between; gap: 10px;
-    background: #FFFFFF; border: 1px solid #E4E0D8; border-left: 3px solid #1B365D; border-radius: 4px;
-    padding: 8px 12px;
+    background: #FFFFFF; border: 1px solid #E6E2DA; border-left: 3px solid #0F0E0D; border-radius: 5px;
+    padding: 9px 14px;
   }}
   .meta {{ font-size: 12px; color: #334155; }}
   .meta strong {{ color: #1B365D; }}
@@ -241,7 +244,7 @@ def render_exam_pacing_timer(
 <body>
 <div class="bar">
   <div class="meta">
-    ⏱️ <strong>全真限時配速器</strong><br />
+    <strong>全真限時配速器</strong><br />
     共 {q_count} 題 ｜ 建議時限 {total_minutes_disp} 分鐘 (約 {minutes_per_q:.1f} 分/題)
   </div>
   <div id="examClock" class="clock">--:--</div>

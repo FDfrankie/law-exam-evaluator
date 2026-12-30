@@ -3,6 +3,7 @@
 自動讀取資源目錄（支援 LAW_RESOURCES_DIR / LEGAL_RESOURCES_DIR）內各法學考科講義與簡報（過濾近代物理與DLCV等非關科目），
 提取名師體系、爭點肯否二說、課輔實例題與解答，蒸餾為標準法學 SFT 訓練資料集。
 """
+import logging
 import os
 import sys
 import io
@@ -17,8 +18,8 @@ from typing import List, Dict, Any, Tuple
 if sys.stdout.encoding and sys.stdout.encoding.lower() != 'utf-8':
     try:
         sys.stdout.reconfigure(encoding='utf-8', errors='replace')
-    except Exception:
-        pass
+    except Exception as _exc:
+        logging.getLogger(__name__).debug("suppressed: %s", _exc)
 
 import pdfplumber
 try:
@@ -117,15 +118,15 @@ def extract_text_from_pdf(pdf_path: Path) -> str:
                         if hasattr(textpage, "close"):
                             try:
                                 textpage.close()
-                            except Exception:
-                                pass
+                            except Exception as _exc:
+                                logging.getLogger(__name__).debug("suppressed: %s", _exc)
                     if t and t.strip():
                         text_chunks.append(t.strip())
                 return "\n\n".join(text_chunks)
             finally:
                 doc.close()
-        except Exception:
-            pass
+        except Exception as _exc:
+            logging.getLogger(__name__).debug("suppressed: %s", _exc)
 
     text_chunks = []
     try:
@@ -388,8 +389,8 @@ def merge_into_verified_dataset(new_samples: List[Dict[str, Any]]):
                         h = compute_hash(item.get("instruction", "") + item.get("input", ""))
                         existing_hashes.add(h)
                         total_existing += 1
-                    except Exception:
-                        pass
+                    except Exception as _exc:
+                        logging.getLogger(__name__).debug("suppressed: %s", _exc)
 
     _safe_mkdir(OUT_VERIFIED_FILE.parent)
     added_count = 0

@@ -76,8 +76,8 @@ def _read_json_cached(path: Path) -> Tuple[Any, bool]:
 def _invalidate_json_cache(path: Path) -> None:
     try:
         _JSON_FILE_CACHE.pop(str(path.resolve()), None)
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("suppressed: %s", _exc)
 
 # 考科分類常量定義
 SUBJECT_ADMIN_LAW = "行政法"
@@ -166,8 +166,8 @@ class MCQBankManager:
             if path.exists():
                 st = path.stat()
                 return (st.st_mtime_ns, st.st_size)
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("suppressed: %s", _exc)
         return None
 
     def _load_dynamic_bank(self) -> List[Dict[str, Any]]:
@@ -1101,8 +1101,8 @@ def sample_wrong_mcqs(subject: Optional[str] = None, limit: int = 15, wrong_item
                     if isinstance(data, list):
                         pool = data
                         break
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    logger.debug("suppressed: %s", _exc)
     active = [
         x for x in pool
         if not x.get("mastered", False)

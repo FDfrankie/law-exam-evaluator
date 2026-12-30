@@ -21,6 +21,7 @@
    - Tier 3 (~35% 配額)：高等法院、高等行政法院具實質法條與爭點之代表性裁判。
 =============================================================================
 """
+import logging
 
 import os
 import sys
@@ -35,13 +36,13 @@ from typing import Dict, Any, List, Optional, Set, Tuple
 if hasattr(sys.stdout, "reconfigure"):
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    except Exception:
-        pass
+    except Exception as _exc:
+        logging.getLogger(__name__).debug("suppressed: %s", _exc)
 if hasattr(sys.stderr, "reconfigure"):
     try:
         sys.stderr.reconfigure(encoding="utf-8", errors="replace")
-    except Exception:
-        pass
+    except Exception as _exc:
+        logging.getLogger(__name__).debug("suppressed: %s", _exc)
 
 try:
     from config import DATA_DIR
@@ -66,8 +67,8 @@ def get_ro_conn(db_path: Path) -> sqlite3.Connection:
         conn.execute("PRAGMA busy_timeout = 120000;")
         conn.execute("PRAGMA temp_store = MEMORY;")
         conn.execute("PRAGMA cache_size = -65536;")
-    except Exception:
-        pass
+    except Exception as _exc:
+        logging.getLogger(__name__).debug("suppressed: %s", _exc)
     return conn
 
 
@@ -368,8 +369,8 @@ def export_exam_core_database(
     if tmp_output_path.exists():
         try:
             tmp_output_path.unlink()
-        except Exception:
-            pass
+        except Exception as _exc:
+            logging.getLogger(__name__).debug("suppressed: %s", _exc)
 
     out_conn = sqlite3.connect(str(tmp_output_path), timeout=60.0)
     out_conn.execute("PRAGMA journal_mode = MEMORY;")
@@ -707,8 +708,8 @@ def export_exam_core_database(
                         ))
                     if len(redirects_batch) >= 15000:
                         break
-            except Exception:
-                pass
+            except Exception as _exc:
+                logging.getLogger(__name__).debug("suppressed: %s", _exc)
         if verbose:
             print(f"    -> Redirects (程序駁回關聯對應)   : {len(redirects_batch):,} 筆")
 
@@ -804,8 +805,8 @@ def export_exam_core_database(
                 tmp_mirror_gz = mirror_gz.with_name(f"{mirror_gz.name}.tmp")
                 shutil.copy2(gz_path, tmp_mirror_gz)
                 os.replace(str(tmp_mirror_gz), str(mirror_gz))
-        except Exception:
-            pass
+        except Exception as _exc:
+            logging.getLogger(__name__).debug("suppressed: %s", _exc)
 
     t_end = time.time()
     if verbose:

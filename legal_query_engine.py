@@ -45,8 +45,8 @@ def get_precedents_catalog() -> List[Dict[str, Any]]:
                 if isinstance(data, list) and len(data) > 0:
                     catalog_data = data
                     break
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("suppressed: %s", _exc)
 
     # 合併內建指標法學判解全文庫 (BUILTIN_LANDMARK_DOCS)
     try:
@@ -87,8 +87,8 @@ def get_precedents_catalog() -> List[Dict[str, Any]]:
                     'exam_application_hint': hint_m.group(1).strip() if hint_m else ''
                 })
                 existing_cids.add(cid.replace(" ", ""))
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("suppressed: %s", _exc)
 
     _CACHED_CATALOG = catalog_data
     return _CACHED_CATALOG
@@ -546,8 +546,8 @@ def get_precedent_history_chain(case_id: str) -> Optional[Dict[str, Any]]:
         for k, v in PRESET_JUDGEMENT_HISTORIES.items():
             if match_case_abbreviation(parsed, {"case_id": v.get("case_id", k), "title": v.get("title", "")}):
                 return v
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("suppressed: %s", _exc)
     clean_id = re.sub(r'[\s\-_]+', '', case_id).lower()
     for k, v in PRESET_JUDGEMENT_HISTORIES.items():
         if k in clean_id or clean_id in k:
@@ -825,8 +825,8 @@ def search_precedents_advanced(
                     if matched_c == 0:
                         continue
                     score += 25 * matched_c
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("suppressed: %s", _exc)
 
         # 7. 裁判主文 / 法院心證 (jmain / txtopinion)
         if clean_holding:
@@ -842,8 +842,8 @@ def search_precedents_advanced(
                     if matched_h == 0:
                         continue
                     score += 20 * matched_h
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("suppressed: %s", _exc)
 
         # 8. 案件爭點 (txtargument)
         if clean_issue:
@@ -859,8 +859,8 @@ def search_precedents_advanced(
                     if matched_i == 0:
                         continue
                     score += 20 * matched_i
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("suppressed: %s", _exc)
 
         # 9. 相關法條 (lc1a / lc1b)
         if clean_laws:
@@ -1296,8 +1296,8 @@ def get_precedent_by_id(case_id: str) -> Optional[Dict[str, Any]]:
                     "official_url": hit.get("official_url") or db_engine.get_official_url(hit.get("case_id", case_id), hit.get("jid", "")),
                     "source": "million_judgments_db"
                 }
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("suppressed: %s", _exc)
     return None
 
 _CACHED_PRECEDENT_OPTIONS = None
@@ -1642,8 +1642,8 @@ class LegalIssueQueryEngine:
                 b_text = f"{b.get('title', '')} {b.get('text', '')}"
                 if any(tok in b_text for tok in tokens):
                     matched_landmarks.append(b)
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("suppressed: %s", _exc)
 
         # 3. 檢索歷審脈絡定錨庫
         history_contexts = []
@@ -1653,8 +1653,8 @@ class LegalIssueQueryEngine:
                 h_text = f"{h.get('case_id', '')} {h.get('title', '')} {h.get('topic', '')} {h.get('distinguishing_insight', '')}"
                 if any(tok in h_text for tok in tokens):
                     history_contexts.append(h)
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("suppressed: %s", _exc)
 
         # 4. 檢索行政函釋大典
         matched_rulings = []
@@ -1668,8 +1668,8 @@ class LegalIssueQueryEngine:
                     matched_rulings.append(r)
                     if len(matched_rulings) >= 5:
                         break
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("suppressed: %s", _exc)
 
         # 5. 組裝大模型專用研析上下文
         cases_context_list = []
@@ -1985,8 +1985,8 @@ class LegalIssueQueryEngine:
             from six_codes_engine import search_articles
             all_arts = search_articles(statute_query)
             matched_articles = all_arts[:6]
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("suppressed: %s", _exc)
 
         full_terms = [t for t in [clean_q, cause_of_action, opinion, argument, statute_target] if t.strip()]
         search_terms = " ".join(full_terms) if full_terms else clean_q

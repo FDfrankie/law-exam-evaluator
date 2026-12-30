@@ -8,6 +8,7 @@ judicial_appeal_chain.py
 2. 後審裁判 (Subsequent Instances)：最高法院上訴 ➔ 撤銷發回更審 ➔ 大法庭 / 憲法法庭
 3. 歷程時間軸 (Appeal Timeline)：視覺化審級演進、判決日期、裁判主旨摘要與正本連結
 """
+import logging
 
 import json
 import re
@@ -296,8 +297,8 @@ class JudicialAppealChainEngine:
                             "holding": p_meta["holding_preview"] if p_meta and p_meta["holding_preview"] else p_snippet,
                             "relation": "PRIOR"
                         })
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    logging.getLogger(__name__).debug("suppressed: %s", _exc)
 
             if not priors and current_row["substantive_prior"]:
                 sub_prior = current_row["substantive_prior"].strip()
@@ -338,8 +339,8 @@ class JudicialAppealChainEngine:
                                 "holding": rd["discard_reason"] or "",
                                 "relation": "PRIOR"
                             })
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    logging.getLogger(__name__).debug("suppressed: %s", _exc)
 
             # 4. 組織為結構化時間軸（結合審級結論與逆轉訊號偵測）
             timeline = []

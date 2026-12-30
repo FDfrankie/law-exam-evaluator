@@ -45,6 +45,8 @@ from docx.enum.table import WD_TABLE_ALIGNMENT, WD_ALIGN_VERTICAL
 from docx.oxml import OxmlElement
 
 from docx.oxml.ns import qn
+import logging
+logger = logging.getLogger(__name__)
 
 
 
@@ -152,8 +154,8 @@ def _init_legal_doc() -> docx.Document:
             rFonts = OxmlElement('w:rFonts')
             rPr.append(rFonts)
         rFonts.set(qn('w:eastAsia'), 'Microsoft JhengHei')
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("suppressed: %s", _exc)
 
     font.size = Pt(11)
 
@@ -740,8 +742,8 @@ class LegalPdfDocument:
         finally:
             try:
                 self.doc.close()
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("suppressed: %s", _exc)
 
 
 

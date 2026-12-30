@@ -6,6 +6,7 @@
 3. 考選部公職法學考題（司法官、律師一二試、司法特考三四等、高考法制/廉政）
 自動下載 PDF、快速萃取結構化資料並建立索引
 """
+import logging
 import os
 import sys
 import json
@@ -22,8 +23,8 @@ import io
 if sys.stdout.encoding and sys.stdout.encoding.lower() != 'utf-8':
     try:
         sys.stdout.reconfigure(encoding='utf-8', errors='replace')
-    except Exception:
-        pass
+    except Exception as _exc:
+        logging.getLogger(__name__).debug("suppressed: %s", _exc)
 
 from config import DATA_DIR, RAW_DATA_DIR, STANDARDS_DIR
 try:
@@ -153,8 +154,8 @@ class LawExamBankCrawler:
                     for page in pdf.pages[:3]:
                         try:
                             images.append(page.to_image(resolution=150).original)
-                        except Exception:
-                            pass
+                        except Exception as _exc:
+                            logging.getLogger(__name__).debug("suppressed: %s", _exc)
                 if not images:
                     return item.get("exam_text", "")
                 res_txt = ocr_handwritten_images(images, prompt_hint=f"試題：{item.get('subject', '')}")

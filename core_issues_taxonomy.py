@@ -3,6 +3,7 @@
 收錄跨 16 大法學體系章節、200+ 則高頻經典實務裁判與學說核心爭點庫。
 提供雙層連動下拉選單（章節專題 ➔ 預寫具體爭點庫），支援一鍵帶入與 IRAC 深度剖析。
 """
+import logging
 
 from typing import Dict, List, Any, Optional
 
@@ -911,8 +912,8 @@ def get_subject_topics_taxonomy(subject_name: str) -> dict:
         raw_issues = get_curated_issues_by_chapter("全部體系章節", subject_name)
         if raw_issues:
             return {title: info.get("query", title) for title, info in raw_issues.items()}
-    except Exception:
-        pass
+    except Exception as _exc:
+        logging.getLogger(__name__).debug("suppressed: %s", _exc)
 
     return {
         "【核心法理】實體法構成要件該當性與法律效果分析": "核心法條構成要件之法律涵攝、阻卻違法與阻卻責任事由",
@@ -938,8 +939,8 @@ def load_all_drive_notes(*args, **kwargs):
         if cand.exists():
             try:
                 return json.loads(cand.read_text(encoding="utf-8"))
-            except Exception:
-                pass
+            except Exception as _exc:
+                logging.getLogger(__name__).debug("suppressed: %s", _exc)
     return []
 
 # ==========================================================================

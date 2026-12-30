@@ -18,6 +18,8 @@ import sqlite3
 import tempfile
 from pathlib import Path
 from typing import Dict, Any, List, Optional
+import logging
+logger = logging.getLogger(__name__)
 
 try:
     from config import DATA_DIR
@@ -52,8 +54,8 @@ def get_authority_db_path() -> Path:
             unpacked = MillionJudgmentsSQLiteEngine._unpack_gz_if_needed(cand_core)
             if unpacked and unpacked.exists():
                 return unpacked
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("suppressed: %s", _exc)
     target = DB_PATHS[0]
     _safe_mkdir(target.parent)
     return target
@@ -204,15 +206,15 @@ class JudicialAuthorityEngine:
                     try:
                         conn.execute(f"ALTER TABLE precedents ADD COLUMN {col_name} TEXT;")
                         existing_cols.add(col_name)
-                    except Exception:
-                        pass
+                    except Exception as _exc:
+                        logger.debug("suppressed: %s", _exc)
 
             try:
                 conn.execute("UPDATE precedents SET case_no = precedent_id WHERE (case_no IS NULL OR case_no = '') AND precedent_id IS NOT NULL;")
                 conn.execute("UPDATE precedents SET id = precedent_id WHERE (id IS NULL OR id = '') AND precedent_id IS NOT NULL;")
                 conn.execute("UPDATE precedents SET reasoning = full_text WHERE (reasoning IS NULL OR reasoning = '') AND full_text IS NOT NULL;")
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("suppressed: %s", _exc)
 
             conn.execute("CREATE INDEX IF NOT EXISTS idx_prec_sys ON precedents(sys_type);")
             if "case_no" in existing_cols:
@@ -313,8 +315,8 @@ class JudicialAuthorityEngine:
                             if rid not in seen_ids:
                                 seen_ids.add(rid)
                                 merged.append(rd)
-                    except Exception:
-                        pass
+                    except Exception as _exc:
+                        logger.debug("suppressed: %s", _exc)
 
                 tokens = self._extract_query_tokens(query)[:6]
                 if tokens and len(merged) < safe_limit:
@@ -339,8 +341,8 @@ class JudicialAuthorityEngine:
                             if rid not in seen_ids:
                                 seen_ids.add(rid)
                                 merged.append(rd)
-                    except Exception:
-                        pass
+                    except Exception as _exc:
+                        logger.debug("suppressed: %s", _exc)
 
                 if merged and tokens:
                     low_tokens = [t.lower() for t in tokens]
@@ -490,8 +492,8 @@ class JudicialAuthorityEngine:
                     rows = conn.execute(sql, q_params).fetchall()
                     if rows:
                         return [dict(r) for r in rows]
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    logger.debug("suppressed: %s", _exc)
 
             if any(k in keyword for k in ["字", "號", "年", "第"]):
                 variants = [keyword, keyword.replace("第", ""), keyword.replace("年度", "年")]
@@ -683,8 +685,8 @@ def get_dynamic_legal_grounding(topic_or_facts: str, subject: str = "", limit: i
                         "holding": (p.get("holding") or "")[:260],
                         "laws_cited": p.get("laws_cited", ""),
                     })
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("suppressed: %s", _exc)
 
     # 2. 萃取法律概念關鍵詞
     common_concepts = [
@@ -717,8 +719,8 @@ def get_dynamic_legal_grounding(topic_or_facts: str, subject: str = "", limit: i
                         "holding": (r.get("holding") or r.get("reasoning", ""))[:260],
                         "laws_cited": r.get("laws_cited", ""),
                     })
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("suppressed: %s", _exc)
 
         try:
             sys_t = subject if subject in ["民事", "刑事", "行政"] else "全部"
@@ -734,8 +736,8 @@ def get_dynamic_legal_grounding(topic_or_facts: str, subject: str = "", limit: i
                         "holding": (p.get("holding") or p.get("reasoning", ""))[:260],
                         "laws_cited": p.get("laws_cited", ""),
                     })
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("suppressed: %s", _exc)
 
         if len(citations) < limit:
             try:
@@ -755,8 +757,8 @@ def get_dynamic_legal_grounding(topic_or_facts: str, subject: str = "", limit: i
                             "holding": (mj.get("holding") or mj.get("title", ""))[:260],
                             "laws_cited": laws_str,
                         })
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("suppressed: %s", _exc)
 
     final_citations = citations[:limit]
 
@@ -869,8 +871,8 @@ def verify_case_citations(text: str) -> Dict[str, Any]:
                     if m_res and m_res.get("found"):
                         is_found = True
                         verified.append({"citation": clean, "db_match": m_res.get("case_id", ""), "source": "million_judgments_db"})
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    logger.debug("suppressed: %s", _exc)
 
             # 3. 判例庫精準比對
             if not is_found:
@@ -887,8 +889,8 @@ def verify_case_citations(text: str) -> Dict[str, Any]:
                     if r2:
                         is_found = True
                         verified.append({"citation": clean, "db_match": r2[0], "source": "precedents"})
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    logger.debug("suppressed: %s", _exc)
 
             if not is_found:
                 unverified.append(clean)

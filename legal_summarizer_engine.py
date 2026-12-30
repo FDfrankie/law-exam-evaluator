@@ -995,8 +995,8 @@ try:
                 "text": "\n".join(lines)
             })
             _existing_b_titles.add(auth.get("case_id"))
-except Exception:
-    pass
+except Exception as _exc:
+    logger.debug("suppressed: %s", _exc)
 
 
 def find_legal_doc_by_citation(citation: str) -> Optional[Dict[str, Any]]:
@@ -1111,8 +1111,8 @@ def find_legal_doc_by_citation(citation: str) -> Optional[Dict[str, Any]]:
                         'search_urls': generate_judicial_search_urls(f"{r.get('agency', '')} {r.get('doc_number', '')}"),
                         'raw_doc': r
                     }
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("suppressed: %s", _exc)
 
     # 2.5 權威判解庫 (authority_engine: 釋字/憲判/憲裁/大法庭)
     try:
@@ -1145,8 +1145,8 @@ def find_legal_doc_by_citation(citation: str) -> Optional[Dict[str, Any]]:
                             'search_urls': generate_judicial_search_urls(_h_title),
                             'raw_doc': _h,
                         }
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("suppressed: %s", _exc)
 
     # 3. 全國裁判大典 (precedents_catalog)
     try:
@@ -1227,8 +1227,8 @@ def find_legal_doc_by_citation(citation: str) -> Optional[Dict[str, Any]]:
                 'search_urls': generate_judicial_search_urls(cid),
                 'raw_doc': best
             }
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("suppressed: %s", _exc)
 
     # 4. 百萬裁判 SQLite 資料庫 (MillionJudgmentsSQLiteEngine)
     try:
@@ -1251,8 +1251,8 @@ def find_legal_doc_by_citation(citation: str) -> Optional[Dict[str, Any]]:
                 'search_urls': generate_judicial_search_urls(db_doc.get('title', raw)),
                 'raw_doc': db_doc
             }
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("suppressed: %s", _exc)
 
     return {
         'found': False,

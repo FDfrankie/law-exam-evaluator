@@ -8,6 +8,7 @@ Google Drive CloudStorage Network Synchronizer & Materializer (Cross-Platform)
 - macOS: 支援 Apple Foundation / NSFileManager API 與區塊回退讀取
 - 全平台: 自動關聯 config.py 路徑，並於下載完成後自動同步筆記清單與 Manifest
 """
+import logging
 
 import os
 import sys
@@ -20,13 +21,13 @@ from typing import List, Tuple, Dict, Any, Optional
 if hasattr(sys.stdout, "reconfigure"):
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    except Exception:
-        pass
+    except Exception as _exc:
+        logging.getLogger(__name__).debug("suppressed: %s", _exc)
 if hasattr(sys.stderr, "reconfigure"):
     try:
         sys.stderr.reconfigure(encoding="utf-8", errors="replace")
-    except Exception:
-        pass
+    except Exception as _exc:
+        logging.getLogger(__name__).debug("suppressed: %s", _exc)
 
 try:
     from Foundation import (
@@ -57,8 +58,8 @@ def get_default_target_dir() -> Path:
             return DATA_DIR.parent
         if PROJECT_ROOT and PROJECT_ROOT.exists():
             return PROJECT_ROOT
-    except Exception:
-        pass
+    except Exception as _exc:
+        logging.getLogger(__name__).debug("suppressed: %s", _exc)
 
     # 優先順序 2: 本機系統磁碟上相對常見 Google Drive 掛載資料夾（透過環境變數或使用者家目錄）
     env_root = os.getenv("LAW_PROJECT_ROOT", "").strip()
@@ -103,8 +104,8 @@ def is_dataless_or_cloud_file(path: Path) -> bool:
             if attrs not in (-1, 0xFFFFFFFF):
                 if attrs & (FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS):
                     return True
-    except Exception:
-        pass
+    except Exception as _exc:
+        logging.getLogger(__name__).debug("suppressed: %s", _exc)
     return False
 
 
@@ -129,8 +130,8 @@ def get_dataless_files(root_dir: Path) -> List[Tuple[Path, int]]:
             if is_dataless_or_cloud_file(p):
                 try:
                     dataless.append((p, p.stat().st_size))
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    logging.getLogger(__name__).debug("suppressed: %s", _exc)
     return dataless
 
 
@@ -143,8 +144,8 @@ def trigger_file_download(path: Path, fm: Any = None) -> bool:
             ok, _ = fm.startDownloadingUbiquitousItemAtURL_error_(url, None)
             if ok:
                 return True
-        except Exception:
-            pass
+        except Exception as _exc:
+            logging.getLogger(__name__).debug("suppressed: %s", _exc)
 
     # 模式 B: 通用跨平台區塊讀取（Windows / Linux / macOS 通用）
     # 在 Windows / Google Drive 虛擬磁碟上，讀取檔案前端即會強制喚醒驅動程式自雲端下載完整檔案
@@ -181,8 +182,8 @@ def run_sync(target_path: Optional[Path] = None, batch_size: int = 100):
         try:
             dir_url = NSURL.fileURLWithPath_(str(target_path))
             fm.startDownloadingUbiquitousItemAtURL_error_(dir_url, None)
-        except Exception:
-            pass
+        except Exception as _exc:
+            logging.getLogger(__name__).debug("suppressed: %s", _exc)
 
     # 掃描待下載檔案
     dataless = get_dataless_files(target_path)

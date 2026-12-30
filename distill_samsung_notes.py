@@ -28,13 +28,13 @@ from typing import Any, Dict, List, Optional, Tuple
 if hasattr(sys.stdout, "reconfigure"):
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    except Exception:
-        pass
+    except Exception as _exc:
+        logging.getLogger(__name__).debug("stdout reconfigure skipped: %s", _exc)
 if hasattr(sys.stderr, "reconfigure"):
     try:
         sys.stderr.reconfigure(encoding="utf-8", errors="replace")
-    except Exception:
-        pass
+    except Exception as _exc:
+        logging.getLogger(__name__).debug("stderr reconfigure skipped: %s", _exc)
 
 try:
     import pypdfium2 as pdfium
@@ -53,6 +53,8 @@ from ingest_user_notes_to_sft import (
     get_google_drive_notes_list,
     sync_all_drive_notes_to_samsung_notes,
 )
+import logging
+logger = logging.getLogger(__name__)
 
 DB_PATH = Path(DATA_DIR) / "judicial_authority.db"
 CACHE_DIR = Path(SAMSUNG_NOTES_DIR) / "_cache"
@@ -164,7 +166,7 @@ def init_user_notes_db(db_path: Path = DB_PATH):
     try:
         cur = conn.cursor()
         path_str = str(db_path).replace("\\", "/")
-        is_cloud_sync = any(k in path_str for k in ["我的雲端硬碟", "Google Drive", "G:/", "g:/", "OneDrive"])
+        is_cloud_sync = any(k in path_str for k in ["我的雲端硬碟", "Google Drive", "GoogleDrive", "DriveFS", "OneDrive"])
         if is_cloud_sync:
             cur.execute("PRAGMA journal_mode = TRUNCATE;")
         else:
@@ -198,8 +200,8 @@ def init_user_notes_db(db_path: Path = DB_PATH):
             if col_def[0] not in existing_cols:
                 try:
                     cur.execute(f"ALTER TABLE user_notes ADD COLUMN {col_def[0]} {col_def[1]};")
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    logger.debug("suppressed: %s", _exc)
 
         cur.execute("CREATE INDEX IF NOT EXISTS idx_unotes_sub ON user_notes(subject);")
         cur.execute("CREATE INDEX IF NOT EXISTS idx_unotes_fn ON user_notes(filename);")
@@ -238,8 +240,8 @@ def save_note_to_db(rec: Dict[str, Any], db_path: Path = DB_PATH):
             cur.execute("DELETE FROM user_notes WHERE note_id = ?", (oid,))
             try:
                 cur.execute("DELETE FROM user_notes_fts WHERE note_id = ?", (oid,))
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("suppressed: %s", _exc)
 
         cur.execute("""
             INSERT OR REPLACE INTO user_notes (
@@ -270,8 +272,8 @@ def save_note_to_db(rec: Dict[str, Any], db_path: Path = DB_PATH):
                 INSERT INTO user_notes_fts (note_id, filename, subject, extracted_text, summary)
                 VALUES (?, ?, ?, ?, ?)
             """, (rec["note_id"], rec["filename"], rec.get("subject", "其他"), rec["extracted_text"], rec.get("summary", "")))
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("suppressed: %s", _exc)
         conn.commit()
     finally:
         conn.close()
@@ -390,8 +392,8 @@ def extract_single_note(
     elif ext in [".txt", ".md"]:
         try:
             extracted_text = file_path.read_text(encoding="utf-8", errors="replace")
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("suppressed: %s", _exc)
 
     return {
         "note_id": out_fname,
@@ -612,8 +614,8 @@ def run_batch_distillation(
             try:
                 _safe_mkdir(CACHE_DIR)
                 cache_file.write_text(text, encoding="utf-8")
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("suppressed: %s", _exc)
 
             save_note_to_db(res)
             cloud_cache_dict[out_fname] = {
@@ -646,8 +648,8 @@ def run_batch_distillation(
                     if isinstance(loaded, dict) and loaded:
                         merged_cache = loaded
                         break
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    logger.debug("suppressed: %s", _exc)
         merged_cache.update(cloud_cache_dict)
         cache_to_export = merged_cache
         print(f"[*] 提前中止模式：已保留既有快取並合併本次異動，共 {len(cache_to_export):,} 筆。")

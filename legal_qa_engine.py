@@ -828,8 +828,8 @@ class LegalQAEngine:
                         "verified": True,
                     })
                 rag_blocks.append("【現行法條參考】：\n" + "\n".join(stat_lines))
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("suppressed: %s", _exc)
         try:
             from authority_engine import get_dynamic_legal_grounding
             _g_res = get_dynamic_legal_grounding(q_clean[:1200], limit=3) or {}
@@ -865,8 +865,8 @@ class LegalQAEngine:
                     "verified": True,
                 })
                 rag_blocks.append(f"[判1] {_g_txt}")
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("suppressed: %s", _exc)
         if include_user_notes:
             try:
                 from distill_samsung_notes import search_user_notes
@@ -889,8 +889,8 @@ class LegalQAEngine:
                             "verified": True,
                         })
                     rag_blocks.append("【個人筆記參考段落】：\n" + "\n".join(note_lines))
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("suppressed: %s", _exc)
         if rag_blocks:
             specific_statute_guide += (
                 "\n\n" + "\n\n".join(rag_blocks)

@@ -24,13 +24,13 @@ from typing import List, Dict, Any, Optional
 if hasattr(sys.stdout, "reconfigure"):
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    except Exception:
-        pass
+    except Exception as _exc:
+        logging.getLogger(__name__).debug("stdout reconfigure skipped: %s", _exc)
 if hasattr(sys.stderr, "reconfigure"):
     try:
         sys.stderr.reconfigure(encoding="utf-8", errors="replace")
-    except Exception:
-        pass
+    except Exception as _exc:
+        logging.getLogger(__name__).debug("stderr reconfigure skipped: %s", _exc)
 
 try:
     from PIL import Image
@@ -97,6 +97,8 @@ except Exception:
         return {"doc_nature": "note", "nature_name": "📝 個人讀書筆記", "tag": "【個人筆記】", "badge_icon": "📝"}
 
 import re
+import logging
+logger = logging.getLogger(__name__)
 
 def chinese_to_int(s: str) -> int:
     """將中文數字（一至九十九）轉換為整數以供體系章節精確排序"""
@@ -317,8 +319,8 @@ def sync_all_drive_notes_to_samsung_notes() -> int:
             _safe_mkdir(mp.parent)
             with open(mp, "w", encoding="utf-8") as f:
                 json.dump(manifest_data, f, ensure_ascii=False, indent=2)
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("suppressed: %s", _exc)
     return len(drive_notes)
 
 def merge_subject_pdfs(subject: str, output_path: Optional[Path] = None) -> Dict[str, Any]:
@@ -414,8 +416,8 @@ def merge_subject_pdfs(subject: str, output_path: Optional[Path] = None) -> Dict
     if repo_samsung.exists() and output_path.parent.resolve() != repo_samsung.resolve():
         try:
             shutil.copy2(output_path, repo_samsung / output_path.name)
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("suppressed: %s", _exc)
             
     return {
         "subject": subject,
@@ -511,8 +513,8 @@ def extract_subject_text_corpus(
         if progress_callback:
             try:
                 progress_callback(idx, total_notes, n["filename"])
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("suppressed: %s", _exc)
                 
         text = read_note_text(n["path"], max_pages=max_pages_per_note, auto_ocr=auto_ocr)
         chapters_extracted.append({
@@ -549,8 +551,8 @@ def extract_subject_text_corpus(
     if repo_samsung.exists() and out_md_path.parent.resolve() != repo_samsung.resolve():
         try:
             shutil.copy2(out_md_path, repo_samsung / out_md_path.name)
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("suppressed: %s", _exc)
             
     return {
         "subject": subject,
@@ -585,10 +587,10 @@ def get_google_drive_notes_list(force_refresh: bool = False) -> List[Dict[str, A
                         try:
                             it = json.loads(l)
                             existing_hashes.add(it.get("id", ""))
-                        except Exception:
-                            pass
-        except Exception:
-            pass
+                        except Exception as _exc:
+                            logger.debug("suppressed: %s", _exc)
+        except Exception as _exc:
+            logger.debug("suppressed: %s", _exc)
 
     existing_hashes_blob = " ".join(existing_hashes) if existing_hashes else ""
 
@@ -714,8 +716,8 @@ def get_google_drive_notes_list(force_refresh: bool = False) -> List[Dict[str, A
                                     "tag": item.get("tag") or nat["tag"],
                                     "badge_icon": nat["badge_icon"]
                                 }
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    logger.debug("suppressed: %s", _exc)
 
     # 4. 排序規則：民法各編優先排前，其餘章節自然排序
     subject_order = {
@@ -816,8 +818,8 @@ def _upsert_note_to_sqlite(filename: str, text: str) -> None:
                 "INSERT INTO user_notes_fts (note_id, filename, subject, extracted_text, summary) VALUES (?, ?, ?, ?, ?)",
                 (filename, filename, subject, text, text[:300]),
             )
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("suppressed: %s", _exc)
         conn.commit()
     finally:
         conn.close()
@@ -867,8 +869,8 @@ def export_samsung_notes_cache_json() -> Optional[Path]:
         try:
             with open(op, "w", encoding="utf-8") as f:
                 json.dump(cache_dict, f, ensure_ascii=False, indent=2)
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("suppressed: %s", _exc)
     return primary_out
 
 
@@ -879,8 +881,8 @@ def save_to_samsung_notes_cache(filename: str, text: str):
     try:
         _safe_mkdir(CACHE_DIR)
         (CACHE_DIR / f"{filename}.txt").write_text(text, encoding="utf-8")
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("suppressed: %s", _exc)
 
     try:
         _upsert_note_to_sqlite(filename, text)
@@ -917,8 +919,8 @@ def read_note_text(file_path: Any, max_pages: int = 60, auto_ocr: bool = True) -
                 txt = cf.read_text(encoding="utf-8")
                 if txt.strip():
                     return txt
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("suppressed: %s", _exc)
 
     primary_cache_file = CACHE_DIR / f"{file_path.name}.txt"
     
@@ -945,8 +947,8 @@ def read_note_text(file_path: Any, max_pages: int = 60, auto_ocr: bool = True) -
                             txt = item.get("text", "") if isinstance(item, dict) else str(item)
                             if txt and len(txt.strip()) > 50:
                                 return txt
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    logger.debug("suppressed: %s", _exc)
 
         # 3. 檢查 SQLite 資料庫 user_notes 資料表
         try:
@@ -964,8 +966,8 @@ def read_note_text(file_path: Any, max_pages: int = 60, auto_ocr: bool = True) -
                     conn.close()
                 if row and row[0] and len(row[0].strip()) > 50:
                     return row[0]
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("suppressed: %s", _exc)
 
         return ""
 
@@ -1277,8 +1279,8 @@ def distill_single_note_file(file_path: Path, max_pages: int = 15) -> List[Dict[
                             item = json.loads(line_str)
                             existing_samples.append(item)
                             existing_hashes.add(compute_hash(item.get("instruction", "") + item.get("input", "")))
-                        except Exception:
-                            pass
+                        except Exception as _exc:
+                            logger.debug("suppressed: %s", _exc)
         
         for s in new_samples:
             h = compute_hash(s.get("instruction", "") + s.get("input", ""))
@@ -1297,8 +1299,8 @@ def distill_single_note_file(file_path: Path, max_pages: int = 15) -> List[Dict[
             try:
                 _safe_mkdir(repo_data_sft.parent)
                 shutil.copy2(OUT_SFT_FILE, repo_data_sft)
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("suppressed: %s", _exc)
 
         try:
             merge_datasets(include_synthetic=False)
@@ -1339,8 +1341,8 @@ def process_all_samsung_notes():
 
     try:
         export_samsung_notes_cache_json()
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("suppressed: %s", _exc)
 
     try:
         print("\n  正在執行全量統一資料庫合併 (含百萬基準庫)...")

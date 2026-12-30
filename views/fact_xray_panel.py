@@ -1,0 +1,147 @@
+# -*- coding: utf-8 -*-
+"""
+views/fact_xray_panel.py
+========================
+P37 案例事實 X 光機（Legal Fact X-Ray）＋對抗式變形題引擎＋TW-BarIssueBench 實測面板（Streamlit 版）：
+直接整合進既有 app.py 檢索頁，零巢狀 expander，支援毫秒級四層混合爭點編譯與一鍵跳轉小六法／AI 深度解析。
+"""
+
+from __future__ import annotations
+
+import html
+import logging
+import re
+import streamlit as st
+
+from fact_issue_engine import get_fact_issue_engine
+from ui.navigation import navigate_to
+
+logger = logging.getLogger(__name__)
+
+_JUMP_STATUTE_RE = re.compile(
+    r"(中華民國憲法增修條文|中華民國憲法|憲法訴訟法|憲法|民法|刑法|民事訴訟法|刑事訴訟法|"
+    r"行政程序法|行政訴訟法|訴願法|行政執行法|行政罰法|國家賠償法|公司法|證券交易法|"
+    r"保險法|票據法|強制執行法|土地法|消費者保護法|勞動基準法)"
+    r"\s*第?\s*([\d一二三四五六七八九十百千]+(?:\s*(?:之|-)\s*[\d一二三四五六七八九十百千]+)?)\s*條"
+)
+
+
+def render_fact_xray_panel(
+    *,
+    mode_six_codes: str,
+    mode_qa: str,
+    key_prefix: str = "fxray",
+) -> None:
+    st.markdown("#### 🔬 案例事實 X 光機（四層混合爭點編譯 × 對抗式變形題）")
+    st.caption("不依賴純 LLM 盲猜：毫秒級白話正規化 ＋ BM25/向量/多標籤三路召回 ＋ 1-Hop 法條體系圖譜，輸出零幻覺爭點與受控涵攝清單。")
+
+    default_case = (
+        "甲出資購買A屋，但為了避稅找人頭買房，將A屋借名登記在好友乙名下。"
+        "事後乙缺錢，竟未經甲同意擅自出售並移轉登記給明知借名情事的惡意買受人丙。"
+        "問甲得否向丙請求塗銷登記？"
+    )
+    fact_txt = st.text_area(
+        "貼上司律實例題或白話案例事實",
+        value=default_case,
+        height=115,
+        key=f"{key_prefix}_fact_input",
+    )
+
+    c_run, c_mut, c_bench, c_exp = st.columns([1.2, 1.2, 1.3, 1.0])
+    with c_run:
+        run_btn = st.button("⚡ 毫秒級爭點編譯", key=f"{key_prefix}_run", type="primary", width="stretch")
+    with c_mut:
+        mut_btn = st.button("🧬 生成對抗式變形題", key=f"{key_prefix}_mut", width="stretch")
+    with c_bench:
+        bench_btn = st.button("📊 跑 100 題基準評測", key=f"{key_prefix}_bench", width="stretch")
+    with c_exp:
+        expand_all = st.toggle("全部展開", value=False, key=f"{key_prefix}_exp_all")
+
+    if bench_btn:
+        from benchmarks.tw_bar_issue_bench import run_benchmark
+        rep = run_benchmark(top_k=10)
+        b, h = rep["baseline"], rep["hybrid"]
+        st.success(
+            f"TW-BarIssueBench v1.0（{h['cases_count']} 題黃金司律集）："
+            f"Issue Recall@5 **{h['issue_recall_at_5']}%**（基線 {b['issue_recall_at_5']}%）、"
+            f"Statute Recall **{h['statute_recall']}%**、零幻覺率 **{h['citation_groundedness']}%**、"
+            f"P50 耗時 **{h['p50_latency_ms']} ms**"
+        )
+
+    if run_btn or st.session_state.get(f"{key_prefix}_last_fact") == fact_txt:
+        st.session_state[f"{key_prefix}_last_fact"] = fact_txt
+        engine = get_fact_issue_engine()
+        res = engine.analyze_case(fact_txt, top_k=10)
+
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("推論耗時", f"{res['latency_ms']} ms")
+        m2.metric("鎖定爭點", f"{len(res['issues'])} 項")
+        m3.metric("1-Hop 法條", f"{len(res['statutes'])} 條")
+        m4.metric("辨識當事人", "、".join(res["fact_graph"]["actors"][:4]) or "-")
+
+        # Interactive X-Ray HTML Highlight
+        html_parts = []
+        for s in res["fact_graph"]["sentences"]:
+            esc = html.escape(s["text"])
+            if s["legal_concepts"]:
+                tip = html.escape("觸發概念：" + "、".join(s["legal_concepts"][:5]))
+                html_parts.append(
+                    f"<span title='{tip}' style='background:#FEF3C7;border-bottom:2px solid #B45309;padding:1px 4px;border-radius:4px'>{esc}</span>"
+                )
+            else:
+                html_parts.append(esc)
+        st.markdown(
+            "<div style='padding:12px 14px;background:#F8FAFC;border:1px solid #E4E4E7;border-radius:10px;line-height:1.9'>"
+            + " ".join(html_parts)
+            + "</div>",
+            unsafe_allow_html=True,
+        )
+
+        if res["claim_order"]:
+            st.markdown("**🧭 建議請求權基礎／審查順序：** " + " → ".join(res["claim_order"][:5]))
+
+        for idx, it in enumerate(res["issues"][:8]):
+            lbl = f"{idx + 1}. {it['title']} ｜ {it['subject']}（綜合分 {it['score']}）"
+            with st.expander(lbl, expanded=bool(expand_all or idx == 0)):
+                if it["summary"]:
+                    st.markdown(f"**核心爭點剖析：** {it['summary']}")
+                if it["statutes"]:
+                    st.markdown("**1-Hop 關聯法條：** " + "、".join(f"`{s}`" for s in it["statutes"]))
+                if it["precedents"]:
+                    st.markdown("**指標實務見解：** " + "；".join(it["precedents"]))
+                if it["evidence_spans"]:
+                    st.caption("📍 原題對應事實：" + " ／ ".join(sp["text"][:60] for sp in it["evidence_spans"][:2]))
+
+                ac1, ac2 = st.columns(2)
+                with ac1:
+                    m_st = _JUMP_STATUTE_RE.search(" ".join(it["statutes"]))
+                    if m_st:
+                        jl, ja = m_st.group(1), m_st.group(2)
+                        if st.button(f"📖 跳轉小六法：{jl} 第{ja}條", key=f"{key_prefix}_jl_{idx}", width="stretch"):
+                            navigate_to(
+                                mode_six_codes,
+                                pending_widgets={"six_codes_law_selector": jl, "six_codes_search_query": str(ja)},
+                            )
+                with ac2:
+                    if st.button("💬 送進 AI 受控涵攝（Checklist 模式）", key=f"{key_prefix}_jqa_{idx}", width="stretch"):
+                        navigate_to(
+                            mode_qa,
+                            pending_widgets={"txt_unified_law_search": res["llm_checklist_prompt"]},
+                            extra_state={"current_qa_question_input": res["llm_checklist_prompt"], "qa_auto_run_trigger": True},
+                        )
+
+    if mut_btn:
+        engine = get_fact_issue_engine()
+        muts = engine.mutate_case_facts(fact_txt)
+        if not muts:
+            st.info("目前題幹未命中可自動翻轉之標準要件（如善意／惡意、不動產／動產、有償／無償、有／無搜索票）。")
+        else:
+            st.markdown("##### 🧬 對抗式變形題差異對照（Counterfactual Diff）")
+            for mi, mt in enumerate(muts):
+                with st.expander(f"{mt['label']}（{mt['applied_change']}）", expanded=(mi == 0)):
+                    st.markdown(f"**法理翻轉效果：** {mt['legal_impact']}")
+                    st.markdown(f"**變形後題幹：** {mt['mutated_fact']}")
+                    if mt["added_statutes"]:
+                        st.markdown("**➕ 新增觸發法條：** " + "、".join(f"`{s}`" for s in mt["added_statutes"]))
+                    if mt["removed_statutes"]:
+                        st.markdown("**➖ 消失法條：** " + "、".join(f"`{s}`" for s in mt["removed_statutes"]))

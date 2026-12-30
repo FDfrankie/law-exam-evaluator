@@ -14,13 +14,13 @@ import sys
 if hasattr(sys.stdout, 'reconfigure'):
     try:
         sys.stdout.reconfigure(encoding='utf-8', errors='replace')
-    except Exception:
-        pass
+    except Exception as _exc:
+        logging.getLogger(__name__).debug("stdout reconfigure skipped: %s", _exc)
 if hasattr(sys.stderr, 'reconfigure'):
     try:
         sys.stderr.reconfigure(encoding='utf-8', errors='replace')
-    except Exception:
-        pass
+    except Exception as _exc:
+        logging.getLogger(__name__).debug("stderr reconfigure skipped: %s", _exc)
 import gzip
 import json
 import re
@@ -264,8 +264,8 @@ class MillionJudgmentsSQLiteEngine:
                 self._has_manifest_table = "core_manifest" in objs
                 cols = conn.execute(f"PRAGMA table_info({self._meta_table})").fetchall()
                 self._table_cols = {c[1] for c in cols}
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("suppressed: %s", _exc)
 
     @staticmethod
     def _resolve_remote_api_url(explicit_url: Optional[str] = None) -> str:
@@ -280,8 +280,8 @@ class MillionJudgmentsSQLiteEngine:
                 sec_url = str(st.secrets["LOCAL_DB_API_URL"]).strip()
                 if sec_url:
                     return sec_url.rstrip("/")
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("suppressed: %s", _exc)
         return ""
 
     @staticmethod
@@ -298,8 +298,8 @@ class MillionJudgmentsSQLiteEngine:
                         val = str(st.secrets[sec_key]).strip()
                         if val:
                             return val
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("suppressed: %s", _exc)
         return ""
 
     @staticmethod
@@ -323,8 +323,8 @@ class MillionJudgmentsSQLiteEngine:
             }
             if host in local_names:
                 return True
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("suppressed: %s", _exc)
         return False
 
     def _can_fallback_to_remote(self) -> bool:
@@ -380,8 +380,8 @@ class MillionJudgmentsSQLiteEngine:
                         except Exception:
                             try:
                                 db_path.unlink()
-                            except Exception:
-                                pass
+                            except Exception as _exc:
+                                logger.debug("suppressed: %s", _exc)
                 conn = sqlite3.connect(str(db_path), timeout=120, factory=ClosingConnection)
                 break
             except (sqlite3.OperationalError, sqlite3.DatabaseError) as oe:
@@ -392,13 +392,13 @@ class MillionJudgmentsSQLiteEngine:
                     try:
                         if conn:
                             conn.close()
-                    except Exception:
-                        pass
+                    except Exception as _exc:
+                        logger.debug("suppressed: %s", _exc)
                     try:
                         if db_path.exists():
                             db_path.rename(corrupted_bak)
-                    except Exception:
-                        pass
+                    except Exception as _exc:
+                        logger.debug("suppressed: %s", _exc)
                     conn = sqlite3.connect(str(db_path), timeout=120, factory=ClosingConnection)
                     break
                 elif ("disk i/o" in err_msg or "locked" in err_msg or "busy" in err_msg) and c_attempt < max_connect_retries - 1:
@@ -410,7 +410,7 @@ class MillionJudgmentsSQLiteEngine:
         conn.execute("PRAGMA busy_timeout=120000;")
 
         path_str = str(db_path).replace(chr(92), "/")
-        is_cloud_sync = any(k in path_str for k in ["我的雲端硬碟", "Google Drive", "G:/", "g:/", "OneDrive"])
+        is_cloud_sync = any(k in path_str for k in ["我的雲端硬碟", "Google Drive", "GoogleDrive", "DriveFS", "OneDrive"])
 
         try:
             cur_m = conn.execute("PRAGMA journal_mode;").fetchone()
@@ -421,8 +421,8 @@ class MillionJudgmentsSQLiteEngine:
             else:
                 if cur_mode != "wal":
                     conn.execute("PRAGMA journal_mode=WAL;")
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("suppressed: %s", _exc)
 
         conn.execute("PRAGMA synchronous=NORMAL;")
         conn.execute("PRAGMA temp_store=MEMORY;")
@@ -452,8 +452,8 @@ class MillionJudgmentsSQLiteEngine:
                 except Exception:
                     try:
                         self.index_db_path.unlink()
-                    except Exception:
-                        pass
+                    except Exception as _exc:
+                        logger.debug("suppressed: %s", _exc)
 
         with self._get_conn(self.index_db_path) as conn:
             conn.execute("""
@@ -481,20 +481,20 @@ class MillionJudgmentsSQLiteEngine:
             """)
             try:
                 conn.execute("ALTER TABLE judgments_meta ADD COLUMN has_legal_issue INTEGER DEFAULT 1;")
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("suppressed: %s", _exc)
             try:
                 conn.execute("ALTER TABLE judgments_meta ADD COLUMN history_instances TEXT;")
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("suppressed: %s", _exc)
             try:
                 conn.execute("ALTER TABLE judgments_meta ADD COLUMN substantive_prior TEXT DEFAULT '';")
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("suppressed: %s", _exc)
             try:
                 conn.execute("ALTER TABLE judgments_meta ADD COLUMN history_cases TEXT DEFAULT '';")
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("suppressed: %s", _exc)
             conn.execute("CREATE INDEX IF NOT EXISTS idx_meta_ywn ON judgments_meta(jud_year, jud_word, jud_no);")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_meta_court_type ON judgments_meta(court, case_type);")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_meta_legal_issue ON judgments_meta(has_legal_issue);")
@@ -530,8 +530,8 @@ class MillionJudgmentsSQLiteEngine:
             try:
                 if shard_path.stat().st_size > 0:
                     return shard_path
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("suppressed: %s", _exc)
 
         max_init_retries = 5
         for i_attempt in range(max_init_retries):
@@ -651,8 +651,8 @@ class MillionJudgmentsSQLiteEngine:
                             self._cached_count = cnt
                             self._last_count_time = now
                             return cnt
-                    except Exception:
-                        pass
+                    except Exception as _exc:
+                        logger.debug("suppressed: %s", _exc)
 
                 # 對 500MB 以上大庫（如 16.35GB G:\ 母庫），以 O(log N) MAX(rowid) 避免 COUNT(*) 全表掃描逾時
                 if not exact and sz > 500 * 1024 * 1024:
@@ -687,8 +687,8 @@ class MillionJudgmentsSQLiteEngine:
                     brow = sconn.execute("SELECT full_text_zlib FROM judgments_blob WHERE case_id = ?", (case_id,)).fetchone()
                     if brow and brow["full_text_zlib"]:
                         return zlib.decompress(brow["full_text_zlib"]).decode("utf-8", errors="ignore")
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("suppressed: %s", _exc)
         return ""
 
     def batch_upsert_records(self, records: List[Dict[str, Any]], batch_size: int = 5000, write_shards: bool = False) -> int:
@@ -1083,8 +1083,8 @@ class MillionJudgmentsSQLiteEngine:
                         alt_params = [alt_fts] + list(params[1:])
                         try:
                             rows = conn.execute(sql, alt_params).fetchall()
-                        except Exception:
-                            pass
+                        except Exception as _exc:
+                            logger.debug("suppressed: %s", _exc)
 
                 for r in rows:
                     d = self._row_to_search_dict(r)
@@ -1222,8 +1222,8 @@ class MillionJudgmentsSQLiteEngine:
                         "history_cases": hist_cases,
                         "official_url": self.get_official_url(row["case_id"], jid_val),
                     }
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("suppressed: %s", _exc)
 
         if self._can_fallback_to_remote():
             res = self._remote_get_json("/lookup", {"citation": citation})
@@ -1473,8 +1473,8 @@ class MillionJudgmentsSQLiteEngine:
                             buffer.append(p)
                             if len(buffer) >= batch_size:
                                 _flush()
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("suppressed: %s", _exc)
 
         for idx_f, fp in enumerate(all_files, 1):
             if total_added >= max_records:

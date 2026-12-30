@@ -86,6 +86,7 @@ __all__ = [
     "SIX_CODES_TAXONOMY",
     "get_laws_in_branch",
     "search_articles",
+    "get_article_content",
     "get_article_annotations",
     "SixCodesDeepAnnotator",
     "get_law_legislative_history",
@@ -208,8 +209,8 @@ def load_statute_reasons_cache() -> Dict[str, Any]:
                     catalog = json.load(f)
                 if catalog:
                     break
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("suppressed: %s", _exc)
     _CACHED_STATUTE_REASONS = catalog
     return _CACHED_STATUTE_REASONS
 
@@ -226,8 +227,8 @@ def load_law_histories() -> Dict[str, Any]:
                     catalog = json.load(f)
                 if catalog:
                     break
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("suppressed: %s", _exc)
     _CACHED_HISTORIES = catalog
     return _CACHED_HISTORIES
 
@@ -244,8 +245,8 @@ def load_article_legislative_catalog() -> Dict[str, Any]:
                     catalog = json.load(f)
                 if catalog:
                     break
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("suppressed: %s", _exc)
     _CACHED_LEGISLATIVE = catalog
     return _CACHED_LEGISLATIVE
 
@@ -263,8 +264,8 @@ def load_six_codes_data() -> tuple:
                     articles = json.load(f)
                 if articles:
                     break
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("suppressed: %s", _exc)
 
     meta = {}
     for p in DATA_PATHS_META:
@@ -274,8 +275,8 @@ def load_six_codes_data() -> tuple:
                     meta = json.load(f)
                 if meta:
                     break
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("suppressed: %s", _exc)
 
     law_map = {}
     exact_idx: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
@@ -915,8 +916,8 @@ def get_unified_materials_catalog(meta_notes_cat: dict = None) -> Dict[str, List
                     manifest_items = json.load(f)
                 if manifest_items:
                     break
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("suppressed: %s", _exc)
 
     if manifest_items:
         # 分類群組映射
@@ -1498,6 +1499,20 @@ def get_bar_exam_issues_for_article(law_name: str, article_no: str, content: str
     search_dict(data, [])
     return matches
 
+
+def get_article_content(law_name: str, article_no: str) -> str:
+    """依標準法規名稱與條號取得現行有效條文全文（供防幻覺查核、MCP Server 與 Legal IDE 快速呼叫）。"""
+    lw = normalize_law_name(law_name)
+    ano = normalize_article_no(article_no)
+    if not lw or not ano:
+        return ""
+    for hit in search_articles(ano, selected_law=lw):
+        hit_no = normalize_article_no(str(hit.get("article_no") or hit.get("ArticleNo") or ""))
+        if hit_no == ano and (lw in str(hit.get("law_name") or "") or str(hit.get("law_name") or "") in lw):
+            return str(hit.get("content") or hit.get("ArticleContent") or "").strip()
+    return ""
+
+
 def get_article_annotations(
     law_name: str,
     article_no: str,
@@ -1558,8 +1573,8 @@ def get_article_annotations(
                     if cid and cid not in seen_ids:
                         seen_ids.add(cid)
                         matched_precedents.append(cp)
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("suppressed: %s", _exc)
             
     # 相關命令與細則
     reg_map = meta.get("regulations_map", {})
@@ -1591,6 +1606,14 @@ def get_article_annotations(
     # 立法修正理由與歷史條文演革
     legislative_details = get_article_legislative_details(law_name=law_name, article_no=article_no, content=content)
 
+    # 筆記融合爭點與「具參考價值／最早／最新」三代表實務判決
+    fused_payload: Dict[str, Any] = {"issues": [], "total_judgments": 0}
+    try:
+        from legal_issue_labeller import get_statute_fused_issues_and_reps
+        fused_payload = get_statute_fused_issues_and_reps(law_name, article_no, extra_limit=25)
+    except Exception as _exc:
+        logger.debug("fused issues lookup skipped for %s %s: %s", law_name, article_no, _exc)
+
     res = {
         "law_name": law_name,
         "article_no": article_no,
@@ -1602,6 +1625,8 @@ def get_article_annotations(
         "handouts": matched_handouts[:5],
         "notes": matched_pure_notes[:5],
         "bar_exam_issues": get_bar_exam_issues_for_article(law_name=law_name, article_no=article_no, content=content),
+        "fused_issues": fused_payload.get("issues", []),
+        "fused_total_judgments": fused_payload.get("total_judgments", 0),
         "all_materials": anno_materials,
         "legislative_details": legislative_details
     }
@@ -2007,8 +2032,8 @@ def save_article_legislative_details(law_name: str, article_no: str, data: Dict[
                 pass
             with open(p, "w", encoding="utf-8") as f:
                 json.dump(statute_cache, f, ensure_ascii=False, indent=2)
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("suppressed: %s", _exc)
 
     # 2. 寫入 article_legislative_catalog.json (全路徑)
     leg_cat = load_article_legislative_catalog()
@@ -2023,8 +2048,8 @@ def save_article_legislative_details(law_name: str, article_no: str, data: Dict[
                 pass
             with open(p, "w", encoding="utf-8") as f:
                 json.dump(leg_cat, f, ensure_ascii=False, indent=2)
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("suppressed: %s", _exc)
 
     # 3. 立即活化 in-memory 快取
     clear_six_codes_cache()

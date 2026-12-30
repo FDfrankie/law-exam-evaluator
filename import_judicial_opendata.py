@@ -5,6 +5,7 @@
 2. 本機 scoring_standards/ 中 1,635+ 筆真實判決深度剖析、案號結構化與大庫整合
 3. 全自動增補 precedents_catalog.json，使裁判庫由 1,256 筆暴增至 2,800+ 筆
 """
+import logging
 import os
 import sys
 import json
@@ -20,8 +21,8 @@ from typing import List, Dict, Any, Optional
 if hasattr(sys.stdout, "reconfigure"):
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    except Exception:
-        pass
+    except Exception as _exc:
+        logging.getLogger(__name__).debug("suppressed: %s", _exc)
 
 from config import DATA_DIR, RAW_DATA_DIR, STANDARDS_DIR
 try:
@@ -164,8 +165,8 @@ def safe_read_opendata_json_file(file_path: Path) -> Optional[Any]:
                     if line_s and line_s.startswith("{") and line_s.endswith("}"):
                         try:
                             records.append(json.loads(line_s))
-                        except Exception:
-                            pass
+                        except Exception as _exc:
+                            logging.getLogger(__name__).debug("suppressed: %s", _exc)
             if records:
                 return records
         except Exception:
@@ -749,8 +750,8 @@ def _cleanup_extract_dir(extract_dir: Path) -> None:
                 item.unlink(missing_ok=True)
             elif item.is_dir():
                 shutil.rmtree(item, ignore_errors=True)
-        except Exception:
-            pass
+        except Exception as _exc:
+            logging.getLogger(__name__).debug("suppressed: %s", _exc)
 
 
 def unpack_all_nested_archives(target_dir: Path, max_depth: int = 3):
@@ -805,10 +806,10 @@ def extract_archive_to_temp(archive_path: Path, extract_dir: Path, max_total_byt
                     try:
                         shutil.copyfile(archive_path, aliased)
                         target_archive = aliased
-                    except Exception:
-                        pass
-        except Exception:
-            pass
+                    except Exception as _exc:
+                        logging.getLogger(__name__).debug("suppressed: %s", _exc)
+        except Exception as _exc:
+            logging.getLogger(__name__).debug("suppressed: %s", _exc)
 
     # 0. ZIP 優先採用 Python 內建安全串流解壓（完全掌控路徑、連結與位元組上限）
     if ext == ".zip":
@@ -1014,8 +1015,8 @@ def merge_and_save_all_precedents():
         from legal_query_engine import EXTENDED_JUDICIAL_AUTHORITIES
         for auth in EXTENDED_JUDICIAL_AUTHORITIES:
             all_incoming.append(auth)
-    except Exception:
-        pass
+    except Exception as _exc:
+        logging.getLogger(__name__).debug("suppressed: %s", _exc)
 
     added_count = 0
     for r in all_incoming:

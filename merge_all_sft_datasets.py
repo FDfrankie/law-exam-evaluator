@@ -25,6 +25,7 @@ Master SFT Training Dataset Unified Merger & Quality Verifier
    - 全量統一大庫 (Verified Authentic 5,082 筆 + Segregated Synthetic 1M Baseline 1,000,000 筆)
    - 採原子串流生成與嚴格失敗回滾機制 (Atomic streaming with rollback on failure)
 """
+import logging
 import os
 import sys
 import json
@@ -160,8 +161,8 @@ def merge_datasets(include_synthetic: bool = True):
         if temp_verified_jsonl.exists():
             try:
                 temp_verified_jsonl.unlink()
-            except Exception:
-                pass
+            except Exception as _exc:
+                logging.getLogger(__name__).debug("suppressed: %s", _exc)
         raise RuntimeError(f"Stage 1 核實庫合併失敗，已終止替換並清理暫存檔以確保正式資料完整性：{e}") from e
 
     ver_size_mb = out_verified_jsonl.stat().st_size / (1024 * 1024)
@@ -212,8 +213,8 @@ def merge_datasets(include_synthetic: bool = True):
         if temp_unified_jsonl.exists():
             try:
                 temp_unified_jsonl.unlink()
-            except Exception:
-                pass
+            except Exception as _exc:
+                logging.getLogger(__name__).debug("suppressed: %s", _exc)
         raise RuntimeError(f"合併統一資料庫失敗，已終止替換並清理暫存檔以確保正式資料完整性：{e}") from e
 
     uni_size_mb = out_unified_jsonl.stat().st_size / (1024 * 1024)

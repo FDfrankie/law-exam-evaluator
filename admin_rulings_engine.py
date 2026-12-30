@@ -587,8 +587,8 @@ def get_all_administrative_rulings() -> List[Dict[str, Any]]:
                     catalog = json.load(f)
                 if catalog:
                     break
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("suppressed: %s", _exc)
 
     unified = []
     seen = set()
@@ -701,8 +701,8 @@ def get_admin_rulings_for_article(
                                 if s_no <= clean_no_int <= e_no:
                                     is_art_match = True
                                     break
-                            except Exception:
-                                pass
+                            except Exception as _exc:
+                                logger.debug("suppressed: %s", _exc)
                 
         if is_art_match:
             matched.append(r)

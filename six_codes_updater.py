@@ -7,6 +7,7 @@
 2. 嚴禁使用 LLM 臆測覆寫 core_exam_laws_articles.json；若離線或無法連線全國法規資料庫，明確回報錯誤。
 3. 歷史修法紀錄持久化存檔（law_amendments_history.json），並支援 UpdateDate 增量比對。
 """
+import logging
 import io
 import json
 import os
@@ -353,8 +354,8 @@ def update_law_amendments(law_name: str, force_ai_crawl: bool = False) -> Dict[s
                 try:
                     from six_codes_engine import clear_six_codes_cache
                     clear_six_codes_cache()
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    logging.getLogger(__name__).debug("suppressed: %s", _exc)
         except Exception as e:
             return {
                 "success": False,

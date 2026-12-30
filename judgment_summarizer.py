@@ -93,8 +93,8 @@ class JudgmentSummarizer:
             if conn is not None:
                 try:
                     conn.close()
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    logging.getLogger(__name__).debug("suppressed: %s", _exc)
 
     def _get_cache(self, hash_key: str) -> Optional[Dict[str, Any]]:
         if not self.cache_db_path.exists():
@@ -119,8 +119,8 @@ class JudgmentSummarizer:
             if conn is not None:
                 try:
                     conn.close()
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    logging.getLogger(__name__).debug("suppressed: %s", _exc)
         return None
 
     def _set_cache(self, hash_key: str, case_id: str, court: str, date: str, summary_data: Dict[str, Any]):
@@ -152,8 +152,8 @@ class JudgmentSummarizer:
             if conn is not None:
                 try:
                     conn.close()
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    logging.getLogger(__name__).debug("suppressed: %s", _exc)
 
     @staticmethod
     def _is_case_verified(summary_data: Dict[str, Any]) -> bool:

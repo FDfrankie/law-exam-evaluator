@@ -33,8 +33,8 @@ logger = logging.getLogger(__name__)
 if hasattr(sys.stdout, "reconfigure"):
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("suppressed: %s", _exc)
 
 # 專案路徑設定
 CURRENT_FILE = Path(__file__).resolve()
@@ -287,8 +287,8 @@ def get_cached_chapter(chapter_id: str) -> Optional[Dict[str, Any]]:
             if conn is not None:
                 try:
                     conn.close()
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    logger.debug("suppressed: %s", _exc)
 
     # 2. 次之查詢 JSON 快取（支援跨平台）
     json_path = _get_json_cache_path(for_write=False)
@@ -337,8 +337,8 @@ def save_chapter_cache(
         if conn is not None:
             try:
                 conn.close()
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("suppressed: %s", _exc)
 
     # 2. 同步寫入 JSON 快取（RLock + 同目錄 .tmp + fsync + os.replace 原子寫入）
     json_paths = [
@@ -405,8 +405,8 @@ def get_all_cached_chapter_ids() -> Set[str]:
             if conn is not None:
                 try:
                     conn.close()
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    logger.debug("suppressed: %s", _exc)
 
     # 2. 查 JSON
     json_path = _get_json_cache_path(for_write=False)
@@ -488,8 +488,8 @@ def fetch_topic_context(topic: dict, max_articles: int = 6, max_precedents: int 
         if detected_law and pure_num:
             try:
                 leg_details = get_article_legislative_details(detected_law, pure_num)
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("suppressed: %s", _exc)
 
         leg_text = ""
         if leg_details:
@@ -528,8 +528,8 @@ def fetch_topic_context(topic: dict, max_articles: int = 6, max_precedents: int 
                         "title": h.get("precedent_id") or h.get("case_number") or "",
                         "holding": holding[:350].strip(),
                     })
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("suppressed: %s", _exc)
 
     return {
         "topic": topic,

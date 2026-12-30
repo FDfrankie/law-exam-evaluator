@@ -8,6 +8,8 @@ from typing import Any, Dict, List
 
 import streamlit as st
 from config import DATA_DIR
+import logging
+logger = logging.getLogger(__name__)
 
 
 def _db_path() -> Path:
@@ -60,8 +62,8 @@ def add_bookmark(item_id: str, category: str, title: str, content: str, is_dev: 
                 conn.commit()
             finally:
                 conn.close()
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("suppressed: %s", _exc)
 
 
 def get_bookmarks(is_dev: bool = False) -> List[Dict[str, Any]]:
@@ -85,8 +87,8 @@ def get_bookmarks(is_dev: bool = False) -> List[Dict[str, Any]]:
                             merged.setdefault(r["id"], dict(r))
                 finally:
                     conn.close()
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("suppressed: %s", _exc)
     return sorted(merged.values(), key=lambda x: x.get("created_at", 0), reverse=True)
 
 
@@ -106,8 +108,8 @@ def remove_bookmark(item_id: str, is_dev: bool = False) -> None:
                     conn.commit()
                 finally:
                     conn.close()
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("suppressed: %s", _exc)
 
 
 def clear_bookmarks(is_dev: bool = False) -> None:
@@ -124,8 +126,8 @@ def clear_bookmarks(is_dev: bool = False) -> None:
                     conn.commit()
                 finally:
                     conn.close()
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("suppressed: %s", _exc)
 
 
 def export_bookmarks_markdown(items: List[Dict[str, Any]]) -> str:

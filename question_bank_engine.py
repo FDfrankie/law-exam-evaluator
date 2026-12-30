@@ -23,6 +23,8 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
+import logging
+logger = logging.getLogger(__name__)
 
 try:
     from config import DATA_DIR, PROJECT_ROOT, MODE_EVAL
@@ -73,8 +75,8 @@ def _resolve_db_path(db_path: Optional[str] = None) -> Path:
         p = Path(get_db_path())
         if p.exists() and p.stat().st_size > 0:
             return p
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("suppressed: %s", _exc)
 
     base_dir = Path(__file__).resolve().parent
     cands = [
@@ -119,19 +121,19 @@ def _get_connection(db_path: Optional[str] = None, read_only: bool = False) -> s
             conn.row_factory = sqlite3.Row
             try:
                 conn.execute("PRAGMA busy_timeout=5000;")
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("suppressed: %s", _exc)
             return conn
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("suppressed: %s", _exc)
 
     _safe_mkdir(target.parent)
     conn = sqlite3.connect(str(target), timeout=10.0)
     conn.row_factory = sqlite3.Row
     try:
         conn.execute("PRAGMA busy_timeout=5000;")
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("suppressed: %s", _exc)
     return conn
 
 
@@ -402,11 +404,11 @@ def get_question_pool_stats(db_path: Optional[str] = None) -> Dict[str, Any]:
                             seen_hashes.add(h)
                             seen_ids.add(norm["q_id"])
                             comm_cnt += 1
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    logger.debug("suppressed: %s", _exc)
             stats["community_total"] = comm_cnt
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("suppressed: %s", _exc)
 
     except Exception as e:
         print(f"[!] 統計共享題庫失敗: {e}")
@@ -723,8 +725,8 @@ def get_community_question_subjects(db_path: Optional[str] = None) -> List[str]:
         for r in cur.fetchall():
             if r[0]:
                 subject_set.add(str(r[0]))
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("suppressed: %s", _exc)
     finally:
         conn.close()
 
@@ -734,8 +736,8 @@ def get_community_question_subjects(db_path: Optional[str] = None) -> List[str]:
                 norm = _normalize_legacy_community_item(raw_j)
                 if norm and norm.get("subject"):
                     subject_set.add(str(norm["subject"]))
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("suppressed: %s", _exc)
 
     return sorted(subject_set)
 
@@ -1376,8 +1378,8 @@ def render_developer_submission_viewer_ui() -> None:
                                         file_name=safe_display_name,
                                         key=f"dl_subm_file_{sub_id}_{safe_display_name}"
                                     )
-                                except Exception:
-                                    pass
+                                except Exception as _exc:
+                                    logger.debug("suppressed: %s", _exc)
 
                     # 4. AI 批改報告
                     st.markdown("#### 📊 AI 四維度批改與診斷報告：")

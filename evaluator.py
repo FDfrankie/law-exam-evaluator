@@ -207,7 +207,14 @@ class LawExamEvaluator:
   "missed_issues": ["漏掉的爭點1"],
   "strengths": ["亮點1", "亮點2"],
   "weaknesses": ["缺失1", "缺失2"],
-  "suggested_revision": "針對考生的論述，對齊他人高分擬答並以大法庭/憲判字/最高法院精選裁判為權威基準，給予一段具體而精闢的開標與涵攝改寫示範..."
+  "suggested_revision": "針對考生的論述，對齊他人高分擬答並以大法庭/憲判字/最高法院精選裁判為權威基準，給予一段具體而精闢的開標與涵攝改寫示範...",
+  "issue_rubric_table": [
+    {"issue": "核心爭點名稱", "max_points": 25, "earned_points": 20, "status": "完整命中/部分論述/漏寫", "missing_point": "欠缺之關鍵構成要件或實務理由"}
+  ],
+  "missed_statutes_and_cases": ["漏引之核心條文或最高法院/憲判字號（例如：民法第184條第1項前段）"],
+  "upgrade_sentences": [
+    {"original": "考生原本較薄弱之論述摘句", "upgraded": "典試委員上榜高分改寫示範", "why": "升分關鍵（法理精度／涵攝密度）"}
+  ]
 }
 只輸出純 JSON，勿添加其他多餘 markdown 程式碼區塊外說明。
 """
@@ -420,5 +427,61 @@ class LawExamEvaluator:
                 os.replace(tmp_report, report_file)
             except Exception as e_io:
                 logger.warning("覆寫評分報告失敗: %s", e_io)
+            sync_evaluation_to_sm2(result_json, subject=str(result_json.get("subject") or "綜合法學"))
 
         return result_json
+
+
+def sync_evaluation_to_sm2(
+    result_json: Dict[str, Any],
+    *,
+    subject: str = "綜合",
+    mastery_db_path: Optional[Union[str, Path]] = None,
+) -> Dict[str, int]:
+    """將改考卷識別出的漏寫／命中爭點自動寫入共用 SQLite `issue_mastery`（SM-2 遺忘曲線閉環）。"""
+    if not isinstance(result_json, dict):
+        return {"recorded_missed": 0, "recorded_identified": 0}
+    try:
+        from crawler_reference_judgments import get_statute_issue_db_path
+        from fact_issue_engine import record_issue_mastery
+    except Exception as exc:
+        logger.debug("SM-2 sync unavailable: %s", exc)
+        return {"recorded_missed": 0, "recorded_identified": 0}
+
+    dbp = Path(mastery_db_path) if mastery_db_path else get_statute_issue_db_path()
+    missed_cnt = 0
+    hit_cnt = 0
+
+    for item in result_json.get("missed_issues") or []:
+        title = str(item.get("title") or item.get("issue") or item if isinstance(item, dict) else item).strip()
+        if not title:
+            continue
+        iid = str(item.get("issue_id") if isinstance(item, dict) and item.get("issue_id") else title)[:120]
+        record_issue_mastery(dbp, issue_id=iid, subject=subject, title=title, quality=1)
+        missed_cnt += 1
+
+    for item in result_json.get("identified_issues") or []:
+        title = str(item.get("title") or item.get("issue") or item if isinstance(item, dict) else item).strip()
+        if not title:
+            continue
+        iid = str(item.get("issue_id") if isinstance(item, dict) and item.get("issue_id") else title)[:120]
+        record_issue_mastery(dbp, issue_id=iid, subject=subject, title=title, quality=4)
+        hit_cnt += 1
+
+    for row in result_json.get("issue_rubric_table") or []:
+        if not isinstance(row, dict):
+            continue
+        title = str(row.get("issue") or row.get("title") or "").strip()
+        if not title:
+            continue
+        status = str(row.get("status") or row.get("coverage") or "")
+        score = float(row.get("score") or row.get("earned_score") or 0)
+        max_sc = float(row.get("max_score") or 10)
+        is_miss = ("漏" in status) or ("未" in status) or (max_sc > 0 and score / max_sc < 0.5)
+        record_issue_mastery(dbp, issue_id=title[:120], subject=subject, title=title, quality=1 if is_miss else 4)
+        if is_miss:
+            missed_cnt += 1
+        else:
+            hit_cnt += 1
+
+    return {"recorded_missed": missed_cnt, "recorded_identified": hit_cnt}

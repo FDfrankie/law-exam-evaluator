@@ -7,6 +7,7 @@ landmark_grand_chamber_engine.py
 （judicial_authority.db / judicial_exam_core.db）實時檢索，
 嚴格停用未經司法院官方原文比對之硬編碼條目。
 """
+import logging
 
 import json
 import re
@@ -57,8 +58,8 @@ def _parse_laws(raw_laws: Any) -> List[str]:
             parsed = json.loads(s)
             if isinstance(parsed, list):
                 return [str(x).strip() for x in parsed if str(x).strip()]
-        except Exception:
-            pass
+        except Exception as _exc:
+            logging.getLogger(__name__).debug("suppressed: %s", _exc)
     return [x.strip() for x in re.split(r"[,、\n]+", s) if x.strip()]
 
 
@@ -177,8 +178,8 @@ def _query_db_grand_chamber(clean: str, db_paths_override: Optional[List[Path]] 
             if conn is not None:
                 try:
                     conn.close()
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    logging.getLogger(__name__).debug("suppressed: %s", _exc)
     return None
 
 

@@ -1,0 +1,17 @@
+{
+  "_comment": "Copy the `lawexamdata` block into Claude Desktop, Cursor (~/.cursor/mcp.json), Antigravity (~/.gemini/antigravity/mcp_config.json), or Gemini CLI settings.",
+  "mcpServers": {
+    "lawexamdata": {
+      "command": "C:\\Users\\mis\\miniconda3\\python.exe",
+      "args": [
+        "-B",
+        "lawexam_mcp_server.py"
+      ],
+      "cwd": "${LAWEXAM_CODE_DIR}",
+      "env": {
+        "PYTHONIOENCODING": "utf-8",
+        "PYTHONDONTWRITEBYTECODE": "1"
+      }
+    }
+  }
+}

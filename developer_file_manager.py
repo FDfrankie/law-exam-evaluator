@@ -35,6 +35,8 @@ from config import (
     get_gemini_api_key,
     DEFAULT_GEMINI_MODEL,
 )
+import logging
+logger = logging.getLogger(__name__)
 
 # ------------------------------------------------------------------------------
 # 考科爭點字典與規則資料庫 (用於離線與快速語義分類)
@@ -147,8 +149,8 @@ def _get_allowed_roots() -> List[Path]:
     try:
         from ingest_user_notes_to_sft import get_resources_dirs
         roots.extend(get_resources_dirs())
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("suppressed: %s", _exc)
     return roots
 
 
@@ -226,13 +228,13 @@ def get_all_managed_files() -> List[Dict[str, Any]]:
     samsung_dir = next((p for p in samsung_candidates if p.exists() and any(p.iterdir())), Path(DATA_DIR) / "SamsungNotes")
     try:
         samsung_dir.mkdir(parents=True, exist_ok=True)
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("suppressed: %s", _exc)
     cache_dir = samsung_dir / "_cache"
     try:
         cache_dir.mkdir(parents=True, exist_ok=True)
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("suppressed: %s", _exc)
 
     # 取得快取索引
     existing_caches = set(os.listdir(cache_dir)) if cache_dir.exists() else set()
@@ -317,8 +319,8 @@ def get_all_managed_files() -> List[Dict[str, Any]]:
                         })
                     if files_found:
                         break
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    logger.debug("suppressed: %s", _exc)
 
     return files_found
 
@@ -367,8 +369,8 @@ def _build_file_metadata(p: Path, cache_dir: Path, existing_caches: set, is_comm
             cached_len = len(c_text)
             clean_first = re.sub(r'[\r\n\t]+', ' ', c_text).strip()
             cached_preview = clean_first[:160]
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("suppressed: %s", _exc)
 
     is_raw = is_raw_uninformative_name(filename)
 
@@ -419,8 +421,8 @@ def read_file_text_cached(file_path: Any, max_pages: int = 5, auto_extract: bool
                 if cf.exists() and cf.is_file() and cf.stat().st_size > 0:
                     try:
                         return cf.read_text(encoding="utf-8", errors="replace")
-                    except Exception:
-                        pass
+                    except Exception as _exc:
+                        logger.debug("suppressed: %s", _exc)
 
     # 若未要求自動提取則返回空字串
     if not auto_extract:
@@ -433,8 +435,8 @@ def read_file_text_cached(file_path: Any, max_pages: int = 5, auto_extract: bool
     primary_cache_dir = Path(DATA_DIR) / "SamsungNotes" / "_cache"
     try:
         primary_cache_dir.mkdir(parents=True, exist_ok=True)
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("suppressed: %s", _exc)
     cache_file = primary_cache_dir / f"{file_path.name}.txt"
 
     text = ""
@@ -457,8 +459,8 @@ def read_file_text_cached(file_path: Any, max_pages: int = 5, auto_extract: bool
     if text and len(text.strip()) > 30 and not text.startswith("["):
         try:
             cache_file.write_text(text, encoding="utf-8")
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("suppressed: %s", _exc)
 
     return text
 
@@ -654,8 +656,8 @@ def suggest_name_by_content(
                     ai_suggested_name = t_title
                     ai_reason = str(parsed.get("reasoning", "")).strip()
                     confidence = "high"
-        except (ImportError, LlmCallError, Exception):
-            pass
+        except (ImportError, LlmCallError, Exception) as _exc:
+            logging.getLogger(__name__).debug("suppressed: %s", _exc)
 
     final_topic = ai_suggested_name if ai_suggested_name else rule_topic
     final_topic = sanitize_filename(final_topic)
@@ -742,8 +744,8 @@ def execute_rename_file(old_path: Path, new_filename: str) -> Dict[str, Any]:
         if old_cache.exists():
             try:
                 shutil.move(str(old_cache), str(new_cache))
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("suppressed: %s", _exc)
 
         # 3. 同步 drive_notes_manifest.json（若存在）
         manifest_path = Path(DATA_DIR) / "drive_notes_manifest.json"
@@ -762,15 +764,15 @@ def execute_rename_file(old_path: Path, new_filename: str) -> Dict[str, Any]:
                     with open(tmp_mf, "w", encoding="utf-8") as f_mf_out:
                         json.dump(m_data, f_mf_out, ensure_ascii=False, indent=2)
                     os.replace(tmp_mf, manifest_path)
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("suppressed: %s", _exc)
 
         # 4. 清除記憶體快取
         try:
             import ingest_user_notes_to_sft
             ingest_user_notes_to_sft._DRIVE_NOTES_CACHE = None
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("suppressed: %s", _exc)
 
         return {
             "success": True,
@@ -833,8 +835,8 @@ def smart_resolve_note_file(item: Any) -> Tuple[Optional[Path], str]:
                             if entry.is_file() and clean_stem in entry.name.lower():
                                 matched_path = entry
                                 break
-                    except Exception:
-                        pass
+                    except Exception as _exc:
+                        logger.debug("suppressed: %s", _exc)
                 if matched_path:
                     break
 
@@ -852,8 +854,8 @@ def smart_resolve_note_file(item: Any) -> Tuple[Optional[Path], str]:
                         cached_text = cand_txt.read_text(encoding="utf-8", errors="replace")
                         if cached_text.strip():
                             break
-                    except Exception:
-                        pass
+                    except Exception as _exc:
+                        logger.debug("suppressed: %s", _exc)
         if cached_text:
             break
 
@@ -1067,8 +1069,8 @@ def render_developer_file_manager():
                                 width="stretch",
                                 key=f"dl_file_{idx}"
                             )
-                        except Exception:
-                            pass
+                        except Exception as _exc:
+                            logger.debug("suppressed: %s", _exc)
                     else:
                         st.warning(f"檔案超過 30 MB ({item['size_str']})，請直接自本機儲存路徑開啟。")
                 elif cached_txt:
