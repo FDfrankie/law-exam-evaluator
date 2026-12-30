@@ -686,7 +686,8 @@ class LegalCrossReferenceEngine:
         court_filter: Optional[str] = "全部法院",
         order_by: str = "authority",
         search_kw: str = "",
-        limit: int = 15
+        limit: int = 15,
+        skip_1m_fallback: bool = False,
     ) -> List[Dict[str, Any]]:
         """
         雙向直連：依據法典與條號（如 民法 第 184 條），於百萬裁判庫與權威先例庫中秒級檢索
@@ -750,7 +751,8 @@ class LegalCrossReferenceEngine:
                             break
 
         # 2. 自權威先例庫 (judicial_authority.db) 與國考精華子庫 (judicial_exam_core.db) 記憶體索引檢索
-        if len(results) < limit * 2:
+        # 首屏冷啟動 skip_1m_fallback=True 時略過 367MB DriveFS 全表預載（改走 59MB SSD 鏡像索引與先例快取，省下 45s+）
+        if (not skip_1m_fallback) and len(results) < limit * 2:
             self._ensure_stage2_loaded()
             if self._stage2_records_cache:
                 art_zhi = clean_art.replace("-", "之") if "-" in clean_art else clean_art.replace("之", "-")
@@ -790,7 +792,7 @@ class LegalCrossReferenceEngine:
                         break
 
         # 3. 實體裁判大庫檢索（統一透過 MillionJudgmentsSQLiteEngine FTS5 + 索引，支援 797 萬母庫與精華子庫）
-        if len(results) < limit * 2:
+        if (not skip_1m_fallback) and len(results) < limit * 2:
             try:
                 from build_million_judgments_db import get_million_db_engine
                 db_engine = get_million_db_engine()

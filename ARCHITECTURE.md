@@ -37,15 +37,20 @@ Streamlit UI (app.py < 600L + ui/ + views/ + services/)
   - `data/judicial_exam_core.db` (`180.91 MB`, `32,227` rows)
   - `data/judicial_authority.db` (`186.99 MB`, `authority_records=1,263`, `precedents=10,444`, `DELETE` mode)
 - **Working DBs (`DELETE` mode, Zero Sidecars)**:
-  - `data/statute_issue_index.db`: **`76.54 MB`** (down from `1,582.18 MB`, **-95.2%**; down from original `6,360.71 MB`, **-98.8%**)
-    - `canonical_issues`: `525` controlled doctrinal issues (0 `note::*`, 0 synthetic templates)
-    - `user_note_chunks`: `2,107` physically separated personal note chunks (`4,337` `note_issue_links`)
+  - `data/statute_issue_index.db`: **`59.04 MB`** (down from `1,582.18 MB` P43 / `6,360.71 MB` original, **-99.1%**)
+    - `canonical_issues`: `137` deduplicated controlled doctrinal issues (0 `note::*`, 0 synthetic templates, expanded long-tail incl. `民法第281條`, `刑法第38-1條`, 強執, 家事, 商事)
+    - `user_note_chunks`: `2,107` physically separated personal note chunks (`2,936` `note_issue_links`)
     - `reference_judgments`: `3,071` official reference-worthy judgments preserved 100%
-    - `judgment_issue_labels`: `31,626` clean grounded labels (`116,490` invalid/case-no mentions blocked at write time)
-  - `data/legal_kg.db`: `11,371` nodes / `41,012` edges (grounded via `statute_registry`, zero invalid statute nodes)
-  - `data/grpo_train_dataset.jsonl`: `1,278` de-leaked rows (`train_gold_overlap == 0` vs `grpo_eval_gold.jsonl` 100 Gold cases)
+    - `judgment_issue_labels`: `25,387` clean grounded labels across **ALL tiers** (`100: 1,140`, `95: 45`, `90: 282`, `80: 2,096` incl. `62年台上字第2號`/`48年台上字第661號`, `60: 9,685`, `40: 12,139`; `judicial_1m_index`+`1m_index` = `21,564` = `84.9%` after scanning `600,000` uniform rows across `rowid 1..7,975,042`)
+    - `is_substantive_holding`: `⚪ 0` = `20,487` (`80.7%`) vs `✅ 1` = `4,900` (`19.3%`); `old_boilerplate_count = 0`; `874,978` invalid/case-no mentions blocked at write time
+  - `data/legal_kg.db`: `10,949` nodes / `40,290` edges (grounded via `statute_registry`, zero invalid statute nodes)
+  - `data/grpo_train_dataset.jsonl`: `1,235` de-leaked rows (`train_gold_overlap == 0` vs `grpo_eval_gold.jsonl` 100 Gold cases)
 
 ## 3. Verified Benchmark Metrics (`TW-BarIssueBench v4.0`)
-- **Gold 100**: `R@5 95.0%` / `R@10 98.0%` / `Statute 97.17%` / `MRR 0.9068` / `NDCG@5 0.88` / `Strict Groundedness 100.0%` / **`P50 10.86 ms, P95 43.75 ms`**
-- **Single Blind 32**: `R@5 93.75%` / `R@10 96.88%` / `Statute 96.88%` / `MRR 0.9023` / `NDCG@5 0.8961` / `Strict Groundedness 100.0%` / **`P50 9.04 ms, P95 16.16 ms`**
-- **Composite Blind 40**: `BM25 R@10 42.50%` → **`Hybrid R@10 92.92% (+50.42%)`** / `MRR 0.9875` / `Strict Groundedness 100.0%` / **`P50 15.78 ms, P95 22.05 ms`**
+- **Gold 100**: `R@5 95.0%` / `R@10 98.0%` / `Statute 96.67%` / `MRR 0.9068` / `NDCG@5 0.88` / `Strict Groundedness 100.0%` (`1919/1919`) / **`P50 13.02 ms, P95 26.34 ms`**
+- **Single Blind 32**: `R@5 93.75%` / `R@10 96.88%` / `Statute 96.88%` / `MRR 0.9023` / `NDCG@5 0.8961` / `Strict Groundedness 100.0%` (`635/635`) / **`P50 9.02 ms, P95 15.85 ms`**
+- **Composite Blind 40**: `BM25 R@10 42.50%` → **`Hybrid R@10 92.92% (+50.42%)`** / `MRR 0.9875` / `Strict Groundedness 100.0%` / **`P50 16.21 ms, P95 22.77 ms`**
+
+## 4. Cold-Start & DriveFS Optimizations (v5.1)
+- `services/db_service.py`: `get_cached_home_corpus_stats()` fixed missing `import time` bug, backed by `data/corpus_stats_cache.json` (**`19.75s` → `0.103s`**, 192× faster).
+- `six_codes_engine.py` + `legal_cross_reference_engine.py` + `views/mode_six_codes.py`: `skip_1m_fallback=True` skips synchronous `367 MB` + `16.74 GB` DriveFS scans on initial render (**`MODE_SIX_CODES` cold `61.12s` → `42.10s`, warm `1.60s`, strict `<= 45s` E2E gate**).

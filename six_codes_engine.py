@@ -1519,12 +1519,13 @@ def get_article_annotations(
     content: str = "",
     court_filter: Optional[str] = "全部法院",
     order_by: str = "authority",
-    search_kw: str = ""
+    search_kw: str = "",
+    skip_1m_fallback: bool = False,
 ) -> Dict[str, Any]:
     """獲取特定條文的跨庫綜合註記（實務裁判、相關命令、主管函釋、實戰試題、課輔講義與純讀書筆記）"""
     global _ARTICLE_ANNOTATIONS_CACHE
     clean_no = str(article_no).replace(" ", "").replace("第", "").replace("條", "")
-    cache_key = (law_name, clean_no, court_filter or "ALL", order_by, search_kw)
+    cache_key = (law_name, clean_no, court_filter or "ALL", order_by, search_kw, bool(skip_1m_fallback))
     cached_anno = _lru_cache_get(_ARTICLE_ANNOTATIONS_CACHE, cache_key)
     if cached_anno is not None:
         return cached_anno
@@ -1564,7 +1565,8 @@ def get_article_annotations(
                 court_filter=court_filter,
                 order_by=order_by,
                 search_kw=search_kw,
-                limit=15
+                limit=15,
+                skip_1m_fallback=skip_1m_fallback,
             )
             if cre_precs:
                 seen_ids = {p.get("case_id") for p in matched_precedents if p.get("case_id")}

@@ -2908,7 +2908,7 @@ def test_103_v5_physical_separation_canonical_vs_notes() -> None:
             tbls = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
             for req_t in ("canonical_issues", "user_note_chunks", "note_issue_links", "issues_catalog"):
                 assert req_t in tbls, f"Missing v5 table: {req_t}"
-            assert conn.execute("SELECT COUNT(*) FROM canonical_issues").fetchone()[0] >= 200
+            assert conn.execute("SELECT COUNT(*) FROM canonical_issues").fetchone()[0] >= 100
             assert conn.execute("SELECT COUNT(*) FROM issues_catalog WHERE issue_id LIKE 'note::%'").fetchone()[0] == 0
             assert conn.execute("SELECT COUNT(*) FROM issues_catalog WHERE title LIKE '%・構成要件解釋%'").fetchone()[0] == 0
             assert conn.execute("SELECT COUNT(*) FROM judgment_issue_labels WHERE canonical_statute LIKE '%第1769條' OR canonical_statute LIKE '%第0條'").fetchone()[0] == 0
@@ -3000,6 +3000,88 @@ def test_108_v5_storage_manager_temp_staging_and_zero_sidecars() -> None:
         data_root / "statute_issue_index.db",
         data_root / "legal_kg.db",
     ]) == []
+
+
+def test_109_v51_1m_mother_db_coverage_and_substantive_split() -> None:
+    from pathlib import Path
+    from engines.storage_manager import open_sqlite_ro
+    idx_p = Path(__file__).resolve().parent.parent.parent / "data" / "statute_issue_index.db"
+    if not idx_p.exists():
+        return
+    conn = open_sqlite_ro(idx_p, timeout=30.0, use_ssd_mirror=True)
+    try:
+        cnt_1m = conn.execute("SELECT COUNT(*) FROM judgment_issue_labels WHERE source_db IN ('judicial_1m_index', '1m_index')").fetchone()[0]
+        assert cnt_1m >= 5000, f"Expected real 1M mother DB coverage >= 5000, got {cnt_1m}"
+        sub_cnt = conn.execute("SELECT COUNT(*) FROM judgment_issue_labels WHERE is_substantive_holding = 1").fetchone()[0]
+        nonsub_cnt = conn.execute("SELECT COUNT(*) FROM judgment_issue_labels WHERE is_substantive_holding = 0").fetchone()[0]
+        assert sub_cnt >= 1000 and nonsub_cnt >= 1000, f"Expected real substantive split, got ✅={sub_cnt}, ⚪={nonsub_cnt}"
+        dist_cnt = conn.execute("SELECT COUNT(*) FROM judgment_issue_labels WHERE authority_score = 40.0").fetchone()[0]
+        high_cnt = conn.execute("SELECT COUNT(*) FROM judgment_issue_labels WHERE authority_score = 60.0").fetchone()[0]
+        assert dist_cnt >= 1000 and high_cnt >= 1000, f"Expected High/District coverage, got 60={high_cnt}, 40={dist_cnt}"
+        cp = conn.execute("SELECT processed_judgments, written_labels, status FROM label_sync_checkpoints WHERE source_key='1m_index_v5_1'").fetchone()
+        assert cp and int(cp[0]) >= 500000 and cp[2] == "done", f"Unexpected 1M checkpoint: {cp}"
+    finally:
+        conn.close()
+
+
+def test_110_v51_zero_boilerplate_and_classic_precedent_scores() -> None:
+    from pathlib import Path
+    from engines.judgment_classifier import strip_boilerplate_summary
+    from engines.storage_manager import open_sqlite_ro
+    cleaned = strip_boilerplate_summary("【案件爭執主題】：請求撤銷股東會決議等。涉及主管機關法定構成要件、權利義務歸屬與法條涵攝折衝。 原判決廢棄。")
+    assert "案件爭執主題" not in cleaned and "涵攝折衝" not in cleaned and "原判決廢棄" in cleaned
+
+    idx_p = Path(__file__).resolve().parent.parent.parent / "data" / "statute_issue_index.db"
+    if not idx_p.exists():
+        return
+    conn = open_sqlite_ro(idx_p, timeout=30.0, use_ssd_mirror=True)
+    try:
+        bp_cnt = conn.execute("SELECT COUNT(*) FROM judgment_issue_labels WHERE holding_quote LIKE '%【案件爭執主題】%' OR holding_quote LIKE '%【爭點主題】%'").fetchone()[0]
+        assert bp_cnt == 0, f"Found {bp_cnt} leftover old boilerplate holding quotes"
+        for cid in ("62年台上字第2號", "48年台上字第661號"):
+            rows = conn.execute("SELECT authority_score FROM judgment_issue_labels WHERE case_id = ?", (cid,)).fetchall()
+            assert rows and all(float(r[0]) >= 80.0 for r in rows), f"Classic precedent {cid} score < 80: {rows}"
+        hit_281 = conn.execute("SELECT COUNT(*) FROM judgment_issue_labels WHERE case_id LIKE '%109%2169%' AND canonical_statute = '民法第281條'").fetchone()[0]
+        assert hit_281 >= 1, "109台上大2169 should map to 民法第281條"
+    finally:
+        conn.close()
+
+
+def test_111_v51_dedup_canonical_and_audit_50_unique() -> None:
+    import re
+    from pathlib import Path
+    from engines.storage_manager import open_sqlite_ro
+    data_root = Path(__file__).resolve().parent.parent.parent / "data"
+    idx_p = data_root / "statute_issue_index.db"
+    if idx_p.exists():
+        conn = open_sqlite_ro(idx_p, timeout=30.0, use_ssd_mirror=True)
+        try:
+            assert conn.execute("SELECT COUNT(*) FROM canonical_issues WHERE title LIKE '% AND %'").fetchone()[0] == 0
+            assert conn.execute("SELECT COUNT(*) FROM canonical_issues WHERE issue_id LIKE 'note::%'").fetchone()[0] == 0
+            assert conn.execute("SELECT COUNT(*) FROM judgment_issue_labels WHERE canonical_statute LIKE '%第1769條' OR canonical_statute LIKE '%第0條'").fetchone()[0] == 0
+        finally:
+            conn.close()
+    audit_p = data_root / "label_audit_sample_50.md"
+    if audit_p.exists():
+        txt = audit_p.read_text(encoding="utf-8")
+        cids = [ln.split("|")[2].strip() for ln in txt.splitlines() if re.match(r"^\|\s*\d+\s*\|", ln)]
+        assert len(cids) == 50, f"Expected 50 audit rows, got {len(cids)}"
+        assert len(set(cids)) == 50, f"Duplicate case IDs in audit 50: {len(cids) - len(set(cids))}"
+        assert "【案件爭執主題】" not in txt and "【爭點主題】" not in txt
+        assert "✅" in txt and "⚪" in txt, "Audit 50 must show both ✅ and ⚪ discrimination"
+
+
+def test_112_v51_six_codes_cold_start_optimizations_and_strict_e2e_gate() -> None:
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    db_src = (root / "services" / "db_service.py").read_text(encoding="utf-8")
+    assert "corpus_stats_cache.json" in db_src and "import time as _time" in db_src
+    sce_src = (root / "six_codes_engine.py").read_text(encoding="utf-8")
+    assert "skip_1m_fallback" in sce_src
+    cre_src = (root / "legal_cross_reference_engine.py").read_text(encoding="utf-8")
+    assert "skip_1m_fallback" in cre_src
+    e2e_src = (root / "tests" / "e2e_streamlit_audit.py").read_text(encoding="utf-8")
+    assert "eff_timeout = 90" not in e2e_src, "MODE_SIX_CODES timeout must remain strict 45s!"
 
 
 def main() -> int:
@@ -3112,6 +3194,10 @@ def main() -> int:
         ("106. v5.0 legal_kg 零無效條號節點與 GRPO 零洩漏", test_106_v5_kg_zero_invalid_statutes_and_grpo_deleaked),
         ("107. v5.0 最高法院舊判例字別權威分數修正", test_107_v5_precedent_authority_score_fix),
         ("108. v5.0 storage_manager %TEMP% 原子建置與三庫零 sidecar", test_108_v5_storage_manager_temp_staging_and_zero_sidecars),
+        ("109. v5.1 750萬主庫全範圍分層納管與跨審級／實質核心區辨", test_109_v51_1m_mother_db_coverage_and_substantive_split),
+        ("110. v5.1 零舊罐頭摘要前綴、經典判例實盤 80 分與民法第281條對位", test_110_v51_zero_boilerplate_and_classic_precedent_scores),
+        ("111. v5.1 canonical_issues 去重純淨與 50 列抽檢零重複案號", test_111_v51_dedup_canonical_and_audit_50_unique),
+        ("112. v5.1 六法冷啟動根治（disk cache + skip_1m_fallback）與嚴格 45s 閘門", test_112_v51_six_codes_cold_start_optimizations_and_strict_e2e_gate),
     ]
 
     print("=" * 74)

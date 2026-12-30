@@ -120,18 +120,273 @@ def _strip_bracket_tag(title: str) -> str:
     return re.sub(r"^【[^】]{1,18}】\s*", "", str(title or "")).strip()
 
 
+# 司律高頻長尾正規爭點補充庫（全數受控、零筆記碎片、零罐頭樣板）
+LONG_TAIL_CANONICAL_ISSUES: List[Tuple[str, str, str, str, List[str], List[str]]] = [
+    # (issue_id, subject, title, summary, statutes, keywords)
+    (
+        "lt::civ_281_subrogation",
+        "民法",
+        "連帶債務人內部求償權與消滅時效起算（民法第281條）",
+        "連帶債務人之一人清償致他債務人同免責任時，內部求償權始行成立，其消滅時效自清償完畢時起算。",
+        ["民法第281條", "民法第280條"],
+        ["連帶債務", "內部求償", "求償權", "同免責任", "清償時點"],
+    ),
+    (
+        "lt::civ_28_corp_tort",
+        "民法",
+        "法人侵權行為直接責任（民法第28條）",
+        "法人對於董事或其他有代表權之人因執行職務所加於他人之損害，與該行為人連帶負賠償責任。",
+        ["民法第28條"],
+        ["法人侵權", "有代表權", "連帶負賠償", "權利之主體"],
+    ),
+    (
+        "lt::civ_962_possession",
+        "民法",
+        "占有人物上請求權（民法第962條）",
+        "占有人其占有被侵奪或妨害者，得請求返還或除去；應以現時占有該物之人為被告。",
+        ["民法第962條", "民法第960條"],
+        ["回復占有物", "現在占有", "占有人", "侵奪占有"],
+    ),
+    (
+        "lt::civ_759_judgment_acq",
+        "民法",
+        "非基於法律行為之不動產物權取得（民法第759條）",
+        "因繼承、強制執行、徵收、法院之判決，於登記前已取得不動產物權者，應經登記始得處分其物權。",
+        ["民法第759條"],
+        ["登記前已取得", "法院之判決", "非基於法律行為", "形成判決"],
+    ),
+    (
+        "lt::civ_1146_heir_recovery",
+        "民法",
+        "繼承回復請求權與物上請求權競合（民法第1146條）",
+        "真正繼承人之繼承回復請求權時效完成後，不喪失繼承權，仍得行使個別物上請求權（釋字第771號）。",
+        ["民法第1146條"],
+        ["繼承回復請求權", "個別物上請求權", "真正繼承人", "表見繼承人"],
+    ),
+    (
+        "lt::exec_14_objection",
+        "強制執行法",
+        "債務人異議之訴與執行名義成立後消滅事由（強制執行法第14條）",
+        "執行名義成立後，有消滅或妨礙債權人請求之事由發生者，債務人得於強制執行程序終結前提起異議之訴。",
+        ["強制執行法第14條"],
+        ["債務人異議之訴", "執行名義成立後", "消滅或妨礙", "執行程序終結前"],
+    ),
+    (
+        "lt::exec_15_third_party",
+        "強制執行法",
+        "第三人異議之訴與排除強制執行（強制執行法第15條）",
+        "第三人就執行標的物有足以排除強制執行之權利者，得於強制執行程序終結前提起第三人異議之訴。",
+        ["強制執行法第15條"],
+        ["第三人異議之訴", "足以排除強制執行", "執行標的物"],
+    ),
+    (
+        "lt::exec_98_lease_removal",
+        "強制執行法",
+        "抵押物租賃權除去與拍定點交（強制執行法第98條）",
+        "不動產拍賣時，抵押權設定後成立且影響抵押權實行之租賃權，法院得依聲請或職權除去之。",
+        ["強制執行法第98條", "民法第866條"],
+        ["除去租賃", "影響抵押權", "拍賣抵押物", "點交"],
+    ),
+    (
+        "lt::family_41_joinder",
+        "家事事件法",
+        "家事訴訟事件統合處理與合併審理（家事事件法第41條）",
+        "數家事訴訟事件或家事非訟事件基礎事實相牽連者，得向有管轄權之少年及家事法院合併請求。",
+        ["家事事件法第41條"],
+        ["家事事件", "合併請求", "基礎事實相牽連", "統合處理"],
+    ),
+    (
+        "lt::family_51_apply_civp",
+        "家事事件法",
+        "家事訴訟程序準用民事訴訟法（家事事件法第51條）",
+        "家事訴訟事件除本法別有規定外，準用民事訴訟法之規定。",
+        ["家事事件法第51條"],
+        ["家事訴訟", "準用民事訴訟法", "夫妻剩餘財產"],
+    ),
+    (
+        "lt::corp_206_conflict",
+        "商事法",
+        "董事會決議利益衝突說明與迴避義務（公司法第206條）",
+        "董事對於會議事項有自身利害關係時，應說明重要內容；致有害於公司利益之虞者不得加入表決。",
+        ["公司法第206條"],
+        ["自身利害關係", "有害於公司利益", "不得加入表決", "利益衝突"],
+    ),
+    (
+        "lt::corp_209_noncompete",
+        "商事法",
+        "董事競業禁止與股東會歸入權（公司法第209條）",
+        "董事為自己或他人為屬於公司營業範圍內之行為，應對股東會說明重要內容並取得許可。",
+        ["公司法第209條"],
+        ["競業禁止", "歸入權", "營業範圍內", "股東會許可"],
+    ),
+    (
+        "lt::sec_20_1_misrep",
+        "商事法",
+        "財報不實民事賠償與比例責任（證券交易法第20條之1）",
+        "發行人財務報告或財務業務文件有虛偽隱匿者，發行人負無過失責任，董監依過失比例負責。",
+        ["證券交易法第20條之1"],
+        ["財報不實", "虛偽或隱匿", "比例責任", "詐欺市場"],
+    ),
+    (
+        "lt::crim_15_omission",
+        "刑法",
+        "不純正不作為犯之保證人地位（刑法第15條）",
+        "對於犯罪結果之發生，法律上有防止之義務，能防止而不防止者，與因積極行為發生結果者同。",
+        ["刑法第15條"],
+        ["保證人地位", "不作為犯", "防止之義務", "危險前行為"],
+    ),
+    (
+        "lt::crim_38_1_confiscation",
+        "刑法",
+        "犯罪利得沒收新制與第三人財產沒收（刑法第38條之1）",
+        "沒收已定位為獨立於刑罰及保安處分外之法律效果，犯罪所得原則依總額沒收並優先發還被害人。",
+        ["刑法第38條之1"],
+        ["犯罪所得", "利得沒收", "沒收新制", "發還被害人", "總額原則"],
+    ),
+    (
+        "lt::crim_339_4_fraud",
+        "刑法",
+        "加重詐欺罪（刑法第339條之4）",
+        "冒用政府機關或公務員名義、三人以上共同犯之、以廣播電視電子通訊等對公眾散布犯詐欺罪者加重處罰。",
+        ["刑法第339條之4"],
+        ["加重詐欺", "三人以上共同", "冒用公務員", "詐欺集團"],
+    ),
+    (
+        "lt::crimp_95_miranda",
+        "刑事訴訟法",
+        "訊問被告之權利告知義務（刑事訴訟法第95條）",
+        "訊問被告應先告知犯罪嫌疑、得保持緘默、得選任辯護人及得請求調查有利證據。",
+        ["刑事訴訟法第95條", "刑事訴訟法第158條之2"],
+        ["保持緘默", "選任辯護人", "告知義務", "夜間訊問"],
+    ),
+    (
+        "lt::crimp_156_confession",
+        "刑事訴訟法",
+        "被告自白任意性與補強法則（刑事訴訟法第156條）",
+        "被告之自白非出於強暴脅迫利誘等不正方法且與事實相符者，得為證據；不得作為有罪判決唯一證據。",
+        ["刑事訴訟法第156條"],
+        ["自白", "補強證據", "不正方法", "與事實相符"],
+    ),
+    (
+        "lt::crimp_377_appeal3",
+        "刑事訴訟法",
+        "第三審法律審上訴理由具體指摘（刑事訴訟法第377條）",
+        "上訴於第三審法院，非以判決違背法令為理由，不得為之，且應具體指摘違背法令之所在。",
+        ["刑事訴訟法第377條"],
+        ["違背法令", "第三審上訴", "法律審", "具體指摘"],
+    ),
+    (
+        "lt::admin_proc_92_act",
+        "行政程序法",
+        "行政處分之定義與對外直接發生法律效果（行政程序法第92條）",
+        "行政機關就公法上具體事件所為之決定或其他公權力措施而對外直接發生法律效果之單方行政行為。",
+        ["行政程序法第92條"],
+        ["行政處分", "公法上具體事件", "直接發生法律效果", "單方行政行為"],
+    ),
+    (
+        "lt::admin_proc_102_hearing",
+        "行政程序法",
+        "作成限制或剝奪權利處分前陳述意見（行政程序法第102條）",
+        "行政機關作成限制或剝奪人民自由或權利之行政處分前，應給予該處分相對人陳述意見之機會。",
+        ["行政程序法第102條", "行政程序法第114條"],
+        ["陳述意見", "限制或剝奪", "瑕疵治癒"],
+    ),
+    (
+        "lt::admin_lit_6_declaratory",
+        "行政法",
+        "行政訴訟確認訴訟之補充性（行政訴訟法第6條）",
+        "確認行政處分無效或確認公法上法律關係成立或不成立之訴訟，非原告有即受確認判決之法律上利益不得提起。",
+        ["行政訴訟法第6條"],
+        ["確認訴訟", "確認法律關係", "確認判決之法律上利益", "補充性"],
+    ),
+    (
+        "lt::civp_244_complaint",
+        "民事訴訟法",
+        "訴狀訴訟標的與原因事實特定（民事訴訟法第244條）",
+        "起訴應以訴狀表明當事人、訴訟標的及其原因事實與應受判決事項之聲明。",
+        ["民事訴訟法第244條"],
+        ["原因事實", "應受判決事項", "訴訟標的之特定", "集中審理"],
+    ),
+    (
+        "lt::civp_249_standing",
+        "民事訴訟法",
+        "起訴合法要件與顯無理由駁回（民事訴訟法第249條）",
+        "原告之訴有起訴不合程式或欠缺當事人適格等訴訟要件欠缺情形者，法院應以裁定駁回之。",
+        ["民事訴訟法第249條"],
+        ["當事人適格", "不合程式", "權利保護必要", "訴訟要件"],
+    ),
+    (
+        "lt::civp_447_late_defense",
+        "民事訴訟法",
+        "第二審提出新攻擊防禦方法之失權效（民事訴訟法第447條）",
+        "當事人不得於第二審提出新攻擊或防禦方法，但具法定例外情形者不在此限。",
+        ["民事訴訟法第447條"],
+        ["新攻擊或防禦方法", "失權效", "逾時提出", "第二審"],
+    ),
+    (
+        "lt::civ_217_comparative",
+        "民法",
+        "被害人與有過失與過失相抵（民法第217條）",
+        "損害之發生或擴大，被害人與有過失者，法院得減輕賠償金額或免除之；並類推適用使用人過失。",
+        ["民法第217條"],
+        ["與有過失", "過失相抵", "損害之發生或擴大", "減輕賠償"],
+    ),
+    (
+        "lt::civ_495_work_defect",
+        "民法",
+        "承攬人之工作瑕疵擔保與損害賠償（民法第495條）",
+        "因可歸責於承攬人之事由致工作發生瑕疵者，定作人得請求修補或損害賠償。",
+        ["民法第495條", "民法第494條"],
+        ["承攬人", "工作瑕疵", "定作人", "修補瑕疵"],
+    ),
+    (
+        "lt::civ_247_1_std_contract",
+        "民法",
+        "定型化契約顯失公平無效審查（民法第247條之1）",
+        "依照當事人一方預定用於同類契約之條款而訂定之契約，按其情形顯失公平者，該部分約定無效。",
+        ["民法第247條之1"],
+        ["定型化契約", "預定用於同類契約", "顯失公平"],
+    ),
+]
+
+
+def _semantic_dedup_key(title: str, statutes: List[str]) -> Tuple[str, str]:
+    """萃取 `(主法條, 核心概念詞根)` 以自動合併同法條高度重疊的重複爭點節點。"""
+    t = _strip_bracket_tag(title)
+    t = re.sub(r"（[^）]*）|\([^)]*\)|[，、；：。！？「」『』《》\s]+", "", t)
+    lead_st = statutes[0] if statutes else ""
+    # 常見高度重複主題詞根歸一
+    for root_kw in (
+        "正當法律程序", "限制行為能力人", "借名登記", "通謀虛偽意思表示", "無權處分",
+        "純粹經濟上損失", "物之瑕疵擔保", "詐害債權", "既判力", "重複起訴禁止",
+        "舉證責任倒置", "正當防衛", "原因自由行為", "客體錯誤", "違法搜索",
+        "傳聞法則", "授益行政處分撤銷", "強制道歉", "強制抽血", "內線交易",
+        "董事自我交易", "股東會決議撤銷", "僱用人侵權責任", "情事變更原則",
+        "消滅時效與除斥期間", "不當得利返還", "共有物處分", "抵押權實行",
+        "夫妻剩餘財產分配", "共同正犯", "不能未遂", "偽造私文書", "羈押審查",
+        "國家賠償", "一行為不二罰", "保險據實說明義務", "票據無因性", "解僱最後手段性",
+        "無因管理", "連帶債務人內部求償權", "法人侵權行為", "工作瑕疵擔保",
+        "犯罪利得沒收", "剩餘財產分配", "非給付型不當得利", "裁判憲法審查",
+    ):
+        if root_kw in t:
+            return (lead_st, root_kw)
+    return (lead_st, t[:14].lower())
+
+
 def build_canonical_issues_list(existing_massive_issues: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
     """
-    建置 100% 受控純淨之 `canonical_issues` 清單：
-    - Tier 1: `LEGAL_ISSUE_KG` 核心體系（38+ 項，weight=3.0）
-    - Tier 2: `core_issues_taxonomy.MASTER_CURATED_ISSUES` 精編司律爭點（200+ 項，weight=2.2）
-    - Tier 3: 既有非模板高純度專題爭點（如智財／專題，weight=1.4）
-    所有法條一律通過 `statute_registry` O(1) 實存白名單驗證。
+    建置 100% 受控純淨且**語意去重**之 `canonical_issues` 清單：
+    - Tier 1: `LEGAL_ISSUE_KG` 核心體系（weight=3.0）
+    - Tier 1.5: `LONG_TAIL_CANONICAL_ISSUES` 司律高頻長尾補充（weight=2.6）
+    - Tier 2: `core_issues_taxonomy.MASTER_CURATED_ISSUES` 精編司律爭點（weight=2.2）
+    - Tier 3: 既有非模板高純度專題爭點（weight=1.4）
+    同法條＋核心概念詞根重疊之節點自動合併關鍵詞與法條，消除雙重標記。
     """
     reg = get_statute_registry()
     out: List[Dict[str, Any]] = []
     seen_ids: Set[str] = set()
     seen_norm_titles: Set[str] = set()
+    by_sem_key: Dict[Tuple[str, str], Dict[str, Any]] = {}
 
     def _add(
         issue_id: str,
@@ -145,27 +400,44 @@ def build_canonical_issues_list(existing_massive_issues: Optional[List[Dict[str,
         precedents: Optional[List[str]] = None,
         query_text: str = "",
     ) -> None:
-        clean_t = str(title or "").strip()
+        clean_t = str(title or "").strip().replace(" AND ", "、")
         if not is_clean_canonical_title(clean_t):
             return
         norm_t = re.sub(r"[\s（）()【】\[\]]+", "", _strip_bracket_tag(clean_t)).lower()
-        if not norm_t or norm_t in seen_norm_titles or issue_id in seen_ids:
+        if not norm_t or issue_id in seen_ids:
             return
         valid_stats: List[str] = []
         for s in statutes:
             rs = reg.resolve_and_validate_canonical(str(s), for_display=True)
             if rs and rs not in valid_stats:
                 valid_stats.append(rs)
-        # 若原始 list 未標準化，從標題＋摘要安全重抽
         if not valid_stats:
             valid_stats = extract_grounded_statutes(f"{clean_t} {summary}", limit=6, for_display=True)
         kws = list(extra_keywords or [])
         for k in _extract_discriminative_keywords(_strip_bracket_tag(clean_t), summary, limit=10):
             if k not in kws:
                 kws.append(k)
+
+        # 語意去重合併：若同法條＋核心詞根已存在高權重節點，則將新關鍵詞與法條併入既有節點
+        sem_k = _semantic_dedup_key(clean_t, valid_stats)
+        existing = by_sem_key.get(sem_k)
+        if existing is not None and sem_k[0]:
+            for s_item in valid_stats:
+                if s_item not in existing["statutes"] and len(existing["statutes"]) < 10:
+                    existing["statutes"].append(s_item)
+            for kw_item in kws:
+                if kw_item not in existing["keywords"] and len(existing["keywords"]) < 16:
+                    existing["keywords"].append(kw_item)
+            for p_item in (precedents or []):
+                if p_item not in existing["precedents"] and len(existing["precedents"]) < 6:
+                    existing["precedents"].append(p_item)
+            return
+
+        if norm_t in seen_norm_titles:
+            return
         seen_ids.add(issue_id)
         seen_norm_titles.add(norm_t)
-        out.append({
+        rec = {
             "issue_id": issue_id,
             "subject": subject or _infer_subject_from_text(f"{clean_t} {summary} {' '.join(valid_stats)}"),
             "title": clean_t,
@@ -176,7 +448,10 @@ def build_canonical_issues_list(existing_massive_issues: Optional[List[Dict[str,
             "precedents": list(precedents or [])[:6],
             "origin": origin,
             "weight": float(weight),
-        })
+        }
+        out.append(rec)
+        if sem_k[0]:
+            by_sem_key[sem_k] = rec
 
     # Tier 1: LEGAL_ISSUE_KG
     try:
@@ -201,6 +476,19 @@ def build_canonical_issues_list(existing_massive_issues: Optional[List[Dict[str,
     except Exception as exc:
         logger.warning("LEGAL_ISSUE_KG load skipped: %s", exc)
 
+    # Tier 1.5: LONG_TAIL_CANONICAL_ISSUES
+    for lt_id, lt_subj, lt_title, lt_sum, lt_stats, lt_kws in LONG_TAIL_CANONICAL_ISSUES:
+        _add(
+            issue_id=lt_id,
+            subject=lt_subj,
+            title=lt_title,
+            summary=lt_sum,
+            statutes=lt_stats,
+            origin="LONG_TAIL_CURATED",
+            weight=2.6,
+            extra_keywords=lt_kws,
+        )
+
     # Tier 2: MASTER_CURATED_ISSUES
     try:
         from core_issues_taxonomy import MASTER_CURATED_ISSUES
@@ -213,7 +501,6 @@ def build_canonical_issues_list(existing_massive_issues: Optional[List[Dict[str,
                     continue
                 stat_str = str(meta.get("statute") or "")
                 stats = extract_grounded_statutes(stat_str, limit=8, for_display=True)
-                # 支援省略法典名之「、第88條、第92條」補充抽取
                 if stats:
                     lead_law = stats[0].split("第", 1)[0]
                     for m_rel in re.finditer(r"第\s*(\d+)\s*條(?:\s*之\s*(\d+))?", stat_str):

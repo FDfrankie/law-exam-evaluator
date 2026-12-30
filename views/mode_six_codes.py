@@ -195,7 +195,12 @@ def render(ctx: Dict[str, Any]) -> None:
             lname = art.get("law_name", "")
             ano = art.get("article_no", "")
             content = art.get("content", "")
-            anno = get_article_annotations(law_name=lname, article_no=ano, content=content)
+            anno = get_article_annotations(
+                law_name=lname,
+                article_no=ano,
+                content=content,
+                skip_1m_fallback=True,
+            )
             precedents = anno.get("precedents", [])
             notes = anno.get("notes", [])
 
@@ -406,7 +411,10 @@ def render(ctx: Dict[str, Any]) -> None:
                         try:
                             cre_engine = get_cross_reference_engine()
                             if cre_engine:
-                                extra_judgments = cre_engine.get_landmark_judgments_for_statute(lname, ano, limit=30)
+                                # 首屏略過同步 16.74 GB 1M 母庫冷查（改走快取與 59MB SSD 鏡像索引，消除 44s 瓶頸）
+                                extra_judgments = cre_engine.get_landmark_judgments_for_statute(
+                                    lname, ano, limit=30, skip_1m_fallback=True
+                                )
                                 for sj in extra_judgments:
                                     s_cid = sj.get("case_id") or sj.get("title") or ""
                                     if s_cid and s_cid not in seen_p_cases:

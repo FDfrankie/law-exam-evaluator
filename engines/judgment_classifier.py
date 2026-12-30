@@ -79,6 +79,23 @@ _SUBSTANTIVE_REASON_RE = re.compile(
     r"無權處分|善意取得|交互詰問|再審之要件|行政處分|溯及力|制度性保障|定有明文|自得(?:依|請求|提起))"
 )
 _FEE_ONLY_RE = re.compile(r"(?:訴訟標的價額|訴訟標的金額|核定裁判費|補繳裁判費|應徵第[一二三]審裁判費)")
+_OLD_BOILERPLATE_PREFIX_RE = re.compile(
+    r"(?:【(?:案件)?爭執主題】：[^\n。]*。?\s*(?:涉及主管機關法定構成要件、權利義務歸屬與法條涵攝折衝。?)?\s*"
+    r"|【爭點主題】：[^\n。]*。?\s*(?:本案核心在於事實涵攝、法律效果判定及實務見解適用。?)?\s*)+"
+)
+_LEADING_COURT_HDR_RE = re.compile(
+    r"^(?:臺灣[^\d]{2,12}法院|智慧財產及商業法院|最高行政法院|最高法院)\s*(?:民事|刑事|行政)?\s*(?:判決|裁定)\s*\d{2,3}\s*年度?[^\s]{1,14}字\s*第\s*\d+\s*號\s*"
+)
+
+
+def strip_boilerplate_summary(text: str) -> str:
+    """徹底剝除舊版合成罐頭前綴（`【案件爭執主題】`、`【爭點主題】`）與重複法院案號抬頭。"""
+    s = re.sub(r"\s+", " ", str(text or "")).strip()
+    s = _OLD_BOILERPLATE_PREFIX_RE.sub("", s).strip()
+    s = _LEADING_COURT_HDR_RE.sub("", s).strip()
+    return s
+
+
 _STOP_FTS_TOKENS = {"的", "之", "於", "與", "或", "及", "其", "該", "為", "是", "在", "由", "被", "依", "按", "就"}
 
 
@@ -541,11 +558,20 @@ class _CanonicalMatcher:
                 # 血液強制檢驗類爭點須含對應事實詞（與上列其他互斥項分離）
                 if "強制抽血" in iss_title and not any(k in t_head for k in ("抽血", "酒精濃度", "111年憲判字第1號", "血液")):
                     continue
+                if ("人頭帳戶" in iss_title or "洗錢防制法第19條" in st) and not any(k in t_head for k in ("人頭帳戶", "提供帳戶", "金融帳戶", "洗錢")):
+                    continue
+                if "犯罪利得沒收" in iss_title and not any(k in t_head for k in ("沒收", "犯罪所得")):
+                    continue
 
                 # 專有爭點詞真實命中計分（只計 >=3 字專有詞，杜絕 2 字泛用停用詞）
                 kw_hits = sum(1 for kw in self.kw_map[iid] if kw in t_head)
-                base_st_sc = 3.0 if iss.get("origin") == "CORE_KG" else (2.5 if iss.get("origin") == "CURATED_TAXONOMY" else 2.0)
+                base_st_sc = 3.0 if iss.get("origin") == "CORE_KG" else (2.8 if iss.get("origin") == "LONG_TAIL_CURATED" else (2.5 if iss.get("origin") == "CURATED_TAXONOMY" else 2.0))
                 score = base_st_sc + kw_hits * 2.5
+                # 若內文同時出現連帶債務＋求償權，優先歸位至民法第281條而非通用第125條
+                if st == "民法第281條" and "連帶債務" in t_head and "求償" in t_head:
+                    score += 8.0
+                if st == "民法第125條" and "連帶債務" in t_head and "求償" in t_head:
+                    score -= 4.0
                 # 若為超寬泛憲法/程序法條且無任何爭點詞命中，禁止硬配
                 if re.match(r"^(?:中華民國憲法|憲法訴訟法|民事訴訟法|刑事訴訟法|行政訴訟法)第", st) and kw_hits == 0:
                     continue
@@ -566,10 +592,12 @@ class _CanonicalMatcher:
         ranked = sorted(candidates.items(), key=lambda x: -x[1])
         out: List[Tuple[str, str, float]] = []
         used_issues: Set[str] = set()
+        used_statutes: Set[str] = set()
         for (st, iid), sc in ranked:
-            if iid in used_issues:
+            if iid in used_issues or st in used_statutes:
                 continue
             used_issues.add(iid)
+            used_statutes.add(st)
             out.append((st, iid, sc))
             if len(out) >= max_labels:
                 break
@@ -584,14 +612,16 @@ def rebuild_clean_v5_statute_index(
     *,
     audit_out_path: Optional[Path] = None,
     max_existing_judgments: int = 350000,
+    scan_1m_db: bool = True,
+    max_1m_rows: int = 600000,
 ) -> Dict[str, Any]:
     """
-    於本地 `%TEMP%` SSD 全乾淨重建 v5.0 `statute_issue_index.db`：
+    於本地 `%TEMP%` SSD 全乾淨重建 v5.1 `statute_issue_index.db`：
     1. 保留 100% 既有 `reference_judgments` (3,071)、`issue_mastery`、`llm_refine_checkpoints`、sync checkpoints
-    2. 物理分離 `canonical_issues` vs `user_note_chunks` + `note_issue_links`
-    3. 寫入期 O(1) `statute_registry` 實存白名單驗證（攔截 `第1769條`、`第0條`、截斷法規名）
-    4. 重跑五階段潔淨分類器，僅輸出高品質無錯配之 `judgment_issue_labels` 與瘦身 FTS5
-    5. 原子覆蓋回目標 DB（`DELETE` 模式、零 `-wal`/`-shm`/`-journal`），並產出 UTF-8 `label_audit_sample_50.md`
+    2. 物理分離 `canonical_issues`（語意去重 + 長尾擴充）vs `user_note_chunks` + `note_issue_links`
+    3. 寫入期 O(1) `statute_registry` 實存白名單驗證 + 徹底剝除舊版罐頭摘要前綴
+    4. 正式納管 `judicial_1m_index.db`（750 萬母庫全範圍分層唯讀串流 + 既有高價值分層）與最新判例權威分（80.0）
+    5. 原子覆蓋回目標 DB（`DELETE` 模式、零 sidecar），並產出零重複、具 `✅`/`⚪` 區辨之 UTF-8 50 列抽檢表
     """
     from crawler_reference_judgments import get_statute_issue_db_path, normalize_case_key
 
@@ -637,7 +667,7 @@ def rebuild_clean_v5_statute_index(
             if "issues_catalog" in tbls:
                 existing_massive = [
                     dict(r) for r in ro.execute(
-                        "SELECT issue_id, subject, title, summary, statutes_json, origin FROM issues_catalog WHERE origin='MASSIVE' AND title NOT LIKE '%・%'"
+                        "SELECT issue_id, subject, title, summary, statutes_json, origin FROM issues_catalog WHERE origin IN ('MASSIVE', 'SPECIALTY_CURATED') AND title NOT LIKE '%・%'"
                     ).fetchall()
                 ]
         finally:
@@ -660,10 +690,23 @@ def rebuild_clean_v5_statute_index(
     # Step 2: 建置匹配器
     matcher = _CanonicalMatcher(canonical_issues)
 
-    # Step 3: 蒐集來源裁判（優先 100% 處理 reference_judgments + judicial_authority + 既有唯一高價值判決）
+    # Step 3: 蒐集來源裁判（優先 100% 處理 reference_judgments + judicial_authority + exam_core + 1M 母庫全範圍分層 + 既有高價值）
     staged_labels: Dict[Tuple[str, str, str], Tuple[Any, ...]] = {}
+    bucket_counts: Dict[Tuple[str, str, int, int], int] = defaultdict(int)
     blocked_fake = 0
     blocked_invalid_stat = 0
+    scanned_1m_rows = 0
+    ingested_1m_labels = 0
+    max_1m_rowid_total = 0
+
+    def _bucket_cap(auth_sc: float, is_sub: int) -> int:
+        if auth_sc >= 90.0:
+            return 999999
+        if auth_sc >= 80.0:
+            return 450 if is_sub else 120
+        if auth_sc >= 60.0:
+            return 350 if is_sub else 150
+        return 250 if is_sub else 150
 
     def _emit_labels(
         *,
@@ -677,31 +720,39 @@ def rebuild_clean_v5_statute_index(
         is_ref: int,
         source_db: str,
         citation_count: int = 0,
-    ) -> None:
+        enforce_bucket_cap: bool = False,
+    ) -> int:
         nonlocal blocked_fake, blocked_invalid_stat
         if not case_id or _FAKE_CASE_RE.search(case_id):
             blocked_fake += 1
-            return
+            return 0
         auth_sc = compute_authority_score(court, case_id, is_ref=is_ref)
+        clean_text = strip_boilerplate_summary(text)
+        if len(clean_text) < 8:
+            return 0
         matches = matcher.match(
             case_id=case_id,
             court=court,
-            text=text,
+            text=clean_text,
             raw_statutes=raw_statutes,
             is_ref=is_ref,
-            max_labels=2,
+            max_labels=1,
         )
         if not matches:
-            return
-        is_sub = 1 if is_substantive_legal_holding(text, is_ref=is_ref, auth_score=auth_sc) else 0
+            return 0
+        is_sub = 1 if is_substantive_legal_holding(clean_text, is_ref=is_ref, auth_score=auth_sc) else 0
         hold_sc = 30.0 if is_sub else 5.0
-        stance = detect_stance_cluster(text, court=court, auth_score=auth_sc)
-        quote = re.sub(r"\s+", " ", str(text or "")).strip()[:280]
+        stance = detect_stance_cluster(clean_text, court=court, auth_score=auth_sc)
+        quote = clean_text[:280]
         nk = norm_key or normalize_case_key(case_id, court_hint=court)
+        emitted = 0
         for canon_st, iid, m_sc in matches:
             valid_st = reg.resolve_and_validate_canonical(canon_st, for_display=True)
             if not valid_st:
                 blocked_invalid_stat += 1
+                continue
+            bkey = (valid_st, iid, int(auth_sc), is_sub)
+            if enforce_bucket_cap and bucket_counts[bkey] >= _bucket_cap(auth_sc, is_sub):
                 continue
             lw, rest = valid_st.split("第", 1)
             ano = rest[:-1]
@@ -710,12 +761,16 @@ def rebuild_clean_v5_statute_index(
             key = (nk, valid_st, iid)
             prev = staged_labels.get(key)
             if prev is None or rank_sc > prev[14]:
+                if prev is None:
+                    bucket_counts[bkey] += 1
+                    emitted += 1
                 staged_labels[key] = (
                     jid or nk, nk, case_id, court, case_date,
                     lw, ano, valid_st, iid,
                     auth_sc, hold_sc, is_sub, int(is_ref), int(citation_count),
                     rank_sc, stance, quote, subj, source_db,
                 )
+        return emitted
 
     # 3a) 官方具參考價值裁判（3,071 筆，最高優先級）
     for rr in ref_rows:
@@ -843,7 +898,57 @@ def rebuild_clean_v5_statute_index(
             tmp_src_db.unlink()
         except OSError:
             pass
-    logger.info("Total clean staged labels: %d (blocked fake=%d, invalid_stat=%d)", len(staged_labels), blocked_fake, blocked_invalid_stat)
+
+    # 3e) 正式納管 judicial_1m_index.db（750 萬母庫全範圍均勻分層唯讀串流，絕不改動原母庫！）
+    db1m = Path(DATA_DIR) / "judicial_1m_db" / "judicial_1m_index.db"
+    if scan_1m_db and db1m.exists() and max_1m_rows > 0:
+        logger.info("Streaming 1M mother DB read-only across full rowid range (cap=%d rows)...", max_1m_rows)
+        mro = sqlite3.connect(f"{db1m.resolve().as_uri()}?mode=ro&immutable=1", uri=True, timeout=30.0)
+        try:
+            max_1m_rowid_total = int(mro.execute("SELECT MAX(rowid) FROM judgments_meta").fetchone()[0] or 0)
+            if max_1m_rowid_total > 0:
+                n_slices = 60
+                per_slice = max(500, int(max_1m_rows // n_slices))
+                step = max(1, max_1m_rowid_total // n_slices)
+                for s_i in range(n_slices):
+                    start_rid = s_i * step + 1
+                    cur = mro.execute(
+                        """
+                        SELECT jid, case_id, court, date, laws_cited, issue, holding_preview
+                        FROM judgments_meta
+                        WHERE rowid >= ? AND rowid < ? AND has_legal_issue = 1
+                        LIMIT ?
+                        """,
+                        (start_rid, start_rid + step, per_slice),
+                    )
+                    for jid, cid, court, dt, laws, iss, hold in cur:
+                        scanned_1m_rows += 1
+                        if not cid:
+                            continue
+                        laws_s = str(laws or "")
+                        if not laws_s or "第" not in laws_s:
+                            continue
+                        raw_s = re.split(r"[、,，;；\s]+", laws_s)
+                        txt = f"{hold or ''}\n{iss or ''}".strip()
+                        ingested_1m_labels += _emit_labels(
+                            jid=str(jid or cid),
+                            norm_key=normalize_case_key(str(cid), court_hint=str(court or "")),
+                            case_id=str(cid),
+                            court=str(court or ""),
+                            case_date=str(dt or ""),
+                            text=txt,
+                            raw_statutes=[x for x in raw_s if x],
+                            is_ref=0,
+                            source_db="judicial_1m_index",
+                            enforce_bucket_cap=True,
+                        )
+                    if (s_i + 1) % 10 == 0:
+                        logger.info("1M stream slice %d/%d: scanned=%d, ingested_1m=%d, total_labels=%d", s_i + 1, n_slices, scanned_1m_rows, ingested_1m_labels, len(staged_labels))
+        finally:
+            mro.close()
+        label_cp_rows = [("1m_index_v5_1", max_1m_rowid_total, scanned_1m_rows, ingested_1m_labels, "done", now_iso)]
+
+    logger.info("Total clean staged labels: %d (1m_scanned=%d, 1m_ingested=%d, blocked fake=%d, invalid_stat=%d)", len(staged_labels), scanned_1m_rows, ingested_1m_labels, blocked_fake, blocked_invalid_stat)
 
     # Step 4: 於 %TEMP% 乾淨建置並原子寫回目標 DB
     with temp_staged_sqlite_build(target_db, copy_existing=False, vacuum=True) as (_sp, conn):
@@ -991,6 +1096,9 @@ def rebuild_clean_v5_statute_index(
         "judgment_labels_count": len(all_labels),
         "fts_judgments_count": len(fts_jud_rows),
         "reference_judgments_preserved": len(ref_rows),
+        "scanned_1m_rows": scanned_1m_rows,
+        "ingested_1m_labels": ingested_1m_labels,
+        "max_1m_rowid_covered": max_1m_rowid_total,
         "blocked_fake_cases": blocked_fake,
         "blocked_invalid_statutes_at_write": blocked_invalid_stat + reg_stats["blocked_invalid_count"],
         "registry_laws": reg_stats["law_count"],
@@ -1000,14 +1108,16 @@ def rebuild_clean_v5_statute_index(
 
 
 def generate_audit_sample_report(db_path: Path, out_md_path: Path, *, sample_size: int = 50, seed: int = 2026) -> Dict[str, Any]:
-    """產出 UTF-8 分層隨機 50 篇抽檢表（`data/label_audit_sample_50.md`）。"""
+    """產出 UTF-8 分層隨機 50 篇抽檢表（零重複案號、真實高院／地院、`✅` vs `⚪` 明確區辨）。"""
     rng = random.Random(seed)
     conn = open_sqlite_ro(db_path, timeout=30.0)
     try:
+        used_cases: Set[str] = set()
+
         def _fetch(where_sql: str, cap: int) -> List[Dict[str, Any]]:
             rows = conn.execute(
                 f"""
-                SELECT l.case_id, l.court, l.case_date, l.authority_score, l.is_reference_worthy,
+                SELECT l.case_id, l.norm_key, l.court, l.case_date, l.authority_score, l.is_reference_worthy,
                        l.is_substantive_holding, l.stance_cluster, l.canonical_statute,
                        COALESCE(c.title, l.issue_id) AS issue_title, l.holding_quote
                 FROM judgment_issue_labels l
@@ -1016,24 +1126,37 @@ def generate_audit_sample_report(db_path: Path, out_md_path: Path, *, sample_siz
                 ORDER BY l.final_rank_score DESC
                 LIMIT ?
                 """,
-                (int(cap * 4),),
+                (int(cap * 10),),
             ).fetchall()
             lst = [dict(r) for r in rows]
             rng.shuffle(lst)
-            return lst[:cap]
+            out_chunk: List[Dict[str, Any]] = []
+            for item in lst:
+                ck = str(item.get("norm_key") or item.get("case_id") or "")
+                cid_k = str(item.get("case_id") or "").strip()
+                if not ck or ck in used_cases or cid_k in used_cases:
+                    continue
+                used_cases.add(ck)
+                used_cases.add(cid_k)
+                out_chunk.append(item)
+                if len(out_chunk) >= cap:
+                    break
+            return out_chunk
 
         picked: List[Dict[str, Any]] = []
-        picked.extend(_fetch("l.authority_score >= 95", 14))
-        picked.extend(_fetch("l.authority_score >= 90 AND l.authority_score < 95 AND l.is_reference_worthy = 1", 14))
-        picked.extend(_fetch("l.authority_score >= 80 AND l.authority_score < 90", 10))
-        picked.extend(_fetch("l.authority_score >= 60 AND l.authority_score < 80", 7))
-        picked.extend(_fetch("l.authority_score < 60", 5))
+        picked.extend(_fetch("l.authority_score >= 95 AND l.is_substantive_holding = 1", 12))
+        picked.extend(_fetch("l.authority_score >= 90 AND l.authority_score < 95 AND l.is_reference_worthy = 1", 10))
+        picked.extend(_fetch("l.authority_score >= 80 AND l.authority_score < 90 AND l.is_substantive_holding = 1", 8))
+        picked.extend(_fetch("l.authority_score >= 60 AND l.authority_score < 80 AND l.is_substantive_holding = 1", 6))
+        picked.extend(_fetch("l.authority_score >= 60 AND l.authority_score < 80 AND l.is_substantive_holding = 0", 4))
+        picked.extend(_fetch("l.authority_score < 60 AND l.is_substantive_holding = 1", 5))
+        picked.extend(_fetch("l.authority_score < 60 AND l.is_substantive_holding = 0", 5))
         picked = picked[:sample_size]
     finally:
         conn.close()
 
     lines = [
-        "# 裁判自動分類打分抽檢表 (v5.0 Clean Canonical Audit Sample 50)",
+        "# 裁判自動分類打分抽檢表 (v5.1 Clean Canonical + 7.5M Stratified Audit Sample 50)",
         "",
         f"- 產生時間：{datetime.now(timezone.utc).isoformat(timespec='seconds')}",
         f"- 抽檢筆數：{len(picked)}",

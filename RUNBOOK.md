@@ -10,7 +10,7 @@ $py = "$env:USERPROFILE\miniconda3\python.exe"
 & $py -B tests\e2e_streamlit_audit.py
 ```
 
-Expected: `verify_full_app.py` **108/108 PASS (0 FAIL)**, `e2e_streamlit_audit.py` **13/13 PASS + rapid_switch + 34/34 extreme_stress PASS**, and zero `__pycache__` / `.pyc` residue.
+Expected: `verify_full_app.py` **112/112 PASS (0 FAIL)**, `e2e_streamlit_audit.py` **13/13 PASS (strict <= 45s) + rapid_switch + 34/34 extreme_stress PASS**, and zero `__pycache__` / `.pyc` residue.
 
 ## 2. v5.0 Data, Knowledge Graph & AI Tooling Pipelines
 - **Clean Rebuild v5.0 `statute_issue_index.db` (`%TEMP%` SSD staged, zero sidecars)**: `python -B legal_issue_labeller.py --rebuild-v5 --max-existing 350000`

@@ -640,7 +640,25 @@ def get_realtime_database_stats() -> dict:
 
 @st.cache_data(ttl=1800, show_spinner=False)
 def get_cached_home_corpus_stats() -> Dict[str, int]:
-    """動態彙整首頁儀表板法規、條文與中央部會行政函釋即時筆數。"""
+    """動態彙整首頁儀表板法規、條文與中央部會行政函釋即時筆數（含輕量 JSON 磁碟快取消除 18s 冷啟動）。"""
+    import json as _json
+    import time as _time
+    stats_cache_p = Path(DATA_DIR) / "corpus_stats_cache.json"
+    if stats_cache_p.exists():
+        try:
+            age_s = _time.time() - stats_cache_p.stat().st_mtime
+            if age_s < 86400 * 7:
+                cached = _json.loads(stats_cache_p.read_text(encoding="utf-8"))
+                if isinstance(cached, dict) and cached.get("laws", 0) > 0 and cached.get("articles", 0) > 0:
+                    return {
+                        "laws": int(cached.get("laws", 0)),
+                        "articles": int(cached.get("articles", 0)),
+                        "admin_rulings": int(cached.get("admin_rulings", 0)),
+                        "orders_count": int(cached.get("orders_count", 0)),
+                    }
+        except Exception as _exc:
+            logger.debug("corpus_stats_cache read skipped: %s", _exc)
+
     stats = {"laws": 0, "articles": 0, "admin_rulings": 0, "orders_count": 0}
     try:
         articles, _meta, law_map = load_six_codes_data()
@@ -660,4 +678,9 @@ def get_cached_home_corpus_stats() -> Dict[str, int]:
             stats["orders_count"] = len(cre._orders_cache or {})
     except Exception as _exc:
         logger.debug("suppressed: %s", _exc)
+    if stats["laws"] > 0 and stats["articles"] > 0:
+        try:
+            stats_cache_p.write_text(_json.dumps(stats, ensure_ascii=False), encoding="utf-8")
+        except Exception as _exc:
+            logger.debug("corpus_stats_cache write skipped: %s", _exc)
     return stats
