@@ -703,14 +703,27 @@ def _extract_cjk_fallback_terms(text: str, max_terms: int = 4) -> List[str]:
 
 _REF_KG_LOCK = threading.RLock()
 _REF_KG_CACHE: Optional[Dict[str, Any]] = None
+_REF_KG_SIG: Tuple[float, float] = (-1.0, -1.0)
 
 
 def _get_ref_and_kg_cache() -> Dict[str, Any]:
-    """延遲載入官方 3,071 筆具參考價值裁判與 `legal_kg.db` 準用／共現鄰接快取（執行緒安全、單次載入）。"""
-    global _REF_KG_CACHE
+    """延遲載入官方 3,071 筆具參考價值裁判與 `legal_kg.db` 準用／共現鄰接快取（含 mtime 變更自動失效）。"""
+    global _REF_KG_CACHE, _REF_KG_SIG
+    try:
+        from crawler_reference_judgments import get_statute_issue_db_path
+        from legal_kg_builder import get_legal_kg_db_path
+        _idb_p = get_statute_issue_db_path()
+        _kg_p = get_legal_kg_db_path()
+        cur_sig = (
+            _idb_p.stat().st_mtime if _idb_p.exists() else -1.0,
+            _kg_p.stat().st_mtime if _kg_p.exists() else -1.0,
+        )
+    except Exception:
+        cur_sig = _REF_KG_SIG
     with _REF_KG_LOCK:
-        if _REF_KG_CACHE is not None:
+        if _REF_KG_CACHE is not None and cur_sig == _REF_KG_SIG:
             return _REF_KG_CACHE
+        _REF_KG_SIG = cur_sig
         ref_by_statute: Dict[str, List[Dict[str, Any]]] = {}
         ref_all: List[Dict[str, Any]] = []
         kg_neighbors: Dict[str, List[str]] = {}

@@ -215,7 +215,12 @@
       let html = "";
       if (norms.length) {
         html += `<div style="margin-bottom:10px;"><strong>🔄 白話概念轉譯：</strong><br>` +
-          norms.map(n => `<span class="chip">${escapeHtml(n.colloquial || n[0] || n)} → ${escapeHtml(n.legal || n[1] || "")}</span>`).join("") + `</div>`;
+          norms.map(n => {
+            if (typeof n === "string") return `<span class="chip">${escapeHtml(n)}</span>`;
+            const src = n.colloquial || (Array.isArray(n) ? n[0] : "") || "";
+            const dst = n.legal || (Array.isArray(n) ? n[1] : "") || "";
+            return `<span class="chip">${escapeHtml(src)}${dst ? " → " + escapeHtml(dst) : ""}</span>`;
+          }).join("") + `</div>`;
       }
       if (!spans.length) {
         html += `<div class="sentence-card">${escapeHtml(document.getElementById("factsInput").value)}</div>`;
@@ -285,7 +290,7 @@
         const stats = (iss.statutes || []).map(st =>
           `<span class="chip" onclick="event.stopPropagation();loadStatute('${escapeHtml(st)}')">📜 ${escapeHtml(st)}</span>`
         ).join("");
-        const claimsArr = iss.claims || [];
+        const claimsArr = iss.claim_order || iss.claims || [];
         const claimHtml = claimsArr.length ? `<ul style="margin:6px 0 0 18px;font-size:0.84rem;">${claimsArr.map(c => `<li>${escapeHtml(c)}</li>`).join("")}</ul>` : "";
         html += `<details class="issue-card" ${i < 3 ? "open" : ""}>
           <summary>${escapeHtml(iss.subject || "")}｜${escapeHtml(iss.title)} <span style="font-weight:400;color:#64748b;">(score ${Number(iss.score || 0).toFixed(2)})</span></summary>

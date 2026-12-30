@@ -9,6 +9,26 @@ import pandas as pd
 import streamlit as st
 logger = logging.getLogger(__name__)
 
+
+@st.cache_data(ttl=1800, show_spinner=False)
+def _cached_evo_for_six(_lw: str, _an: str):
+    from jurisprudence_evolution import get_statute_evolution_report
+    return get_statute_evolution_report(_lw, _an, max_records=40)
+
+
+@st.cache_data(ttl=1800, show_spinner=False)
+def _cached_fused_for_six(_lw: str, _an: str, _no: bool, _ro: bool, _kw: str):
+    from legal_issue_labeller import get_statute_fused_issues_and_reps
+    return get_statute_fused_issues_and_reps(
+        _lw,
+        _an,
+        only_with_notes=_no,
+        only_reference_worthy=_ro,
+        search_kw=_kw,
+        extra_limit=25,
+    )
+
+
 def render(ctx: Dict[str, Any]) -> None:
     M5_SUB_APPEAL_CHAIN = ctx.get("M5_SUB_APPEAL_CHAIN")
     M5_SUB_UNIFIED_CORPUS = ctx.get("M5_SUB_UNIFIED_CORPUS")
@@ -937,52 +957,58 @@ def render(ctx: Dict[str, Any]) -> None:
                         st.markdown(st.session_state[ai_cache_key])
                 with tab_fused_issues:
                     st.markdown(f"#### 🌟 【{lname} {ano_disp}】筆記融合爭點 × 三代表實務精選")
-                    try:
-                        from jurisprudence_evolution import get_statute_evolution_report
-                        _evo = get_statute_evolution_report(lname, clean_ano_num, max_records=40)
-                        if _evo.get("total_cases", 0) > 0:
-                            if _evo.get("has_outdated_risk"):
-                                st.warning(
-                                    f"{_evo.get('warning_badge')} — 偵測到 **{len(_evo.get('warnings') or [])}** 筆早期見解已有較新大法庭／決議／憲判節點"
-                                )
-                            _unifs = _evo.get("unification_nodes") or []
-                            _div_c = {k: len(v) for k, v in (_evo.get("divergence_clusters") or {}).items() if v}
-                            with st.container(border=True):
-                                st.caption(
-                                    f"📈 **實務見解演變譜系**（共 {_evo['total_cases']} 篇）｜"
-                                    f"開創：`{(_evo.get('origin') or {}).get('case_no') or '-'}` → "
-                                    f"分歧分群：{('、'.join(f'{k} {v}' for k, v in _div_c.items()) or '單一主軸')} → "
-                                    f"統一節點：`{(_unifs[0].get('case_no') if _unifs else '尚無')}` → "
-                                    f"最新：`{(_evo.get('latest') or {}).get('case_no') or '-'}`"
-                                )
-                    except Exception as _evo_exc:
-                        logger.debug("six_codes evolution skipped: %s", _evo_exc)
-                    fi_c1, fi_c2, fi_c3 = st.columns([2.2, 1.0, 1.0])
-                    with fi_c1:
-                        fi_kw = st.text_input("關鍵字／白話詞篩選爭點：", value="", key=f"six_fi_kw_{idx}")
-                    with fi_c2:
-                        fi_notes_only = st.checkbox("僅含個人筆記", value=False, key=f"six_fi_notes_{idx}")
-                    with fi_c3:
-                        fi_ref_only = st.checkbox("僅官方具參考價值", value=False, key=f"six_fi_ref_{idx}")
-                    try:
-                        from legal_issue_labeller import get_statute_fused_issues_and_reps
-
-                        fused_data = get_statute_fused_issues_and_reps(
-                            lname,
-                            clean_ano_num,
-                            only_with_notes=bool(fi_notes_only),
-                            only_reference_worthy=bool(fi_ref_only),
-                            search_kw=fi_kw,
-                            extra_limit=25,
-                        )
-                        fused_list = fused_data.get("issues", [])
-                    except Exception as _exc:
-                        fused_list = list(anno.get("fused_issues") or [])
-                        logger.debug("fused issues fallback: %s", _exc)
-
-                    if not fused_list:
-                        st.info("本條尚無符合條件之融合筆記爭點或標註判決。")
+                    _fi_auto = (idx == 0)
+                    _fi_load = _fi_auto or st.toggle(
+                        f"載入【{lname} {ano_disp}】筆記融合爭點與實務演變譜系",
+                        value=False,
+                        key=f"tgl_six_fi_load_{idx}",
+                    )
+                    if not _fi_load:
+                        st.caption("為維持六法秒開速度，第 2 條以後之融合爭點與譜系採按需載入（點擊上方開關即時展開）。")
+                        fused_list = []
                     else:
+                        try:
+                            _evo = _cached_evo_for_six(lname, clean_ano_num)
+                            if _evo.get("total_cases", 0) > 0:
+                                if _evo.get("has_outdated_risk"):
+                                    st.warning(
+                                        f"{_evo.get('warning_badge')} — 偵測到 **{len(_evo.get('warnings') or [])}** 筆早期見解已有較新大法庭／決議／憲判節點"
+                                    )
+                                _unifs = _evo.get("unification_nodes") or []
+                                _div_c = {k: len(v) for k, v in (_evo.get("divergence_clusters") or {}).items() if v}
+                                with st.container(border=True):
+                                    st.caption(
+                                        f"📈 **實務見解演變譜系**（共 {_evo['total_cases']} 篇）｜"
+                                        f"開創：`{(_evo.get('origin') or {}).get('case_no') or '-'}` → "
+                                        f"分歧分群：{('、'.join(f'{k} {v}' for k, v in _div_c.items()) or '單一主軸')} → "
+                                        f"統一節點：`{(_unifs[0].get('case_no') if _unifs else '尚無')}` → "
+                                        f"最新：`{(_evo.get('latest') or {}).get('case_no') or '-'}`"
+                                    )
+                        except Exception as _evo_exc:
+                            logger.debug("six_codes evolution skipped: %s", _evo_exc)
+                        fi_c1, fi_c2, fi_c3 = st.columns([2.2, 1.0, 1.0])
+                        with fi_c1:
+                            fi_kw = st.text_input("關鍵字／白話詞篩選爭點：", value="", key=f"six_fi_kw_{idx}")
+                        with fi_c2:
+                            fi_notes_only = st.checkbox("僅含個人筆記", value=False, key=f"six_fi_notes_{idx}")
+                        with fi_c3:
+                            fi_ref_only = st.checkbox("僅官方具參考價值", value=False, key=f"six_fi_ref_{idx}")
+                        try:
+                            fused_data = _cached_fused_for_six(
+                                lname,
+                                clean_ano_num,
+                                bool(fi_notes_only),
+                                bool(fi_ref_only),
+                                fi_kw,
+                            )
+                            fused_list = fused_data.get("issues", [])
+                        except Exception as _exc:
+                            fused_list = list(anno.get("fused_issues") or [])
+                            logger.debug("fused issues fallback: %s", _exc)
+
+                    if _fi_load and not fused_list:
+                        st.info("本條尚無符合條件之融合筆記爭點或標註判決。")
+                    elif fused_list:
                         for f_i, f_item in enumerate(fused_list[:15]):
                             n_flag = " 📒含筆記" if f_item.get("has_user_note") else ""
                             st.markdown(f"##### {f_i + 1}. {f_item.get('title')}{n_flag}（`{f_item.get('subject')}`｜判解 {f_item.get('judgment_count', 0)} 篇）")

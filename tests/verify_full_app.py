@@ -2688,6 +2688,41 @@ def test_91_e2e_audit_script_and_git_push_bat() -> None:
     assert "origin main" in bat_txt
 
 
+def test_92_p42_autonomous_bug_fixes_and_zero_wal_sidecars() -> None:
+    from pathlib import Path
+    import authority_engine as ae
+    code_root = Path(__file__).resolve().parent.parent
+    data_root = code_root.parent / "data"
+    # 1. legal_fact_ide.html 修復 string n[0]->n[1] 與 iss.claim_order 欄位對齊
+    html_txt = (code_root / "web" / "legal_fact_ide.html").read_text(encoding="utf-8")
+    assert 'typeof n === "string"' in html_txt
+    assert "iss.claim_order || iss.claims" in html_txt
+    # 2. authority_engine mtime 快取失效簽章存在
+    assert hasattr(ae, "_REF_KG_SIG")
+    # 3. judicial_authority.db / statute_issue_index.db / legal_kg.db 皆無殘留 -wal / -shm / -journal
+    for nm in ("judicial_authority.db", "statute_issue_index.db", "legal_kg.db"):
+        p = data_root / nm
+        if p.exists():
+            for ext in ("-wal", "-shm", "-journal"):
+                assert not Path(str(p) + ext).exists(), f"Unexpected sidecar: {p}{ext}"
+
+
+def test_93_p42_law_name_repair_note_filter_and_stance_precision() -> None:
+    from legal_issue_labeller import _is_noisy_note_title, _repair_truncated_law_name
+    from jurisprudence_evolution import _classify_stance
+
+    assert _repair_truncated_law_name("治及感染者權益保障條例第21條") == "人類免疫缺乏病毒傳染防治及感染者權益保障條例第21條"
+    assert _is_noisy_note_title("• 【養子棄養生父案】 富豪甲沒有結婚生子") is True
+    assert _is_noisy_note_title("己欲殺害仇人，開槍後始知對象實乃仇人之手足") is True
+    assert _is_noisy_note_title("系爭規定反比例原則 (1) 系爭規定以偵查犯罪為目的") is True
+    assert _is_noisy_note_title("借名登記出名人擅自處分效力") is False
+    # 負向後顧：不得請求／不成立不得誤觸肯定說「得請求／成立」
+    assert _classify_stance({"holding_quote": "本院採否定說，不得請求損害賠償。"}) == "否定說"
+    assert _classify_stance({"holding_quote": "上開規定限制言論自由，應宣告違憲不成立。"}) == "否定說"
+    assert _classify_stance({"holding_quote": "原則上肯定，惟仍應視個案具體情形衡平判斷。"}) == "折衷說"
+    assert _classify_stance({"holding_quote": "認借名登記出名人之處分採有權處分說。"}) == "肯定說"
+
+
 def main() -> int:
     checks: List[Tuple[str, Callable[[], None]]] = [
         ("1. 全專案語法與 Import 完整性", test_1_syntax_and_imports),
@@ -2781,6 +2816,8 @@ def main() -> int:
         ("89. 四維異質知識圖譜與考點盲區熱力雷達（零第0條與零 sidecar）", test_89_four_layer_legal_kg_and_blind_spot_radar),
         ("90. AppContext 強型別解耦與 shared_views 三模組拆分閘門", test_90_app_context_decoupling_and_shared_views_split),
         ("91. E2E 巡檢腳本語法與 git_push.bat 安全推送相容閘門", test_91_e2e_audit_script_and_git_push_bat),
+        ("92. P42 自主獵錯（IDE 字串欄位、mtime 快取失效、零 WAL/SHM 殘留）", test_92_p42_autonomous_bug_fixes_and_zero_wal_sidecars),
+        ("93. P42 長法典名修復、筆記劇情過濾與見解分群負向後顧精度", test_93_p42_law_name_repair_note_filter_and_stance_precision),
     ]
 
     print("=" * 74)

@@ -60,15 +60,28 @@ BASE_DIR = Path(__file__).resolve().parent
 _SECTION_SPLIT_RE = re.compile(r"(?:^|\n)\s*(?:#{1,4}\s*|[一二三四五六七八九十]+、|（[一二三四五六七八九十]+）|【[^】]{2,32}】|\d+[.)]\s+)")
 _SYMBOL_ART_RE = re.compile(r"§\s*(\d{1,4})(?:\s*[-之]\s*(\d{1,2}))?")
 _GENERIC_ART_RE = re.compile(r"(?<![條法字第\d])第\s*([0-9一二三四五六七八九十百千〇零]+)\s*條(?:\s*之\s*([0-9一二三四五六七八九十]+))?")
-_FAST_LAW_SPLIT_RE = re.compile(r"([\u4e00-\u9fff]{2,18}?(?:法|條例|規則|通則|細則|辦法|標準|憲法))第([0-9]+(?:-[0-9]+)?)條")
-_CANON_STATUTE_STRICT_RE = re.compile(r"^[\u4e00-\u9fff]{2,20}第\d+(?:-\d+)?條$")
+_FAST_LAW_SPLIT_RE = re.compile(r"([\u4e00-\u9fff]{1,28}?(?:法|條例|規則|通則|細則|辦法|標準|憲法))第([0-9]+(?:-[0-9]+)?)條")
+_CANON_STATUTE_STRICT_RE = re.compile(r"^[\u4e00-\u9fff]{2,32}第\d+(?:-\d+)?條$")
 _BAD_LAW_PREFIX_TOKENS = ("是否", "逾越", "審查", "主要", "依據", "違反", "關於", "規定", "主張", "適用", "準用", "認為", "認定", "以及", "或依", "係指", "所謂", "本案", "原審")
+_TRUNCATED_LAW_PREFIX_FIXES: Dict[str, str] = {
+    "治及感染者權益保障條例": "人類免疫缺乏病毒傳染防治及感染者權益保障條例",
+    "染防治及感染者權益保障條例": "人類免疫缺乏病毒傳染防治及感染者權益保障條例",
+    "缺乏病毒傳染防治及感染者權益保障條例": "人類免疫缺乏病毒傳染防治及感染者權益保障條例",
+    "害防制條例": "毒品危害防制條例",
+    "值型及非加值型營業稅法": "加值型及非加值型營業稅法",
+    "灣地區與大陸地區人民關係條例": "臺灣地區與大陸地區人民關係條例",
+}
 _ISSUE_BOILERPLATE_RE = re.compile(
     r"【(?:案件)?爭執主題】：|涉及主管機關法定構成要件、權利義務歸屬與法條涵攝折衝。?|本案核心在於事實涵攝、法律效果判定及實務見解適用。?"
 )
 _NOISY_ISSUE_TITLE_RE = re.compile(
-    r"^(?:---|==|\d{1,3}\s+[A-Za-z]|什麼都不做|第\s*\d+\s*頁|第\s*[一二三四五六七八九十\d]+\s*[章節編]|\d{2,3}\s*年度(?:台上|上易|訴|判|裁)|(?:最高法院|臺灣高等法院|最高行政法院)\s*\d+)|"
-    r"列印時間|頁次|目錄|\.{4,}|…{2,}|R\d{2}[A-Z]\d{4,}|(?:副教授|助理教授|大學法律學院|公法一/|課輔講義|期中|期末)"
+    r"^(?:---|==|[•·●▪▸\-*]\s*|\d{1,3}\s+[A-Za-z]|什麼都不做|第\s*\d+\s*頁|第\s*[一二三四五六七八九十\d]+\s*[章節編]|\d{2,3}\s*年度(?:台上|上易|訴|判|裁)|"
+    r"(?:最高法院|臺灣高等法院|最高行政法院)\s*\d+|系爭規定|第[一二三四五六七八九十百千\d]+條|無故撥打|己欲|富豪|某甲|某乙|甲乙|甲向|乙向|試問)|"
+    r"【[^】]{1,24}案】|列印時間|頁次|目錄|\.{4,}|…{2,}|R\d{2}[A-Z]\d{4,}|(?:副教授|助理教授|大學法律學院|公法一/|課輔講義|期中|期末)|"
+    r"\(\s*\d+\s*\)|（\s*\d+\s*）|仇人之手足|沒有結婚生子|[，、；：]\s*$"
+)
+_BROAD_ARTICLE_PREFIX_RE = re.compile(
+    r"^(?:中華民國憲法|憲法增修條文|憲法訴訟法|民事訴訟法|刑事訴訟法|行政訴訟法)第\d+(?:-\d+)?條$"
 )
 _PDF_NOISE_LINE_RE = re.compile(
     r"(?:列印時間\s*[:：]?|頁次\s*[:：]?|第\s*\d+\s*/\s*\d+\s*頁|---\s*\[第\s*\d+\s*頁\]\s*---|^\s*第\s*[一二三四五六七八九十\d]+\s*[章節編]\s+.{0,24}$|\.{4,}\s*\d*\s*$)"
@@ -132,15 +145,47 @@ _STOP_KEYWORDS = {
 }
 
 
-def _is_valid_canon_statute(canon: str) -> bool:
-    """嚴格驗證正規化法條鍵格式與法名合理性，禁止整句話當法條鍵。"""
+def _repair_truncated_law_name(canon: str) -> str:
     s = str(canon or "").strip()
+    if "第" not in s:
+        return s
+    law_part, rest = s.split("第", 1)
+    if law_part in _TRUNCATED_LAW_PREFIX_FIXES:
+        return f"{_TRUNCATED_LAW_PREFIX_FIXES[law_part]}第{rest}"
+    for bad_p, full_p in _TRUNCATED_LAW_PREFIX_FIXES.items():
+        if law_part.endswith(bad_p) and len(law_part) < len(full_p):
+            return f"{full_p}第{rest}"
+    return s
+
+
+def _is_noisy_note_title(title: str) -> bool:
+    t = str(title or "").strip()
+    if len(t) < 4:
+        return True
+    if _NOISY_ISSUE_TITLE_RE.search(t) or "列印時間" in t:
+        return True
+    # 案例劇情或講義長句碎片（過長且含逗句號/括號註記）
+    if len(t) > 36 and any(p in t for p in ("，", "。", "：", ":")):
+        return True
+    if "。" in t[:-1]:
+        return True
+    if t.startswith("•") or "案】" in t[:20]:
+        return True
+    return False
+
+
+def _is_valid_canon_statute(canon: str) -> bool:
+    """嚴格驗證正規化法條鍵格式與法名合理性，禁止整句話與殘缺前綴當法條鍵。"""
+    s = _repair_truncated_law_name(canon)
     if not _CANON_STATUTE_STRICT_RE.match(s):
         return False
     law_part = s.split("第", 1)[0]
     if not law_part.endswith(("法", "條例", "規則", "通則", "細則", "辦法", "標準", "憲法")):
         return False
     if any(tok in law_part for tok in _BAD_LAW_PREFIX_TOKENS):
+        return False
+    # 阻斷典型截斷殘片（如「治及感染者...」）
+    if law_part.startswith(("治及", "及感染", "防制", "染防", "型及", "地區與")):
         return False
     return True
 
@@ -823,9 +868,9 @@ def build_and_fuse_issues_catalog(conn: sqlite3.Connection) -> Dict[str, Any]:
                 matched_note_sections += 1
                 fused_this_file = True
             elif sec_stats or len([k for k in sec_kws if len(k) >= 3]) >= 3:
-                # 筆記獨有爭點 -> 排除 PDF 雜訊標題後建立 note:: 節點並掛進對應六法條文
+                # 筆記獨有爭點 -> 排除 PDF 雜訊／個案故事／講義碎片標題後建立 note:: 節點
                 first_line = re.split(r"[。\n]", sec_clean)[0][:72].strip()
-                if len(first_line) < 4 or _NOISY_ISSUE_TITLE_RE.search(first_line) or "列印時間" in first_line:
+                if _is_noisy_note_title(first_line):
                     continue
                 valid_note_stats = [st for st in sec_stats[:12] if _is_valid_canon_statute(st) and not _has_article_mismatch(st, first_line)]
                 nid = "note::" + hashlib.sha1(f"{src_name}:{first_line}".encode("utf-8")).hexdigest()[:10]
@@ -944,6 +989,174 @@ def build_and_fuse_issues_catalog(conn: sqlite3.Connection) -> Dict[str, Any]:
         "covered_statutes": len(covered_statutes),
         "statute_issue_links": len(sim_rows),
     }
+
+
+def repair_and_purify_index_incremental(
+    db_path: Optional[Path] = None,
+    *,
+    audit_out_path: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """
+    零停機增量淨化管線：不需重跑 6,000 秒全庫，直接在本地 `%TEMP%` 暫存副本中完成：
+    1. 修復截斷長法典名（如 `治及感染者權益保障條例` → `人類免疫缺乏病毒傳染防治及感染者權益保障條例`）
+    2. 清除 `issues_catalog` 中個案劇情／講義碎片／編號殘段之 `note::` 雜訊標題
+    3. 清除跨題錯配之 `judgment_issue_labels`（非授益撤銷誤歸授益、贓物罪誤配毒品、報案專線誤配刑法未遂、意定代理跨法域塌縮）
+    4. 重建瘦身版 `issues_fts` / `labeled_judgments_fts`、`DELETE` 模式 + `VACUUM` + 原子替換，並重產 UTF-8 50 篇抽檢表。
+    """
+    t0 = time.perf_counter()
+    target_db = Path(db_path) if db_path else get_statute_issue_db_path()
+    if not target_db.exists():
+        return {"status": "missing_db", "path": str(target_db)}
+
+    stage_db = Path(tempfile.gettempdir()) / f"lawexam_purify_stage_{target_db.stem}.db"
+    if stage_db.exists():
+        stage_db.unlink()
+    shutil.copy2(str(target_db), str(stage_db))
+
+    conn = sqlite3.connect(str(stage_db), timeout=30.0)
+    conn.row_factory = sqlite3.Row
+    stats: Dict[str, Any] = {
+        "repaired_law_names": 0,
+        "deleted_noisy_issues": 0,
+        "deleted_orphan_or_mismatch_labels": 0,
+        "deleted_zero_article": 0,
+    }
+    try:
+        conn.execute("PRAGMA journal_mode = DELETE;")
+        conn.execute("PRAGMA synchronous = NORMAL;")
+
+        # 1) 修復截斷長法典名（issues_catalog / statute_issues_map / judgment_issue_labels / reference_judgments）
+        for tbl_col in (
+            ("statute_issues_map", "canonical_statute", "law_name"),
+            ("judgment_issue_labels", "canonical_statute", "law_name"),
+        ):
+            tbl, c_stat, c_law = tbl_col
+            for bad_p, full_p in _TRUNCATED_LAW_PREFIX_FIXES.items():
+                cur = conn.execute(
+                    f"UPDATE OR IGNORE {tbl} SET {c_law} = ?, {c_stat} = replace({c_stat}, ?, ?) WHERE {c_law} = ? OR {c_stat} LIKE ?",
+                    (full_p, bad_p, full_p, bad_p, f"{bad_p}第%"),
+                )
+                stats["repaired_law_names"] += max(0, cur.rowcount or 0)
+                conn.execute(f"DELETE FROM {tbl} WHERE {c_law} = ? OR {c_stat} LIKE ?", (bad_p, f"{bad_p}第%"))
+
+        for r_id, s_json in conn.execute("SELECT ref_id, related_statutes FROM reference_judgments WHERE related_statutes LIKE '%治及感染%' OR related_statutes LIKE '%第0條%'").fetchall():
+            try:
+                arr = json.loads(s_json or "[]")
+            except Exception:
+                continue
+            fixed = [_repair_truncated_law_name(x) for x in arr if isinstance(x, str) and not x.endswith("第0條")]
+            fixed = list(dict.fromkeys(fixed))
+            if fixed != arr:
+                conn.execute("UPDATE reference_judgments SET related_statutes = ? WHERE ref_id = ?", (json.dumps(fixed, ensure_ascii=False), r_id))
+                stats["repaired_law_names"] += 1
+
+        # 2) 移除 第0條 異常鍵
+        for tbl in ("statute_issues_map", "judgment_issue_labels"):
+            c0 = conn.execute(f"DELETE FROM {tbl} WHERE canonical_statute LIKE '%第0條' OR article_no = '0' OR article_no = ''")
+            stats["deleted_zero_article"] += max(0, c0.rowcount or 0)
+
+        # 3) 清除個案劇情／講義碎片／編號殘段之 note:: 雜訊標題
+        bad_iids: List[str] = []
+        for iid, title, origin in conn.execute("SELECT issue_id, title, origin FROM issues_catalog").fetchall():
+            if (origin == "USER_NOTE" or str(iid).startswith("note::")) and _is_noisy_note_title(str(title or "")):
+                bad_iids.append(str(iid))
+            elif any(k in str(title or "") for k in ("無故撥打警察機關報案專線", "第三百四十九條第二項之贓物罪", "系爭規定反比例原則")):
+                bad_iids.append(str(iid))
+
+        if bad_iids:
+            ph_chunk = 400
+            for i in range(0, len(bad_iids), ph_chunk):
+                chunk = bad_iids[i: i + ph_chunk]
+                ph = ",".join("?" for _ in chunk)
+                conn.execute(f"DELETE FROM issues_catalog WHERE issue_id IN ({ph})", chunk)
+                conn.execute(f"DELETE FROM statute_issues_map WHERE issue_id IN ({ph})", chunk)
+                c_l = conn.execute(f"DELETE FROM judgment_issue_labels WHERE issue_id IN ({ph})", chunk)
+                stats["deleted_orphan_or_mismatch_labels"] += max(0, c_l.rowcount or 0)
+            stats["deleted_noisy_issues"] = len(bad_iids)
+
+        # 4) 單次掃描清除已知跨題錯配與孤兒標籤（非授益撤銷、贓物罪、報案專線、意定代理跨法域塌縮）
+        cm = conn.execute(
+            """
+            DELETE FROM judgment_issue_labels
+            WHERE issue_id NOT IN (SELECT issue_id FROM issues_catalog)
+               OR (issue_id IN (SELECT issue_id FROM issues_catalog WHERE title LIKE '%授益行政處分撤銷%')
+                   AND holding_quote NOT LIKE '%授益%' AND holding_quote NOT LIKE '%撤銷補助%'
+                   AND holding_quote NOT LIKE '%追回補助%' AND holding_quote NOT LIKE '%信賴保護%'
+                   AND holding_quote NOT LIKE '%117%' AND holding_quote NOT LIKE '%119%'
+                   AND holding_quote NOT LIKE '%121%' AND holding_quote NOT LIKE '%127%')
+               OR (issue_id IN (SELECT issue_id FROM issues_catalog WHERE title LIKE '%意定代理%')
+                   AND holding_quote NOT LIKE '%意定代理%' AND holding_quote NOT LIKE '%代理%')
+               OR (issue_id IN (SELECT issue_id FROM issues_catalog WHERE title LIKE '%贓物罪%')
+                   AND holding_quote NOT LIKE '%贓物%' AND holding_quote NOT LIKE '%349%')
+               OR (issue_id IN (SELECT issue_id FROM issues_catalog WHERE title LIKE '%報案專線%')
+                   AND holding_quote NOT LIKE '%報案專線%')
+               OR law_name LIKE '治及%' OR law_name LIKE '染防%' OR law_name LIKE '型及%'
+            """
+        )
+        stats["deleted_orphan_or_mismatch_labels"] += max(0, cm.rowcount or 0)
+
+        # 5) 清理殘缺 law_name in statute_issues_map
+        conn.execute(
+            "DELETE FROM statute_issues_map WHERE law_name LIKE '治及%' OR law_name LIKE '染防%' OR law_name LIKE '型及%'"
+        )
+
+        # 6) 重建 issues_fts（6 欄精確 schema）與精簡 labeled_judgments_fts（10 欄）
+        conn.execute("DELETE FROM issues_fts;")
+        for r in conn.execute("SELECT issue_id, subject, title, summary, note_excerpt, statutes_json FROM issues_catalog").fetchall():
+            blob = f"{r['subject'] or ''} {r['title'] or ''} {r['summary'] or ''} {r['note_excerpt'] or ''} {r['statutes_json'] or ''}"
+            conn.execute(
+                "INSERT INTO issues_fts (issue_id, subject, title, statutes_text, note_excerpt, search_tokens) VALUES (?, ?, ?, ?, ?, ?)",
+                (r["issue_id"], r["subject"] or "", r["title"] or "", r["statutes_json"] or "", r["note_excerpt"] or "", _extract_cjk_search_tokens(blob)),
+            )
+
+        conn.execute("DELETE FROM labeled_judgments_fts;")
+        fts_rows = conn.execute(
+            """
+            SELECT norm_key, case_id, court, case_date, canonical_statute, issue_id, subject, stance_cluster, holding_quote
+            FROM judgment_issue_labels
+            WHERE is_substantive_holding = 1 OR is_reference_worthy = 1 OR authority_score >= 60
+            ORDER BY is_reference_worthy DESC, is_substantive_holding DESC, final_rank_score DESC
+            LIMIT 200000
+            """
+        ).fetchall()
+        conn.executemany(
+            "INSERT INTO labeled_judgments_fts (norm_key, case_id, court, case_date, canonical_statute, issue_id, subject, stance_cluster, holding_quote, search_tokens) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                (
+                    r["norm_key"], r["case_id"], r["court"], r["case_date"],
+                    r["canonical_statute"], r["issue_id"], r["subject"], r["stance_cluster"],
+                    r["holding_quote"], _extract_cjk_search_tokens(f"{r['canonical_statute']} {r['holding_quote'] or ''}"),
+                )
+                for r in fts_rows
+            ],
+        )
+        conn.commit()
+        conn.execute("VACUUM;")
+
+        stats["issues_after"] = conn.execute("SELECT COUNT(*) FROM issues_catalog").fetchone()[0]
+        stats["labels_after"] = conn.execute("SELECT COUNT(*) FROM judgment_issue_labels").fetchone()[0]
+        stats["fts_jud_after"] = conn.execute("SELECT COUNT(*) FROM labeled_judgments_fts").fetchone()[0]
+        out_audit = audit_out_path or (target_db.parent / "label_audit_sample_50.md")
+        generate_audit_sample_report(conn, out_audit, sample_size=50)
+        stats["audit_sample_path"] = str(out_audit)
+    finally:
+        conn.close()
+
+    for ext in ("-wal", "-shm", "-journal"):
+        sc = Path(str(target_db) + ext)
+        if sc.exists():
+            try:
+                sc.unlink()
+            except OSError:
+                pass
+    shutil.copy2(str(stage_db), str(target_db))
+    try:
+        stage_db.unlink()
+    except OSError:
+        pass
+    stats["final_size_MB"] = round(target_db.stat().st_size / (1024 * 1024), 2)
+    stats["elapsed_sec"] = round(time.perf_counter() - t0, 2)
+    return stats
 
 
 def _extract_core_holding_segment(text: str) -> str:
@@ -1295,8 +1508,26 @@ def classify_and_score_corpus(
                 if _has_article_mismatch(st, iss_obj["title"]):
                     continue
                 kw_hits_cand = sum(1 for kw in iss_obj["keywords"][:6] if len(kw) >= 3 and kw not in _STOP_KEYWORDS and kw in match_window)
-                # 個人筆記專屬節點需具備 >=1 個 3 字以上專有詞交集，杜絕高頻法條誤掛冷門筆記
-                if iss_obj["origin"] == "USER_NOTE" and kw_hits_cand == 0:
+                title_s = str(iss_obj["title"] or "")
+                # 防止非授益撤銷案／學校退學／課予義務誤歸「授益行政處分撤銷」
+                if "授益行政處分撤銷" in title_s and not any(k in match_window for k in ("授益", "撤銷補助", "追回補助", "信賴保護", "第117條", "第119條", "第121條", "第127條")):
+                    continue
+                # 防止「贓物罪」與毒品案錯配、「報案專線」與刑法未遂錯配、「意定代理」跨法域誤配
+                if "贓物罪" in title_s and "贓物" not in match_window and "349" not in match_window:
+                    continue
+                if "報案專線" in title_s and "報案專線" not in match_window:
+                    continue
+                if "意定代理" in title_s and "意定代理" not in match_window and "代理" not in match_window:
+                    continue
+                if "強制道歉" in title_s and not any(k in match_window for k in ("道歉", "回復名譽", "不表意", "公開道歉")):
+                    continue
+                if "強制抽血" in title_s and not any(k in match_window for k in ("抽血", "採血", "血液", "酒精", "酒測")):
+                    continue
+                # 寬泛憲法／訴訟法條或個人筆記專屬節點需具備實質專有詞交集
+                is_broad_st = bool(_BROAD_ARTICLE_PREFIX_RE.match(st))
+                if iss_obj["origin"] == "USER_NOTE" and kw_hits_cand < (2 if is_broad_st else 1):
+                    continue
+                if is_broad_st and kw_hits_cand == 0 and iss_obj["origin"] != "CORE":
                     continue
                 origin_adj = (
                     (14.0 if iss_obj["origin"] in ("CORE", "TAXONOMY", "CURATED") else 0.0)

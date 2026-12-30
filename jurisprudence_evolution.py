@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 
 WARNING_BADGE_TEXT = "⚠️ 已有較新統一見解／請核對最新大法庭"
 
-_STANCE_AFFIRM_RE = re.compile(r"(?:肯定說|應予肯定|採肯定|認應|應負|有權處分說|得請求|具證據能力|有理由|成立)")
+_STANCE_AFFIRM_RE = re.compile(r"(?:肯定說|應予肯定|採肯定|認應|應負|有權處分說|(?<!不)得請求|具證據能力|(?<!無)有理由|(?<!不)成立)")
 _STANCE_NEGATE_RE = re.compile(r"(?:否定說|應予否定|採否定|不得請求|無權處分說|不負|無證據能力|違憲|不成立|無理由|駁回)")
 _STANCE_COMPROMISE_RE = re.compile(r"(?:折衷|限縮|例外|視個案|衡平|權衡|區分|原則上[^。]{0,16}惟)")
 _SUPERSEDED_TEXT_RE = re.compile(r"(?:不再援用|變更(?:本院|先前)?(?:見解|解釋|判例)|停止適用|補充解釋|宣告違憲|部分違憲)")
