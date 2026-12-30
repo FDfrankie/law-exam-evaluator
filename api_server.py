@@ -34,7 +34,13 @@ logger = logging.getLogger(__name__)
 WEB_HTML_PATH = BASE_DIR / "web" / "legal_fact_ide.html"
 
 
-def _fetch_statute_bundle(law_name: str, article_no: str) -> Dict[str, Any]:
+def _fetch_statute_bundle(
+    law_name: str,
+    article_no: str,
+    *,
+    max_issues: int = 12,
+    per_issue_limit: int = 100,
+) -> Dict[str, Any]:
     lw = normalize_law_name(law_name)
     ano = normalize_article_no(article_no)
     article_text = ""
@@ -43,7 +49,13 @@ def _fetch_statute_bundle(law_name: str, article_no: str) -> Dict[str, Any]:
         article_text = get_article_content(lw, ano) or ""
     except Exception as exc:
         logger.debug("six_codes get_article_content skipped: %s", exc)
-    fused = get_statute_fused_issues_and_reps(lw, ano, extra_limit=20)
+    fused = get_statute_fused_issues_and_reps(
+        lw,
+        ano,
+        extra_limit=20,
+        max_issues=max_issues,
+        per_issue_limit=per_issue_limit,
+    )
     fused["law_name"] = lw
     fused["article_no"] = ano
     fused["article_text"] = article_text
@@ -57,20 +69,20 @@ def handle_api_analyze(payload: Dict[str, Any]) -> Dict[str, Any]:
     engine = get_fact_issue_engine()
     res = engine.analyze_case(facts, top_k=top_k, subject_filter=subject_filter)
 
-    # 預先為 Top 條文附帶小六法全文與「具參考價值／最早／最新」三代表判決摘要
+    # 預先為 Top 4 核心條文附帶小六法全文與「具參考價值／最早／最新」三代表判決摘要
     statute_bundles: Dict[str, Dict[str, Any]] = {}
     cand_stats: list[str] = list(res.get("statutes") or [])
     for iss in res.get("issues", [])[:6]:
         for st in iss.get("statutes", []):
             if st not in cand_stats:
                 cand_stats.append(st)
-    for st in cand_stats[:8]:
+    for st in cand_stats[:4]:
         norm_l = extract_related_statutes(st, limit=1)
         st_str = norm_l[0] if norm_l else st
         if "第" in st_str and st_str.endswith("條"):
             lw, rest = st_str.split("第", 1)
             ano = rest[:-1]
-            statute_bundles[st_str] = _fetch_statute_bundle(lw, ano)
+            statute_bundles[st_str] = _fetch_statute_bundle(lw, ano, max_issues=5, per_issue_limit=40)
     res["statute_bundles"] = statute_bundles
     return res
 

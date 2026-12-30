@@ -663,6 +663,16 @@ class HybridFactIssueEngine:
                     kconn.close()
         except Exception as _exc:
             logger.debug("legal_kg preload skipped: %s", _exc)
+        try:
+            from six_codes_engine import get_article_content
+            for d in self.docs:
+                for st in d.get("statutes") or []:
+                    if st not in self._verified_statute_cache:
+                        m_st = re.match(r"^(.+?)第([0-9]+(?:-[0-9]+)?)條", str(st))
+                        if m_st:
+                            self._verified_statute_cache[st] = bool(get_article_content(m_st.group(1), m_st.group(2)))
+        except Exception as _exc:
+            logger.debug("statute cache prewarm skipped: %s", _exc)
         self._built = True
 
     # -----------------------------------------------------------------

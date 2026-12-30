@@ -379,6 +379,8 @@ def run_benchmark(top_k: int = 10) -> Dict[str, Any]:
         }
 
     baseline = _eval_mode("Naive Keyword Baseline", use_hybrid=False)
+    engine.ensure_index()
+    engine.analyze_case(GOLD_BAR_CASES[0]["fact"], top_k=top_k)
     hybrid = _eval_mode("4-Layer Hybrid + legal_kg Engine", use_hybrid=True)
 
     # Optional native LLM comparison if GEMINI_API_KEY is available
@@ -436,18 +438,8 @@ if __name__ == "__main__":
     _code_dir = str(Path(__file__).resolve().parent.parent)
     if _code_dir not in sys.path:
         sys.path.insert(0, _code_dir)
-    report_data = run_benchmark(top_k=10)
-    out = write_benchmark_report(report_data)
-    print(json.dumps({k: v for k, v in report_data.items() if k in ("benchmark", "cases_count", "delta_issue_recall_at_k", "delta_statute_recall")}, ensure_ascii=False))
-    print("B:", {k: v for k, v in report_data["baseline"].items() if k != "per_case"})
-    print("H:", {k: v for k, v in report_data["hybrid"].items() if k != "per_case"})
-    print("WROTE:", out)
-
-
-if __name__ == "__main__":
-    import sys
-    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     report = run_benchmark(top_k=10)
+    out = write_benchmark_report(report)
     b, h = report["baseline"], report["hybrid"]
     print(f"=== {report['benchmark']} ({h['cases_count']} Gold Bar Exam Cases) ===")
     print(f"{'Metric':<28} {'Naive Baseline':>16} {'P37 Hybrid Engine':>20} {'Delta':>10}")
@@ -457,3 +449,4 @@ if __name__ == "__main__":
     print(f"{'Statute Recall (%)':<28} {b['statute_recall']:>15.2f}% {h['statute_recall']:>19.2f}% {report['delta_statute_recall']:>+9.2f}%")
     print(f"{'Citation Groundedness (%)':<28} {b['citation_groundedness']:>15.2f}% {h['citation_groundedness']:>19.2f}%")
     print(f"{'P50 / P95 Latency (ms)':<28} {b['p50_latency_ms']:>6.2f}/{b['p95_latency_ms']:<8.2f} {h['p50_latency_ms']:>9.2f}/{h['p95_latency_ms']:<9.2f}")
+    print("WROTE:", out)

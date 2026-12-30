@@ -324,9 +324,15 @@ def build_grpo_dataset_from_local_dbs(
                 for row in conn.execute(
                     """
                     SELECT l.norm_key, l.case_id, l.canonical_statute, l.holding_quote, l.subject, c.title AS issue_title
-                    FROM judgment_issue_labels l
+                    FROM (
+                        SELECT norm_key, case_id, canonical_statute, issue_id, holding_quote, subject, is_reference_worthy, is_substantive_holding, final_rank_score
+                        FROM judgment_issue_labels
+                        WHERE is_reference_worthy = 1 AND authority_score >= 80
+                        ORDER BY final_rank_score DESC
+                        LIMIT 4000
+                    ) l
                     LEFT JOIN issues_catalog c ON l.issue_id = c.issue_id
-                    WHERE l.is_substantive_holding = 1 AND l.authority_score >= 80 AND length(l.holding_quote) >= 35
+                    WHERE l.is_substantive_holding = 1 AND length(l.holding_quote) >= 35
                     GROUP BY l.norm_key
                     ORDER BY l.is_reference_worthy DESC, l.final_rank_score DESC
                     LIMIT ?

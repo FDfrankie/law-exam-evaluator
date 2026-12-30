@@ -60,6 +60,11 @@ BASE_DIR = Path(__file__).resolve().parent
 _SECTION_SPLIT_RE = re.compile(r"(?:^|\n)\s*(?:#{1,4}\s*|[一二三四五六七八九十]+、|（[一二三四五六七八九十]+）|【[^】]{2,32}】|\d+[.)]\s+)")
 _SYMBOL_ART_RE = re.compile(r"§\s*(\d{1,4})(?:\s*[-之]\s*(\d{1,2}))?")
 _GENERIC_ART_RE = re.compile(r"(?<![條法字第\d])第\s*([0-9一二三四五六七八九十百千〇零]+)\s*條(?:\s*之\s*([0-9一二三四五六七八九十]+))?")
+_FAST_LAW_SPLIT_RE = re.compile(r"([\u4e00-\u9fffA-Za-z]{2,20}?)第([0-9]+(?:-[0-9]+)?)條")
+_ISSUE_BOILERPLATE_RE = re.compile(
+    r"【(?:案件)?爭執主題】：|涉及主管機關法定構成要件、權利義務歸屬與法條涵攝折衝。?|本案核心在於事實涵攝、法律效果判定及實務見解適用。?"
+)
+_NOISY_ISSUE_TITLE_RE = re.compile(r"^(?:---|==|\d{1,3}\s+[A-Za-z]|什麼都不做|第\s*\d+\s*頁)")
 
 _SUBJECT_DEFAULT_LAW = {
     "民總": "民法",
@@ -721,13 +726,27 @@ def _detect_stance_cluster(holding_seg: str, court: str = "", auth_score: float 
 
 
 def _extract_doctrinal_quote(core_seg: str, official_holding: str = "") -> str:
-    """產生 60~140 字精華裁判要旨／金句（優先採用官方裁判要旨）。"""
-    if official_holding and len(official_holding.strip()) >= 25:
-        q = re.sub(r"\s+", " ", official_holding).strip()
-        return q[:140]
-    cleaned = re.sub(r"\s+", " ", str(core_seg or "")).strip()
+    """產生 60~140 字精華裁判要旨／金句（優先採用官方裁判要旨並去重程序套語）。"""
+    def _dedup_sentences(txt: str) -> str:
+        parts = [p.strip() for p in re.split(r"(?<=[。！？])", txt) if p.strip()]
+        seen_p: Set[str] = set()
+        out_p: List[str] = []
+        for p in parts:
+            if p not in seen_p:
+                seen_p.add(p)
+                out_p.append(p)
+        return " ".join(out_p).strip()
+
+    oh = re.sub(r"\s+", " ", str(official_holding or "")).strip()
+    oh = _dedup_sentences(oh)
+    is_oh_trivial = (not oh) or len(oh) < 25 or (
+        ("不受理" in oh or "駁回" in oh) and len(oh) <= 45 and "按" not in oh and "惟" not in oh
+    )
+    if oh and not is_oh_trivial:
+        return oh[:140]
+    cleaned = _dedup_sentences(re.sub(r"\s+", " ", str(core_seg or "")).strip())
     if not cleaned:
-        return ""
+        return oh[:120]
     # 優先擷取「按……」「惟……」法理段
     m = re.search(r"((?:次?按|惟|查|蓋|要之)[^。]{25,135}。)", cleaned)
     if m:
@@ -735,7 +754,7 @@ def _extract_doctrinal_quote(core_seg: str, official_holding: str = "") -> str:
     sents = [x.strip() for x in cleaned.split("。") if len(x.strip()) >= 20]
     if sents:
         return (sents[0] + "。")[:140]
-    return cleaned[:120]
+    return (oh or cleaned)[:120]
 
 
 def _compute_authority_score(court: str, level: str = "", category: str = "", is_ref_worthy: int = 0) -> float:
@@ -780,24 +799,31 @@ def _load_inverted_issue_index(conn: sqlite3.Connection) -> Tuple[Dict[str, Dict
     issues: Dict[str, Dict[str, Any]] = {}
     stat_to_iids: Dict[str, List[str]] = defaultdict(list)
     kw_to_iids: Dict[str, List[str]] = defaultdict(list)
-    for r in conn.execute("SELECT issue_id, subject, title, statutes_json, keywords_json, weight, has_user_note FROM issues_catalog").fetchall():
+    for r in conn.execute("SELECT issue_id, subject, title, statutes_json, keywords_json, weight, has_user_note, origin FROM issues_catalog").fetchall():
         iid = str(r["issue_id"])
+        title = str(r["title"] or "").strip()
+        if _NOISY_ISSUE_TITLE_RE.match(title):
+            continue
         stats = json.loads(r["statutes_json"] or "[]")
         kws = json.loads(r["keywords_json"] or "[]")
+        origin = str(r["origin"] or "CORE")
         issues[iid] = {
             "issue_id": iid,
             "subject": str(r["subject"] or ""),
-            "title": str(r["title"] or ""),
+            "title": title,
             "statutes": stats,
             "keywords": kws,
             "weight": float(r["weight"] or 1.0),
             "has_user_note": int(r["has_user_note"] or 0),
+            "origin": origin,
         }
         for kw in kws:
             if len(kw) >= 2:
                 kw_to_iids[kw].append(iid)
-    for r in conn.execute("SELECT canonical_statute, issue_id FROM statute_issues_map").fetchall():
-        stat_to_iids[str(r[0])].append(str(r[1]))
+    for r in conn.execute("SELECT canonical_statute, issue_id FROM statute_issues_map ORDER BY has_user_note DESC, relevance DESC").fetchall():
+        iid = str(r[1])
+        if iid in issues:
+            stat_to_iids[str(r[0])].append(iid)
     kw_to_iids = {k: v for k, v in kw_to_iids.items() if len(v) <= 80}
     return issues, stat_to_iids, kw_to_iids
 
@@ -839,6 +865,12 @@ def classify_and_score_corpus(
         conn = open_issue_index_db(stage_db)
         init_statute_issue_index_schema(conn)
 
+    if not resume:
+        conn.execute("DELETE FROM judgment_issue_labels")
+        conn.execute("DELETE FROM labeled_judgments_fts")
+        conn.execute("DELETE FROM label_sync_checkpoints")
+        conn.commit()
+
     issues, stat_to_iids, kw_to_iids = _load_inverted_issue_index(conn)
     if not issues:
         build_and_fuse_issues_catalog(conn)
@@ -852,7 +884,6 @@ def classify_and_score_corpus(
         cit_boost[nk] += 8 if rinfo.get("authority_tier", 90) >= 95 else 5
 
     label_batch: List[Tuple[Any, ...]] = []
-    fts_batch: List[Tuple[Any, ...]] = []
     seen_unique_keys: Set[Tuple[str, str, str]] = set()
     if resume:
         # 既有已標註鍵，避免重覆寫入
@@ -861,15 +892,58 @@ def classify_and_score_corpus(
 
     total_judgments_scanned = 0
     total_labels_written = 0
+    _date_cache: Dict[str, str] = {}
+    _law_cache: Dict[str, str] = {}
+    _court_family_cache: Dict[str, str] = {}
+    _chunk_seen_nks: Set[str] = set()
 
-    def _flush_batches(defer_fts: bool = False) -> int:
-        nonlocal label_batch, fts_batch, total_labels_written
+    def _fast_iso_date(raw_dt: str) -> str:
+        cached = _date_cache.get(raw_dt)
+        if cached is not None:
+            return cached
+        val = roc_to_iso_date(raw_dt)
+        if len(_date_cache) < 20000:
+            _date_cache[raw_dt] = val
+        return val
+
+    def _fast_norm_law(lw: str) -> str:
+        cached = _law_cache.get(lw)
+        if cached is not None:
+            return cached
+        val = normalize_law_name(lw)
+        if len(_law_cache) < 5000:
+            _law_cache[lw] = val
+        return val
+
+    def _fast_laws(laws_raw: str, clean_hint: str, core_seg: str, ref_stats: List[str]) -> List[str]:
+        out: List[str] = list(ref_stats)
+        seen_s: Set[str] = set(ref_stats)
+        if laws_raw and "第" in laws_raw:
+            for lw_raw, art_no in _FAST_LAW_SPLIT_RE.findall(laws_raw):
+                lw_clean = lw_raw.lstrip("、，,;； \t\r\n")
+                if not lw_clean:
+                    continue
+                canon = f"{_fast_norm_law(lw_clean)}第{art_no}條"
+                if canon not in seen_s:
+                    seen_s.add(canon)
+                    out.append(canon)
+                    if len(out) >= 12:
+                        return out
+        if not out and ("第" in clean_hint or "第" in core_seg[:500]):
+            for canon in extract_related_statutes(f"{laws_raw} {clean_hint} {core_seg[:500]}", limit=12):
+                if canon not in seen_s:
+                    seen_s.add(canon)
+                    out.append(canon)
+        return out[:12]
+
+    def _flush_batches(to_tmp_1m: bool = False) -> int:
+        nonlocal label_batch, total_labels_written
         if not label_batch:
             return 0
-        if defer_fts:
+        if to_tmp_1m:
             conn.executemany(
                 """
-                INSERT OR IGNORE INTO judgment_issue_labels (
+                INSERT INTO _tmp_1m_labels (
                     jid, norm_key, case_id, court, case_date, law_name, article_no,
                     canonical_statute, issue_id, authority_score, holding_score,
                     is_substantive_holding, is_reference_worthy, citation_count,
@@ -898,16 +972,10 @@ def classify_and_score_corpus(
                 """,
                 label_batch,
             )
-            if fts_batch:
-                conn.executemany(
-                    "INSERT INTO labeled_judgments_fts (norm_key, case_id, court, case_date, canonical_statute, issue_id, subject, stance_cluster, holding_quote, search_tokens) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    fts_batch,
-                )
         conn.commit()
         n = len(label_batch)
         total_labels_written += n
         label_batch.clear()
-        fts_batch.clear()
         return n
 
     def _score_and_enqueue(
@@ -929,31 +997,60 @@ def classify_and_score_corpus(
         nonlocal total_judgments_scanned
         total_judgments_scanned += 1
         nk = norm_key_override or normalize_case_key(case_id or jid, court_hint=court)
+        if skip_fts_row and nk in _chunk_seen_nks and nk not in ref_map:
+            return
         ref_info = ref_map.get(nk)
         is_ref = 1 if ref_info else 0
         official_hold = str(ref_info.get("official_holding") or "") if ref_info else ""
         ref_stats = list(ref_info.get("related_statutes") or []) if ref_info else []
 
-        iso_date = roc_to_iso_date(case_date_raw)
-        core_seg = _extract_core_holding_segment((official_hold + "\n" + holding_raw).strip())
-        if len(core_seg) < 15 and not ref_stats and not laws_raw and not issue_hint:
+        clean_hint = _ISSUE_BOILERPLATE_RE.sub("", issue_hint).strip() if issue_hint else ""
+        if not official_hold and not laws_raw and len(holding_raw) < 40 and len(clean_hint) < 6 and not ref_stats:
             return
 
-        # 結合法條引用（正規化）
-        laws_txt = f"{laws_raw} {issue_hint} {core_seg[:1200]}"
-        statutes = list(dict.fromkeys(ref_stats + extract_related_statutes(laws_txt, limit=12)))
+        iso_date = _fast_iso_date(case_date_raw)
+        raw_combo = f"{official_hold}\n{holding_raw}" if official_hold else holding_raw
+        core_seg = _extract_core_holding_segment(raw_combo)
+        if len(core_seg) < 15 and not ref_stats and not laws_raw and not clean_hint:
+            return
 
-        # 選取 Top 候選爭點
+        auth_score = _compute_authority_score(court, level=level, category=category, is_ref_worthy=is_ref)
+        if ref_info:
+            auth_score = max(auth_score, float(ref_info.get("authority_tier", 90)))
+
+        # 結合結構化法條快速正規化（微秒級）與備援正則
+        statutes = _fast_laws(laws_raw, clean_hint, core_seg, ref_stats)
+
+        # 選取 Top 候選爭點：同時結合「法條命中」與「關鍵詞語意重疊」及來源可信度，避免單純按法條位置錯配跨科筆記
         cand_scores: Dict[str, Tuple[float, str]] = {}
+        match_window = f"{clean_hint} {core_seg[:700]}"
         for st in statutes:
+            iids = stat_to_iids.get(st)
+            if not iids:
+                continue
             in_core = (st in core_seg) or (st in official_hold)
-            for iid in stat_to_iids.get(st, [])[:6]:
+            base_st = 32.0 if in_core else 18.0
+            st_law = st.split("第")[0]
+            for iid in iids[:10]:
+                iss_obj = issues.get(iid)
+                if not iss_obj:
+                    continue
+                kw_hits_cand = sum(1 for kw in iss_obj["keywords"][:5] if kw in match_window)
+                # 個人筆記專屬節點需具備關鍵詞交集，避免高頻憲法/訴訟法條誤掛冷門筆記；CORE 爭點給予精準加權
+                origin_adj = (
+                    (14.0 if iss_obj["origin"] in ("CORE", "TAXONOMY", "CURATED") else 0.0)
+                    + (16.0 * kw_hits_cand)
+                    - (26.0 if (iss_obj["origin"] == "USER_NOTE" and kw_hits_cand == 0) else 0.0)
+                )
+                if st_law == "中華民國憲法" and any(k in iss_obj["title"] for k in ("刑法 第", "民法 第", "強制抽血")):
+                    origin_adj -= 30.0
                 prev_s, _ = cand_scores.get(iid, (0.0, st))
-                cand_scores[iid] = (prev_s + (35.0 if in_core else 20.0), st)
+                cand_scores[iid] = (prev_s + base_st + origin_adj, st)
 
-        # 僅在法條倒排候選不足 2 個時補掃 2/3 字視窗，兼顧召回率與百萬級高吞吐量
-        if len(cand_scores) < 2:
-            search_txt = f"{issue_hint} {core_seg[:360]}"
+        # 僅在候選不足且（高審級或尚未命中任何法條爭點）時補掃 2/3 字視窗，大幅提升百萬級吞吐量
+        need_kw_fallback = (len(cand_scores) < 2 and auth_score >= 60.0) or (len(cand_scores) == 0 and len(statutes) <= 2)
+        if need_kw_fallback and (len(clean_hint) >= 4 or len(core_seg) >= 45):
+            search_txt = f"{clean_hint} {core_seg[:280]}"
             seen_toks: Set[str] = set()
             for chunk in re.findall(r"[\u4e00-\u9fff]{2,16}", search_txt):
                 c_len = len(chunk)
@@ -967,20 +1064,28 @@ def classify_and_score_corpus(
                         seen_toks.add(tok)
                         iids = kw_to_iids.get(tok)
                         if iids:
+                            sc_add = 16.0 if sz >= 3 else 11.0
                             for iid in iids[:3]:
                                 prev_s, prev_st = cand_scores.get(iid, (0.0, ""))
-                                cand_scores[iid] = (prev_s + (16.0 if sz >= 3 else 11.0), prev_st)
+                                cand_scores[iid] = (prev_s + sc_add, prev_st)
 
         if not cand_scores:
             return
 
-        top_cap = 2 if source_db == "1m_index" else 4
+        if skip_fts_row:
+            _chunk_seen_nks.add(nk)
+            if len(_chunk_seen_nks) > 150000:
+                _chunk_seen_nks.clear()
+
+        top_cap = (1 if auth_score < 60.0 else 2) if source_db == "1m_index" else 4
         top_cands = sorted(cand_scores.items(), key=lambda x: x[1][0], reverse=True)[:top_cap]
-        auth_score = _compute_authority_score(court, level=level, category=category, is_ref_worthy=is_ref)
-        if ref_info:
-            auth_score = max(auth_score, float(ref_info.get("authority_tier", 90)))
         stance = _detect_stance_cluster(core_seg, court=court, auth_score=auth_score)
         quote = _extract_doctrinal_quote(core_seg, official_holding=official_hold)
+        is_proc_dismiss = (
+            ("憲裁字" in case_id or "不受理" in quote or len(quote) <= 24)
+            and ("本件不受理" in quote or "聲請不受理" in quote or "上訴駁回" in quote)
+            and "按" not in quote
+        )
         cit_cnt = cit_boost.get(nk, 0) + (2 if history_raw and len(history_raw) > 5 else 0)
 
         for iid, (raw_match, matched_stat) in top_cands:
@@ -988,8 +1093,10 @@ def classify_and_score_corpus(
             if not iss:
                 continue
             kw_hits = sum(1 for kw in iss["keywords"][:8] if kw in core_seg)
-            holding_sc = min(100.0, raw_match + kw_hits * 15.0 + (20.0 if official_hold else 0.0))
-            is_substantive = 1 if (holding_sc >= 45.0 or official_hold or kw_hits >= 2) else 0
+            holding_sc = min(100.0, max(10.0, raw_match) + kw_hits * 15.0 + (20.0 if (official_hold and not is_proc_dismiss) else 0.0))
+            if is_proc_dismiss:
+                holding_sc = min(holding_sc, 32.0)
+            is_substantive = 0 if is_proc_dismiss else (1 if (holding_sc >= 45.0 or (official_hold and not is_proc_dismiss) or kw_hits >= 2) else 0)
             canon_st = matched_stat or (iss["statutes"][0] if iss["statutes"] else (statutes[0] if statutes else "綜合爭點"))
             sp = _split_statute_pair(canon_st)
             lw, art = (sp[0], sp[1]) if sp else ("", "")
@@ -1031,12 +1138,9 @@ def classify_and_score_corpus(
                     source_db,
                 )
             )
-            if not skip_fts_row:
-                fts_tok = _extract_cjk_search_tokens(f"{case_id} {canon_st} {iss['title']} {stance} {quote[:70]}", max_tokens=56)
-                fts_batch.append((nk, case_id, court, iso_date, canon_st, iid, subj, stance, quote, fts_tok))
 
         if len(label_batch) >= 50000:
-            _flush_batches(defer_fts=skip_fts_row)
+            _flush_batches(to_tmp_1m=skip_fts_row)
 
     # 來源 0：官方 reference_judgments 直接確保 100% 入標（含本機尚缺的最新版）
     for nk, rinfo in ref_map.items():
@@ -1123,10 +1227,10 @@ def classify_and_score_corpus(
     _flush_batches()
     logger.info("[exam_core] done | scanned=%d labels=%d", total_judgments_scanned, total_labels_written)
 
-    # 來源 3：judicial_1m_index.db (`judgments_meta` 流式 rowid 分塊，暫時卸載二級索引 + 延後 FTS5 提速 15 倍)
+    # 來源 3：judicial_1m_index.db (`judgments_meta` 流式 rowid 分塊，無索引寫入暫存表 + 批次合併 + 延後建置索引與 FTS5)
     db_1m = Path(JUDICIAL_1M_DIR) / "judicial_1m_index.db"
     if include_1m_db and db_1m.exists():
-        # 清空大 Python 集合釋放記憶體，交由 SQLite UNIQUE + INSERT OR IGNORE 處理
+        # 清空大 Python 集合釋放記憶體；改用無索引暫存表 _tmp_1m_labels 消除寫入時 B-tree 碰撞
         seen_unique_keys.clear()
         conn.executescript(
             """
@@ -1134,6 +1238,14 @@ def classify_and_score_corpus(
             DROP INDEX IF EXISTS idx_jil_issue_stance_date;
             DROP INDEX IF EXISTS idx_jil_norm_key;
             DROP INDEX IF EXISTS idx_jil_ref_auth;
+            CREATE TEMP TABLE IF NOT EXISTS _tmp_1m_labels (
+                jid TEXT, norm_key TEXT, case_id TEXT, court TEXT, case_date TEXT,
+                law_name TEXT, article_no TEXT, canonical_statute TEXT, issue_id TEXT,
+                authority_score REAL, holding_score REAL, is_substantive_holding INTEGER,
+                is_reference_worthy INTEGER, citation_count INTEGER, final_rank_score REAL,
+                stance_cluster TEXT, holding_quote TEXT, subject TEXT, source_db TEXT
+            );
+            DELETE FROM _tmp_1m_labels;
             """
         )
         ck_row = conn.execute(
@@ -1141,31 +1253,37 @@ def classify_and_score_corpus(
         ).fetchone()
         start_rowid = int(ck_row[0]) if (resume and ck_row and ck_row[1] != "done") else 0
         mc = sqlite3.connect(str(db_1m), timeout=30.0)
+        mc.execute("PRAGMA cache_size = -131072;")
         try:
             max_rowid = mc.execute("SELECT COALESCE(MAX(rowid), 0) FROM judgments_meta").fetchone()[0]
             processed_1m = 0
             cur_rid = start_rowid
-            step_size = max(chunk_size, 100000)
+            step_size = max(chunk_size, 200000)
             while cur_rid < max_rowid:
                 if max_1m_rows is not None and processed_1m >= max_1m_rows:
                     break
                 end_rid = cur_rid + step_size
                 rows_chunk = mc.execute(
                     """
-                    SELECT rowid, case_id, jid, court, level, case_type, jud_year, jud_word, jud_no, date, title, laws_cited, issue, holding_preview, history_cases
+                    SELECT rowid, case_id, jid, court, level, case_type, jud_year, jud_word, jud_no, date, title, laws_cited, issue, substr(holding_preview, 1, 900)
                     FROM judgments_meta
                     WHERE rowid > ? AND rowid <= ?
                     """,
                     (cur_rid, end_rid),
                 ).fetchall()
-                for _rid, cid, jid, court, lvl, ctype, jyr, jwd, jno, dt, title, laws, iss_h, hold, h_cases in rows_chunk:
+                for _rid, cid, jid, court, lvl, ctype, jyr, jwd, jno, dt, title, laws, iss_h, hold in rows_chunk:
                     processed_1m += 1
                     c_str = str(court or "")
                     fast_nk = ""
                     if jwd == "釋字" and jno:
                         fast_nk = f"釋字::{jno}"
                     elif jyr and jwd and jno:
-                        fast_nk = f"{canonical_court_family(c_str)}:{jyr}:{jwd}:{jno}"
+                        cf = _court_family_cache.get(c_str)
+                        if cf is None:
+                            cf = canonical_court_family(c_str)
+                            if len(_court_family_cache) < 200:
+                                _court_family_cache[c_str] = cf
+                        fast_nk = f"{cf}:{jyr}:{jwd}:{jno}"
                     _score_and_enqueue(
                         jid=str(jid or cid),
                         case_id=str(cid),
@@ -1174,16 +1292,16 @@ def classify_and_score_corpus(
                         level=str(lvl or ""),
                         category=str(ctype or ""),
                         laws_raw=str(laws or ""),
-                        issue_hint=f"{title or ''} {iss_h or ''}",
+                        issue_hint=f"{title or ''} {iss_h or ''}" if (title or iss_h) else "",
                         holding_raw=str(hold or ""),
                         source_db="1m_index",
-                        history_raw=str(h_cases or ""),
+                        history_raw="",
                         norm_key_override=fast_nk,
                         skip_fts_row=True,
                     )
                     if max_1m_rows is not None and processed_1m >= max_1m_rows:
                         break
-                _flush_batches(defer_fts=True)
+                _flush_batches(to_tmp_1m=True)
                 cur_rid = end_rid
                 status_now = "done" if cur_rid >= max_rowid else "in_progress"
                 logger.info(
@@ -1211,8 +1329,26 @@ def classify_and_score_corpus(
         finally:
             mc.close()
 
-        # 批次重建全部 4 組檢索 B-tree 索引，並將 1m_index 唯一代表裁判補入 FTS5
-        logger.info("[1m_index] rebuilding secondary indexes & compact FTS5...")
+        # 批次由無索引暫存表去重合併回主表，並重建全部 4 組 B-tree 索引
+        logger.info("[1m_index] merging _tmp_1m_labels & rebuilding secondary indexes...")
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO judgment_issue_labels (
+                jid, norm_key, case_id, court, case_date, law_name, article_no,
+                canonical_statute, issue_id, authority_score, holding_score,
+                is_substantive_holding, is_reference_worthy, citation_count,
+                final_rank_score, stance_cluster, holding_quote, subject, source_db
+            )
+            SELECT
+                jid, norm_key, case_id, court, case_date, law_name, article_no,
+                canonical_statute, issue_id, authority_score, holding_score,
+                is_substantive_holding, is_reference_worthy, citation_count,
+                final_rank_score, stance_cluster, holding_quote, subject, source_db
+            FROM _tmp_1m_labels
+            """
+        )
+        conn.execute("DROP TABLE IF EXISTS _tmp_1m_labels;")
+        conn.commit()
         conn.executescript(
             """
             CREATE INDEX IF NOT EXISTS idx_jil_stat_rank ON judgment_issue_labels(canonical_statute, issue_id, final_rank_score DESC);
@@ -1221,33 +1357,49 @@ def classify_and_score_corpus(
             CREATE INDEX IF NOT EXISTS idx_jil_ref_auth ON judgment_issue_labels(is_reference_worthy DESC, authority_score DESC, final_rank_score DESC);
             """
         )
-        # 補齊 1m_index 中具代表性及不同判決之 FTS5 索引（每案一筆，上限 250,000 筆最高權威/實質判旨以兼顧毫秒檢索與檔案體積）
-        fts_1m_rows = conn.execute(
-            """
-            SELECT norm_key, case_id, court, case_date, canonical_statute, issue_id, subject, stance_cluster, holding_quote
-            FROM judgment_issue_labels
-            WHERE source_db = '1m_index'
-            GROUP BY norm_key
-            ORDER BY is_reference_worthy DESC, authority_score DESC, final_rank_score DESC
-            LIMIT 250000
-            """
-        ).fetchall()
-        fts_fill = [
-            (
-                r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8],
-                _extract_cjk_search_tokens(f"{r[1]} {r[4]} {r[7]} {r[8][:45]}", max_tokens=36),
-            )
-            for r in fts_1m_rows
-        ]
-        for fi in range(0, len(fts_fill), 25000):
-            conn.executemany(
-                "INSERT INTO labeled_judgments_fts (norm_key, case_id, court, case_date, canonical_statute, issue_id, subject, stance_cluster, holding_quote, search_tokens) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                fts_fill[fi: fi + 25000],
-            )
-            conn.commit()
-        logger.info("[1m_index] FTS5 indexed %d unique high-signal judgments.", len(fts_fill))
 
     _flush_batches()
+
+    # 統一批次建置雙向裁判 FTS5 索引（全納權威庫／核心精華庫 + Top 250,000 1M 高訊號唯一裁判）
+    logger.info("[FTS5] building labeled_judgments_fts index...")
+    conn.execute("DELETE FROM labeled_judgments_fts;")
+    fts_rows_src = conn.execute(
+        """
+        SELECT norm_key, case_id, court, case_date, canonical_statute, issue_id, subject, stance_cluster, holding_quote
+        FROM judgment_issue_labels
+        WHERE source_db != '1m_index'
+        """
+    ).fetchall()
+    fts_rows_1m = conn.execute(
+        """
+        SELECT norm_key, case_id, court, case_date, canonical_statute, issue_id, subject, stance_cluster, holding_quote
+        FROM judgment_issue_labels
+        WHERE source_db = '1m_index'
+        GROUP BY norm_key
+        ORDER BY is_reference_worthy DESC, authority_score DESC, final_rank_score DESC
+        LIMIT 250000
+        """
+    ).fetchall()
+    seen_fts_keys: Set[Tuple[str, str, str]] = set()
+    fts_fill: List[Tuple[Any, ...]] = []
+    for r in list(fts_rows_src) + list(fts_rows_1m):
+        fk = (str(r[0]), str(r[4]), str(r[5]))
+        if fk in seen_fts_keys:
+            continue
+        seen_fts_keys.add(fk)
+        fts_fill.append(
+            (
+                r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8],
+                _extract_cjk_search_tokens(f"{r[1]} {r[4]} {r[7]} {r[8][:45]}", max_tokens=40),
+            )
+        )
+    for fi in range(0, len(fts_fill), 25000):
+        conn.executemany(
+            "INSERT INTO labeled_judgments_fts (norm_key, case_id, court, case_date, canonical_statute, issue_id, subject, stance_cluster, holding_quote, search_tokens) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            fts_fill[fi: fi + 25000],
+        )
+        conn.commit()
+    logger.info("[FTS5] indexed %d unique high-signal judgments.", len(fts_fill))
 
     llm_checked = 0
     if llm_verify:
@@ -1351,18 +1503,54 @@ def verify_top_labels_with_llm(conn: sqlite3.Connection, max_items: int = 25) ->
 
 def generate_audit_sample_report(conn: sqlite3.Connection, out_path: Path, sample_size: int = 50) -> Path:
     """產出隨機 50 篇分層抽檢報告（涵蓋憲法／具參考價值／最高院／高院／地院）。"""
-    rows = conn.execute(
-        """
-        SELECT l.case_id, l.court, l.case_date, l.canonical_statute, c.title AS issue_title,
-               l.authority_score, l.holding_score, l.final_rank_score, l.is_reference_worthy,
-               l.is_substantive_holding, l.stance_cluster, l.holding_quote, l.source_db
-        FROM judgment_issue_labels l
-        LEFT JOIN issues_catalog c ON l.issue_id = c.issue_id
-        ORDER BY (l.is_reference_worthy * 100 + l.authority_score) DESC
-        LIMIT 2500
-        """
-    ).fetchall()
-    picked = random.sample(rows, min(sample_size, len(rows))) if len(rows) > sample_size else list(rows)
+    tier_queries = [
+        ("l.is_substantive_holding = 1 AND l.authority_score >= 95", 15),
+        ("l.is_substantive_holding = 1 AND l.is_reference_worthy = 1 AND l.authority_score < 95", 15),
+        ("l.is_substantive_holding = 1 AND l.authority_score >= 80 AND l.authority_score < 90", 10),
+        ("l.is_substantive_holding = 1 AND l.authority_score >= 60 AND l.authority_score < 80", 5),
+        ("l.authority_score < 60", 5),
+    ]
+    picked: List[Any] = []
+    seen_audit_keys: Set[Tuple[str, str]] = set()
+    for where_sql, quota in tier_queries:
+        pool = conn.execute(
+            f"""
+            SELECT l.case_id, l.court, l.case_date, l.canonical_statute, c.title AS issue_title,
+                   l.authority_score, l.holding_score, l.final_rank_score, l.is_reference_worthy,
+                   l.is_substantive_holding, l.stance_cluster, l.holding_quote, l.source_db
+            FROM judgment_issue_labels l
+            LEFT JOIN issues_catalog c ON l.issue_id = c.issue_id
+            WHERE {where_sql}
+            ORDER BY l.final_rank_score DESC
+            LIMIT 800
+            """
+        ).fetchall()
+        chosen = random.sample(pool, min(quota, len(pool))) if len(pool) > quota else list(pool)
+        for row in chosen:
+            k = (str(row["case_id"]), str(row["canonical_statute"]))
+            if k not in seen_audit_keys:
+                seen_audit_keys.add(k)
+                picked.append(row)
+    if len(picked) < sample_size:
+        fallback_pool = conn.execute(
+            """
+            SELECT l.case_id, l.court, l.case_date, l.canonical_statute, c.title AS issue_title,
+                   l.authority_score, l.holding_score, l.final_rank_score, l.is_reference_worthy,
+                   l.is_substantive_holding, l.stance_cluster, l.holding_quote, l.source_db
+            FROM judgment_issue_labels l
+            LEFT JOIN issues_catalog c ON l.issue_id = c.issue_id
+            ORDER BY l.is_substantive_holding DESC, l.final_rank_score DESC
+            LIMIT 1000
+            """
+        ).fetchall()
+        for row in random.sample(fallback_pool, min(len(fallback_pool), sample_size * 2)):
+            k = (str(row["case_id"]), str(row["canonical_statute"]))
+            if k not in seen_audit_keys:
+                seen_audit_keys.add(k)
+                picked.append(row)
+                if len(picked) >= sample_size:
+                    break
+    picked = picked[:sample_size]
     lines = [
         "# 裁判自動分類打分抽檢表 (Random 50 Audit Sample)",
         "",
@@ -1458,6 +1646,8 @@ def get_statute_fused_issues_and_reps(
     only_reference_worthy: bool = False,
     search_kw: str = "",
     extra_limit: int = 30,
+    max_issues: int = 15,
+    per_issue_limit: int = 120,
 ) -> Dict[str, Any]:
     """取得特定六法條文下的所有融合筆記爭點與各立場之「具參考價值／最早／最新」代表判決。"""
     p = Path(db_path) if db_path else get_statute_issue_db_path()
@@ -1490,23 +1680,25 @@ def get_statute_fused_issues_and_reps(
         out_issues: List[Dict[str, Any]] = []
         total_juds = 0
 
-        for ir in issue_rows:
+        for ir in issue_rows[:max(1, int(max_issues))]:
             iid = str(ir["issue_id"])
             if kw_low:
                 blob = f"{ir['title']} {ir['summary']} {ir['note_excerpt']}".lower()
                 if kw_low not in blob:
                     continue
+            # 強制帶入 canonical_statute 以命中複合覆蓋索引 idx_jil_stat_rank(canonical_statute, issue_id, final_rank_score DESC)
             j_sql = """
                 SELECT norm_key, case_id, court, case_date, authority_score, holding_score,
                        is_substantive_holding, is_reference_worthy, citation_count,
                        final_rank_score, stance_cluster, holding_quote, source_db
                 FROM judgment_issue_labels
-                WHERE issue_id = ?
+                WHERE canonical_statute = ? AND issue_id = ?
             """
-            j_params: List[Any] = [iid]
+            j_params: List[Any] = [canon, iid]
             if only_reference_worthy:
                 j_sql += " AND is_reference_worthy = 1"
-            j_sql += " ORDER BY final_rank_score DESC LIMIT 250"
+            j_sql += " ORDER BY final_rank_score DESC LIMIT ?"
+            j_params.append(max(20, int(per_issue_limit)))
             j_rows = [dict(x) for x in conn.execute(j_sql, j_params).fetchall()]
             if only_reference_worthy and not j_rows:
                 continue
@@ -1590,9 +1782,15 @@ def search_fused_issues_and_judgments(
         if fts_expr:
             j_sql = """
                 SELECT l.*
-                FROM labeled_judgments_fts f
-                JOIN judgment_issue_labels l ON f.norm_key = l.norm_key AND f.issue_id = l.issue_id
-                WHERE labeled_judgments_fts MATCH ?
+                FROM (
+                    SELECT norm_key, canonical_statute, issue_id
+                    FROM labeled_judgments_fts
+                    WHERE labeled_judgments_fts MATCH ?
+                    LIMIT 160
+                ) f
+                JOIN judgment_issue_labels l
+                  ON l.norm_key = f.norm_key AND l.canonical_statute = f.canonical_statute AND l.issue_id = f.issue_id
+                WHERE 1=1
             """
             j_params: List[Any] = [fts_expr]
         else:
@@ -1604,9 +1802,12 @@ def search_fused_issues_and_judgments(
             j_sql += " AND l.subject LIKE ?"
             j_params.append(f"%{subject_filter}%")
         if st_canon:
-            j_sql += " AND l.canonical_statute LIKE ?"
-            j_params.append(f"%{st_canon}%")
-        j_sql += " ORDER BY l.is_reference_worthy DESC, l.final_rank_score DESC LIMIT ?"
+            j_sql += " AND l.canonical_statute = ?"
+            j_params.append(st_canon)
+        if not fts_expr:
+            j_sql += " ORDER BY l.is_reference_worthy DESC, l.authority_score DESC, l.final_rank_score DESC LIMIT ?"
+        else:
+            j_sql += " ORDER BY l.is_reference_worthy DESC, l.final_rank_score DESC LIMIT ?"
         j_params.append(limit)
         jud_out = [dict(r) for r in conn.execute(j_sql, j_params).fetchall()]
 
@@ -1716,7 +1917,7 @@ def batch_label_sqlite_judgments(
 
 
 def _main() -> None:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s", force=True)
     parser = argparse.ArgumentParser(description="個人筆記融合與全量裁判多維分類打分管線")
     parser.add_argument("--fuse-only", action="store_true", help="僅融合個人筆記至 issues_catalog 與 statute_issues_map")
     parser.add_argument("--skip-fuse", action="store_true", help="跳過重複筆記融合，直接執行全庫分類打分")
