@@ -202,12 +202,17 @@ def build_legal_kg(
                         target_art = normalize_article_no(jm.group(2), jm.group(3))
                         if not target_art:
                             continue
-                        dst_canon = f"{target_law}第{target_art}條"
+                        from engines.statute_registry import get_statute_registry as _get_sreg
+                        _sreg = _get_sreg()
+                        src_valid = _sreg.resolve_and_validate_canonical(src_canon, for_display=True)
+                        dst_valid = _sreg.resolve_and_validate_canonical(f"{target_law}第{target_art}條", for_display=True)
+                        if not src_valid or not dst_valid:
+                            continue
                         rel_name = "MUTATIS_MUTANDIS" if "準用" in jm.group(0) else "REFER_TO"
-                        _touch_node(src_canon, "statute", src_canon, lname)
-                        _touch_node(dst_canon, "statute", dst_canon, target_law)
-                        _add_edge(src_canon, dst_canon, rel_name, 3.0, f"{src_canon}->{dst_canon}")
-                        _add_edge(dst_canon, src_canon, f"REV_{rel_name}", 2.2, f"{src_canon}->{dst_canon}")
+                        _touch_node(src_valid, "statute", src_valid, lname)
+                        _touch_node(dst_valid, "statute", dst_valid, target_law)
+                        _add_edge(src_valid, dst_valid, rel_name, 3.0, f"{src_valid}->{dst_valid}")
+                        _add_edge(dst_valid, src_valid, f"REV_{rel_name}", 2.2, f"{src_valid}->{dst_valid}")
                         statute_ref_edges += 1
         except Exception as exc:
             logger.warning("ChLaw KG parse failed: %s", exc)

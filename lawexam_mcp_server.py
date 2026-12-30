@@ -40,10 +40,13 @@ with contextlib.redirect_stdout(sys.stderr):
         normalize_law_name,
         open_issue_index_db,
     )
-    from legal_issue_labeller import (
-        get_statute_fused_issues_and_reps,
-        search_fused_issues_and_judgments,
+    from engines.query_service import (
+        analyze_case_bundle,
+        get_statute_detail_bundle,
+        mutate_case_bundle,
+        search_issues_and_judgments_bundle,
     )
+    from engines.storage_manager import open_sqlite_ro
 
 logger = logging.getLogger(__name__)
 
@@ -64,7 +67,7 @@ def tool_search_judgments(
     engine = get_unified_corpus_engine()
     hits = engine.search_all(query=query, category=category, court_filter=court_filter, limit=lim)
     # 額外疊加官方案件具參考價值標記
-    fts_hits = search_fused_issues_and_judgments(query, limit=min(10, lim))
+    fts_hits = search_issues_and_judgments_bundle(query, limit=min(10, lim))
     return {
         "query": query,
         "count": len(hits),
@@ -111,7 +114,7 @@ def tool_get_judgment_fulltext(case_id: str, max_chars: int = 4000) -> Dict[str,
 
     auth_db = Path(DATA_DIR) / "judicial_authority.db"
     if auth_db.exists() and not out.get("full_text"):
-        ac = sqlite3.connect(str(auth_db), timeout=30.0)
+        ac = open_sqlite_ro(auth_db, timeout=30.0)
         try:
             ac.row_factory = sqlite3.Row
             ar = ac.execute(
@@ -244,32 +247,18 @@ def tool_get_issues_for_statute(
     only_reference_worthy: bool = False,
     extra_limit: int = 20,
 ) -> Dict[str, Any]:
-    """回傳六法條文全文、個人筆記融合爭點，以及「具參考價值／最早／最新」三代表實務判決。"""
-    lw = normalize_law_name(law_name)
-    ano = normalize_article_no(article_no)
-    article_text = ""
-    try:
-        from six_codes_engine import get_article_content
-        article_text = get_article_content(lw, ano) or ""
-    except Exception as exc:
-        logger.debug("article lookup skipped: %s", exc)
-
-    res = get_statute_fused_issues_and_reps(
-        lw,
-        ano,
-        only_with_notes=bool(only_with_notes),
-        only_reference_worthy=bool(only_reference_worthy),
-        extra_limit=max(1, min(int(extra_limit or 20), 50)),
+    """回傳六法條文全文、正規爭點、獨立個人筆記，以及「具參考價值／最早／最新」三代表實務判決。"""
+    return dict(
+        get_statute_detail_bundle(
+            law_name,
+            article_no,
+            only_with_notes=bool(only_with_notes),
+            only_reference_worthy=bool(only_reference_worthy),
+            max_issues=15,
+            per_issue_limit=max(40, min(int(extra_limit or 20) * 4, 150)),
+            include_evolution=True,
+        )
     )
-    try:
-        from jurisprudence_evolution import get_statute_evolution_report
-        res["evolution_timeline"] = get_statute_evolution_report(lw, ano)
-    except Exception as exc:
-        logger.debug("evolution timeline skipped: %s", exc)
-    res["law_name"] = lw
-    res["article_no"] = ano
-    res["article_text"] = article_text
-    return res
 
 
 def tool_search_labeled_issues(
@@ -280,31 +269,35 @@ def tool_search_labeled_issues(
     only_reference_worthy: bool = False,
     limit: int = 25,
 ) -> Dict[str, Any]:
-    """以 SQLite FTS5 雙向搜尋筆記融合爭點與全量標註判決。"""
-    return search_fused_issues_and_judgments(
-        query=query,
-        statute_filter=statute_filter,
-        subject_filter=subject_filter,
-        only_with_notes=bool(only_with_notes),
-        only_reference_worthy=bool(only_reference_worthy),
-        limit=max(1, min(int(limit or 25), 100)),
+    """以 SQLite FTS5 雙向搜尋正規爭點與全量標註判決。"""
+    return dict(
+        search_issues_and_judgments_bundle(
+            query=query,
+            statute_filter=statute_filter,
+            subject_filter=subject_filter,
+            only_with_notes=bool(only_with_notes),
+            only_reference_worthy=bool(only_reference_worthy),
+            limit=max(1, min(int(limit or 25), 100)),
+        )
     )
 
 
 def tool_extract_case_issues(facts_text: str, top_k: int = 10, subject_filter: str = "") -> Dict[str, Any]:
-    """對案例事實執行四層混合爭點 X 光拆解與知識圖譜檢索。"""
-    from fact_issue_engine import get_fact_issue_engine
-
-    engine = get_fact_issue_engine()
-    return engine.analyze_case(facts_text, top_k=max(1, min(int(top_k or 10), 25)), subject_filter=str(subject_filter or ""))
+    """對案例事實執行向量化四層混合爭點 X 光拆解與知識圖譜檢索。"""
+    return dict(
+        analyze_case_bundle(
+            facts_text,
+            top_k=max(1, min(int(top_k or 10), 25)),
+            subject_filter=str(subject_filter or ""),
+            attach_statute_bundles=False,
+        )
+    )
 
 
 def tool_mutate_case_facts(facts_text: str, mutation_key: Optional[str] = None) -> Dict[str, Any]:
     """執行對抗式反事實案例變形（如「善意↔惡意」、「有權↔無權」）並回傳爭點前後 Diff。"""
-    from fact_issue_engine import get_fact_issue_engine
-
-    engine = get_fact_issue_engine()
-    muts = engine.mutate_case_facts(facts_text, mutation_id=mutation_key)
+    res = mutate_case_bundle(facts_text, mutation_id=mutation_key)
+    muts = res.get("mutations", [])
     return {"count": len(muts), "mutations": muts}
 
 

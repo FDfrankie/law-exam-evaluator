@@ -2725,7 +2725,8 @@ def test_93_p42_law_name_repair_note_filter_and_stance_precision() -> None:
 
 def test_94_p43_final_semantic_tail_guards() -> None:
     from pathlib import Path
-    lab_src = (Path(__file__).resolve().parent.parent / "legal_issue_labeller.py").read_text(encoding="utf-8")
+    root = Path(__file__).resolve().parent.parent
+    lab_src = (root / "legal_issue_labeller.py").read_text(encoding="utf-8") + "\n" + (root / "engines" / "judgment_classifier.py").read_text(encoding="utf-8")
     assert "_sample_" in lab_src and "核實實務判決_" in lab_src
     assert "訴訟標的價額" in lab_src and "訴訟標的理論" in lab_src
     assert "強制道歉" in lab_src and "強制抽血" in lab_src
@@ -2843,6 +2844,164 @@ def test_100_p43_global_invariants_zero_samples_and_zero_sidecars() -> None:
             conn.close()
 
 
+def test_101_v5_engines_package_and_thin_facades() -> None:
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    eng_dir = root / "engines"
+    for mod in (
+        "__init__.py",
+        "storage_manager.py",
+        "statute_registry.py",
+        "taxonomy_registry.py",
+        "fact_kb.py",
+        "fact_reasoner.py",
+        "evolution_engine.py",
+        "llm_refiner.py",
+        "pipeline.py",
+        "judgment_classifier.py",
+        "query_service.py",
+    ):
+        assert (eng_dir / mod).exists(), f"Missing engines/{mod}"
+    # Strangler-Fig 薄相容層瘦身驗證
+    assert len((root / "legal_issue_labeller.py").read_text(encoding="utf-8").splitlines()) < 260
+    assert len((root / "fact_issue_engine.py").read_text(encoding="utf-8").splitlines()) < 100
+    assert len((root / "jurisprudence_evolution.py").read_text(encoding="utf-8").splitlines()) < 80
+    assert len((root / "llm_gold_refiner.py").read_text(encoding="utf-8").splitlines()) < 100
+    assert len((root / "incremental_pipeline.py").read_text(encoding="utf-8").splitlines()) < 100
+
+
+def test_102_v5_statute_registry_write_time_grounding() -> None:
+    from engines.statute_registry import get_statute_registry
+    reg = get_statute_registry()
+    st = reg.get_stats()
+    assert st["law_count"] >= 1000 and st["article_count"] >= 40000
+    # 必須阻斷案號誤抽、第0條與不存在條號
+    assert not reg.is_valid_canonical_statute("毒品危害防制條例第1769條")
+    assert not reg.is_valid_canonical_statute("民法第0條")
+    assert not reg.is_valid_canonical_statute("民法第9999條")
+    # 必須接受 2 字核心法典與枝條
+    assert reg.is_valid_canonical_statute("民法第184條")
+    assert reg.is_valid_canonical_statute("刑法第23條")
+    assert reg.is_valid_canonical_statute("憲法第23條")
+    assert reg.is_valid_canonical_statute("刑事訴訟法第158-4條")
+    # 案號上下文遮罩驗證
+    extracted = reg.extract_grounded_statutes("違反毒品危害防制條例第4條，經臺灣高等法院99年度上訴字第1769號刑事判決")
+    assert extracted == ["毒品危害防制條例第4條"], f"Unexpected extracted: {extracted}"
+    assert reg.resolve_and_validate_canonical("治及感染者權益保障條例第21條") == "人類免疫缺乏病毒傳染防治及感染者權益保障條例第21條"
+
+
+def test_103_v5_physical_separation_canonical_vs_notes() -> None:
+    from pathlib import Path
+    from engines.storage_manager import open_sqlite_ro
+    from engines.taxonomy_registry import is_clean_canonical_title
+    assert not is_clean_canonical_title("甲、乙原為男女朋友，後來分手")
+    assert not is_clean_canonical_title("地上權乃是以__________為")
+    assert not is_clean_canonical_title("小試身手 甲深夜酒駕")
+    assert not is_clean_canonical_title("【民法 第 1 條・構成要件解釋】")
+    assert is_clean_canonical_title("借名登記")
+    assert is_clean_canonical_title("【正當法律程序】憲法第8條人身自由保障")
+
+    idx_p = Path(__file__).resolve().parent.parent.parent / "data" / "statute_issue_index.db"
+    if idx_p.exists():
+        conn = open_sqlite_ro(idx_p, timeout=30.0)
+        try:
+            tbls = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+            for req_t in ("canonical_issues", "user_note_chunks", "note_issue_links", "issues_catalog"):
+                assert req_t in tbls, f"Missing v5 table: {req_t}"
+            assert conn.execute("SELECT COUNT(*) FROM canonical_issues").fetchone()[0] >= 200
+            assert conn.execute("SELECT COUNT(*) FROM issues_catalog WHERE issue_id LIKE 'note::%'").fetchone()[0] == 0
+            assert conn.execute("SELECT COUNT(*) FROM issues_catalog WHERE title LIKE '%・構成要件解釋%'").fetchone()[0] == 0
+            assert conn.execute("SELECT COUNT(*) FROM judgment_issue_labels WHERE canonical_statute LIKE '%第1769條' OR canonical_statute LIKE '%第0條'").fetchone()[0] == 0
+            assert conn.execute("SELECT COUNT(*) FROM reference_judgments").fetchone()[0] >= 3000
+        finally:
+            conn.close()
+
+
+def test_104_v5_sparse_fact_reasoner_latency_under_50ms() -> None:
+    from engines.fact_reasoner import get_fact_issue_engine
+    eng = get_fact_issue_engine()
+    samples = [
+        "甲出資購買A屋借名登記於乙，乙擅自出售給惡意丙；同時警員未持搜索票破門搜出毒品。",
+        "老王買到漏水凶宅想退屋，賣方同時將僅存透天厝無償過戶給太太脫產。",
+        "環保局同一天對工廠排酸水連開兩張罰單且沒給陳述意見直接停工，市府並撤銷急難補助。",
+    ]
+    eng.analyze_case(samples[0], top_k=10)
+    lats = [eng.analyze_case(s, top_k=10)["latency_ms"] for s in samples * 3]
+    p95 = sorted(lats)[int(len(lats) * 0.95) - 1]
+    assert p95 < 50.0, f"Expected P95 < 50ms, got {p95:.2f}ms ({lats})"
+
+
+def test_105_v5_query_service_typed_contract() -> None:
+    from engines.query_service import (
+        analyze_case_bundle,
+        get_statute_detail_bundle,
+        search_issues_and_judgments_bundle,
+    )
+    sd = get_statute_detail_bundle("民法", "184", max_issues=4, per_issue_limit=30)
+    for k in ("law_name", "article_no", "canonical_statute", "issues", "user_notes", "is_valid_statute", "evolution_timeline"):
+        assert k in sd, f"StatuteDetailBundle missing {k}"
+    assert sd["is_valid_statute"] is True
+    ab = analyze_case_bundle("老王借名登記房產於好友，好友偷賣給第三人。", top_k=5)
+    for k in ("latency_ms", "issues", "statutes", "citation_groundedness", "claim_tree", "sentence_evidence"):
+        assert k in ab, f"CaseAnalysisBundle missing {k}"
+    sb = search_issues_and_judgments_bundle("不當得利", limit=5)
+    assert "issues" in sb and "judgments" in sb
+
+
+def test_106_v5_kg_zero_invalid_statutes_and_grpo_deleaked() -> None:
+    import json
+    from pathlib import Path
+    from engines.storage_manager import open_sqlite_ro
+    data_root = Path(__file__).resolve().parent.parent.parent / "data"
+    kg_p = data_root / "legal_kg.db"
+    if kg_p.exists():
+        conn = open_sqlite_ro(kg_p, timeout=30.0)
+        try:
+            bad = conn.execute("SELECT COUNT(*) FROM kg_nodes WHERE node_type='statute' AND (label LIKE '%第0條' OR label LIKE '%第1769條')").fetchone()[0]
+            assert bad == 0, f"Found {bad} invalid statute nodes in legal_kg.db"
+        finally:
+            conn.close()
+    grpo_tr = data_root / "grpo_train_dataset.jsonl"
+    grpo_ev = data_root / "grpo_eval_gold.jsonl"
+    if grpo_tr.exists() and grpo_ev.exists():
+        tr_facts = {json.loads(ln).get("fact", "") for ln in grpo_tr.read_text(encoding="utf-8").splitlines() if ln.strip()}
+        ev_facts = {json.loads(ln).get("fact", "") for ln in grpo_ev.read_text(encoding="utf-8").splitlines() if ln.strip()}
+        assert len(tr_facts & ev_facts) == 0, "Train/Gold overlap detected!"
+
+
+def test_107_v5_precedent_authority_score_fix() -> None:
+    from engines.judgment_classifier import compute_authority_score
+    assert compute_authority_score("", "62年台上字第2號") >= 80.0
+    assert compute_authority_score("", "48年台上字第661號") >= 80.0
+    assert compute_authority_score("", "71年台抗字第8號") >= 80.0
+    assert compute_authority_score("憲法法庭", "111年憲判字第2號") == 100.0
+    assert compute_authority_score("最高法院", "108年度台上大字第4349號") == 95.0
+
+
+def test_108_v5_storage_manager_temp_staging_and_zero_sidecars() -> None:
+    from pathlib import Path
+    from engines.storage_manager import find_sidecars, open_sqlite_ro, temp_staged_sqlite_build
+    import tempfile
+    with tempfile.TemporaryDirectory() as td:
+        tp = Path(td) / "test_v5.db"
+        with temp_staged_sqlite_build(tp, vacuum=True) as (_sp, conn):
+            conn.execute("CREATE TABLE t (id INTEGER PRIMARY KEY, val TEXT)")
+            conn.execute("INSERT INTO t (val) VALUES ('ok')")
+        assert tp.exists()
+        assert find_sidecars([tp]) == []
+        ro = open_sqlite_ro(tp)
+        try:
+            assert ro.execute("SELECT val FROM t").fetchone()[0] == "ok"
+        finally:
+            ro.close()
+    data_root = Path(__file__).resolve().parent.parent.parent / "data"
+    assert find_sidecars([
+        data_root / "judicial_authority.db",
+        data_root / "statute_issue_index.db",
+        data_root / "legal_kg.db",
+    ]) == []
+
+
 def main() -> int:
     checks: List[Tuple[str, Callable[[], None]]] = [
         ("1. 全專案語法與 Import 完整性", test_1_syntax_and_imports),
@@ -2945,6 +3104,14 @@ def main() -> int:
         ("98. P43 UI/IDE/開發者總管 LLM 徽章與句級證據全面接通", test_98_p43_ui_ide_dev_manager_llm_and_clause_wiring),
         ("99. P43 三題司律二試長題幹（民/刑/行）審查階層樹與句級拆解旅程", test_99_p43_three_bar_exam_long_journeys_claim_trees),
         ("100. P43 全域不變量（app<1000行、零 sidecar、零 sample_* 殘留）", test_100_p43_global_invariants_zero_samples_and_zero_sidecars),
+        ("101. v5.0 engines 套件結構與 Strangler-Fig 薄相容層瘦身", test_101_v5_engines_package_and_thin_facades),
+        ("102. v5.0 StatuteRegistry Write-Time 實存白名單與案號數字隔離", test_102_v5_statute_registry_write_time_grounding),
+        ("103. v5.0 canonical_issues 與 user_note_chunks 物理分離驗證", test_103_v5_physical_separation_canonical_vs_notes),
+        ("104. v5.0 稀疏 Posting Table fact_reasoner P95 < 50ms 延遲", test_104_v5_sparse_fact_reasoner_latency_under_50ms),
+        ("105. v5.0 query_service 全棧強型別查詢契約", test_105_v5_query_service_typed_contract),
+        ("106. v5.0 legal_kg 零無效條號節點與 GRPO 零洩漏", test_106_v5_kg_zero_invalid_statutes_and_grpo_deleaked),
+        ("107. v5.0 最高法院舊判例字別權威分數修正", test_107_v5_precedent_authority_score_fix),
+        ("108. v5.0 storage_manager %TEMP% 原子建置與三庫零 sidecar", test_108_v5_storage_manager_temp_staging_and_zero_sidecars),
     ]
 
     print("=" * 74)

@@ -1,50 +1,51 @@
-# LawExamData Architecture (`code/ARCHITECTURE.md`)
+# LawExamData Architecture (`code/ARCHITECTURE.md`) — v5.0 (P44)
 
 ## 1. High-Level Topology
 
 ```
-Streamlit UI (app.py ~518 lines + ui/ + views/ + services/)
-  ├── Typed Context:      services/app_context.py (AppContext dataclass whitelist, 163 keys vs 563 globals)
-  ├── Navigation & State: ui/navigation.py (11 sidebar_nav_slot_0..10, 4 groups)
-  ├── Shared UI Modules:  views/shared_views.py (facade) -> shared_entities.py / shared_textbook.py / shared_ingest.py
-  ├── Mode Views:         views/mode_*.py (10 modules) + views/fact_xray_panel.py
-  ├── Theme & Widgets:    ui/styles.py (Harvey x Perplexity x Lawsnote), ui/components.py
-  ├── LLM Gateway:        llm_client.py (google.genai primary, BYOK > Secrets > Env)
-  ├── Retrieval & Legal Engines:
-  │     ├── unified_legal_corpus.py -> build_million_judgments_db.py / authority_engine.py (in-memory ref+KG+prec cache + mtime auto-invalidation)
-  │     ├── six_codes_engine.py + legal_cross_reference_engine.py + judicial_appeal_chain.py
-  │     ├── jurisprudence_evolution.py (origin -> stance divergence -> unification -> latest + outdated warnings)
-  │     ├── fact_issue_engine.py (4-layer hybrid + Claim-Basis & Issue-Tree Reasoning + counterfactual mutator + SM-2)
-  │     └── legal_qa_engine.py / legal_query_engine.py / legal_summarizer_engine.py / judgment_summarizer.py
-  ├── Bar Exam & Study Engines:
-  │     ├── evaluator.py + doc_parser.py + document_exporter.py
-  │     ├── exam_generator.py + question_bank_engine.py + mcq_bank_manager.py
-  │     ├── core_issues_taxonomy.py (single source of truth; comprehensive_issues_taxonomy.py is shim)
-  │     └── textbook_generator.py + views/anki_exporter.py + views/bookmarks_helper.py
-  └── Storage Layer (config.py get_db_path, DriveFS-safe DELETE/TRUNCATE mode):
-        ├── Local Master DB / Remote Bridge (db_bridge_server.py)
-        ├── Cloud Core Sub-DB (judicial_exam_core.db)
-        ├── Authority DB (judicial_authority.db, DELETE mode, zero WAL/SHM residue)
-        ├── Statute-Issue Index (data/statute_issue_index.db, ~2.2 GB slim DELETE mode)
-        └── 4-Layer Legal KG (data/legal_kg.db, ~28.8k nodes / ~76.5k edges, %TEMP% atomic build)
+Streamlit UI (app.py < 600L + ui/ + views/ + services/)
+  ├── Typed Context:        services/app_context.py (AppContext dataclass whitelist)
+  ├── Navigation & State:   ui/navigation.py (11 sidebar_nav_slot_0..10, 4 groups)
+  ├── Shared UI Modules:    views/shared_views.py (facade) -> shared_entities / shared_textbook / shared_ingest
+  ├── Mode Views:           views/mode_*.py (10 modules) + views/fact_xray_panel.py
+  ├── Open Tooling:         api_server.py (8765, 2MB 413 guard) + web/legal_fact_ide.html + lawexam_mcp_server.py (7 tools, pure JSON-RPC 2.0 stdout)
+  └── v5.0 Clean Core Package (`code/engines/`, Strangler-Fig thin top-level facades):
+        ├── engines/storage_manager.py     (mode=ro, DriveFS DELETE mode, %TEMP% atomic staging, mtime sig)
+        ├── engines/statute_registry.py    (O(1) VALID_STATUTES from ChLaw.json: 1,351 laws / 47,377 articles, case-no masking, {1,32}? regex)
+        ├── engines/taxonomy_registry.py   (Physical separation: `canonical_issues` vs `user_note_chunks` + `note_issue_links`)
+        ├── engines/judgment_classifier.py (5-stage classifier, domain hard-isolation, slim FTS5, UTF-8 50-row audit)
+        ├── engines/fact_kb.py             (Colloquial->legal map, 1-Hop LEGAL_ISSUE_KG, counterfactual rules)
+        ├── engines/fact_reasoner.py       (Sparse Posting Table + 5s mtime throttle; P95 16–43 ms, claim-basis tree, SM-2)
+        ├── engines/evolution_engine.py    (Origin -> stance divergence -> unification -> latest + outdated warnings)
+        ├── engines/llm_refiner.py         (Checkpointed LLM gold refiner + O(1) statute grounding)
+        ├── engines/pipeline.py            (Idempotent incremental sync pipeline)
+        └── engines/query_service.py       (TypedDict single authoritative repository facade across Streamlit/API/IDE/MCP)
 ```
 
-## 2. Multi-Tenant & Security Boundaries
-- **Developer vs. Guest (`config.is_developer()`)**: Guests use session-scoped wrong MCQs & bookmarks; developer-only tabs (`sft_tab4`, `MODE_DEV_MANAGER`, `MODE_INGEST`, OCR disk persistence) are strictly gated.
-- **Secrets & TLS**: Production keys live in Streamlit Cloud Secrets or OS env vars (NEVER commit `.env`, `*.db*`, `*.jsonl`); all outbound HTTP uses `verify=True`.
+### Thin Strangler-Fig Compatibility Facades (Root)
+| Legacy Module | Before (P43) | After (v5.0) | Delegates To |
+|---|---:|---:|---|
+| `legal_issue_labeller.py` | 2,506 lines | ~188 lines | `engines.judgment_classifier` / `statute_registry` / `taxonomy_registry` |
+| `fact_issue_engine.py` | 1,469 lines | ~41 lines | `engines.fact_kb` / `engines.fact_reasoner` |
+| `jurisprudence_evolution.py` | 312 lines | ~32 lines | `engines.evolution_engine` |
+| `llm_gold_refiner.py` | 402 lines | ~52 lines | `engines.llm_refiner` |
+| `incremental_pipeline.py` | 157 lines | ~48 lines | `engines.pipeline` |
 
-## 3. Core Data & AI Tooling Pipelines
-- **Official Reference Sync & Full-Corpus Labeling (`crawler_reference_judgments.py` + `legal_issue_labeller.py`)**:
-  - Verified-TLS sync into `data/statute_issue_index.db:reference_judgments`, non-destructive Exact Join (`norm_key`) against local DBs.
-  - Strict domain isolation, truncated long-statute prefix repair, case-story/lecture-fragment note title filtering, slim FTS5, and zero-downtime `repair_and_purify_index_incremental()`.
-- **4-Layer Legal KG & Blind-Spot Radar (`legal_kg_builder.py` -> `data/legal_kg.db`)**:
-  - Integrates `Statute ↔ Issue ↔ RefJudgment ↔ PastExam/UserNote` and computes `Exam Heat × Practice Volatility × Note Coverage Gap` (`MODE_HOME` + `MODE_SIX_CODES`).
-- **Evaluation & RLVR (`benchmarks/tw_bar_issue_bench.py`, `rlvr_issue_trainer.py`)**:
-  - `TW-BarIssueBench v3.0`: 100 Gold + 32 Blind Plain-Language cases, standard BM25 baseline, strict `six_codes_engine.get_article_content()` Groundedness (**100.0%**), deduplicated NDCG@5 `[0,1]`.
-  - Strict GRPO Train/Eval separation: `data/grpo_train_dataset.jsonl` (`train_gold_overlap == 0`, de-leaked facts) vs `data/grpo_eval_gold.jsonl` (100 Gold cases).
-- **Open Tooling (`lawexam_mcp_server.py`, `api_server.py`, `web/legal_fact_ide.html`)**:
-  - 7-tool MCP stdio server with `redirect_stdout(sys.stderr)` pure JSON-RPC 2.0 stdout; 3-Pane Legal Fact X-Ray IDE with 2 MB POST limit (`413` + `Connection: close`), global `do_GET` guard, TTL-cached `/api/benchmark`, and live evolution timeline + claim tree rendering.
+## 2. v5.0 Data Model & Storage Layer
+- **Mother DBs (Untouched, Read-Only)**:
+  - `data/judicial_1m_db/judicial_1m_index.db` (`16,742.94 MB`, `7,539,456` rows)
+  - `data/judicial_exam_core.db` (`180.91 MB`, `32,227` rows)
+  - `data/judicial_authority.db` (`186.99 MB`, `authority_records=1,263`, `precedents=10,444`, `DELETE` mode)
+- **Working DBs (`DELETE` mode, Zero Sidecars)**:
+  - `data/statute_issue_index.db`: **`76.54 MB`** (down from `1,582.18 MB`, **-95.2%**; down from original `6,360.71 MB`, **-98.8%**)
+    - `canonical_issues`: `525` controlled doctrinal issues (0 `note::*`, 0 synthetic templates)
+    - `user_note_chunks`: `2,107` physically separated personal note chunks (`4,337` `note_issue_links`)
+    - `reference_judgments`: `3,071` official reference-worthy judgments preserved 100%
+    - `judgment_issue_labels`: `31,626` clean grounded labels (`116,490` invalid/case-no mentions blocked at write time)
+  - `data/legal_kg.db`: `11,371` nodes / `41,012` edges (grounded via `statute_registry`, zero invalid statute nodes)
+  - `data/grpo_train_dataset.jsonl`: `1,278` de-leaked rows (`train_gold_overlap == 0` vs `grpo_eval_gold.jsonl` 100 Gold cases)
 
-## 4. Navigation & State Contracts
-- Sidebar preserves exactly 4 groups (`📚 法學研究`, `✍️ 司律實戰演練`, `⚖️ 法典與實務`, `🗂️ 個人筆記與管理`) and 11 slots (`sidebar_nav_slot_0`..`sidebar_nav_slot_10`), verified by `test_49`.
-- Cross-page programmatic switches MUST call `ui.navigation.navigate_to(mode)` and pending widget mutations MUST use `set_pending_widget_value(...)` before widget instantiation.
+## 3. Verified Benchmark Metrics (`TW-BarIssueBench v4.0`)
+- **Gold 100**: `R@5 95.0%` / `R@10 98.0%` / `Statute 97.17%` / `MRR 0.9068` / `NDCG@5 0.88` / `Strict Groundedness 100.0%` / **`P50 10.86 ms, P95 43.75 ms`**
+- **Single Blind 32**: `R@5 93.75%` / `R@10 96.88%` / `Statute 96.88%` / `MRR 0.9023` / `NDCG@5 0.8961` / `Strict Groundedness 100.0%` / **`P50 9.04 ms, P95 16.16 ms`**
+- **Composite Blind 40**: `BM25 R@10 42.50%` → **`Hybrid R@10 92.92% (+50.42%)`** / `MRR 0.9875` / `Strict Groundedness 100.0%` / **`P50 15.78 ms, P95 22.05 ms`**

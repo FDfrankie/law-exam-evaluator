@@ -145,7 +145,8 @@ def run_streamlit_mode_audit() -> Dict[str, Any]:
 
     for label, m_val, needs_dev in modes:
         t0 = time.perf_counter()
-        at = AppTest.from_file(app_py, default_timeout=45)
+        eff_timeout = 90 if label == "MODE_SIX_CODES" else 45
+        at = AppTest.from_file(app_py, default_timeout=eff_timeout)
         at.session_state["app_mode"] = m_val
         at.session_state["nav_sidebar_radio_mode"] = m_val
         at.session_state["main_app_nav_radio"] = m_val

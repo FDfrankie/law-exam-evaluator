@@ -1006,9 +1006,10 @@ def render(ctx: Dict[str, Any]) -> None:
                             fused_list = list(anno.get("fused_issues") or [])
                             logger.debug("fused issues fallback: %s", _exc)
 
-                    if _fi_load and not fused_list:
-                        st.info("本條尚無符合條件之融合筆記爭點或標註判決。")
+                    if _fi_load and not fused_list and not (locals().get("fused_data") or {}).get("user_notes"):
+                        st.info("本條尚無符合條件之正規爭點、個人筆記或標註判決。")
                     elif fused_list:
+                        st.caption("🧭 已啟用 **v5.0 物理分離資料模型**：以下皆為受控正規爭點（`canonical_issues`），個人筆記獨立呈現於下方專區，零筆記碎片污染實務標籤。")
                         for f_i, f_item in enumerate(fused_list[:15]):
                             n_flag = " 📒含筆記" if f_item.get("has_user_note") else ""
                             st.markdown(f"##### {f_i + 1}. {f_item.get('title')}{n_flag}（`{f_item.get('subject')}`｜判解 {f_item.get('judgment_count', 0)} 篇）")
@@ -1037,6 +1038,14 @@ def render(ctx: Dict[str, Any]) -> None:
                                             st.caption(
                                                 f"• {ot.get('case_id')} ({ot.get('case_date') or '-'}) ｜ 綜合分 {ot.get('final_rank_score')} ｜ {str(ot.get('holding_quote') or '')[:120]}"
                                             )
+                    if _fi_load:
+                        _sep_notes = list((locals().get("fused_data") or {}).get("user_notes") or [])
+                        if _sep_notes:
+                            st.divider()
+                            st.markdown(f"##### 📒 獨立關聯個人筆記（`user_note_chunks`｜共 {len(_sep_notes)} 則）")
+                            for _ni, _nc in enumerate(_sep_notes[:6]):
+                                with st.expander(f"📝 {_nc.get('source_file', '個人筆記')}（`{_nc.get('subject', '')}`）", expanded=False):
+                                    st.markdown(str(_nc.get("chunk_text") or "")[:650])
                 st.divider()
                 act1, act2, act3, act4, act5 = st.columns(5)
                 with act1:
