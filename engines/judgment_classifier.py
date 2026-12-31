@@ -62,7 +62,8 @@ _ADMIN_LAWS = (
 )
 _CONST_LAWS = ("中華民國憲法", "中華民國憲法增修條文", "憲法訴訟法", "司法院大法官審理案件法")
 
-_FAKE_CASE_RE = re.compile(r"(?:_sample_|^核實實務判決_|^mock_|^dummy_|^test_case_)", re.I)
+_FAKE_CASE_RE = re.compile(r"(?:_sample_|^核實實務判決_|^mock_|^dummy_|^test_case_|^憲法法庭判決_\d+$)", re.I)
+_SYNTHETIC_PROMPT_RE = re.compile(r"^你是一位(?:憲法|民法|刑法|公法|商法|司律)")
 
 _DISPOSITION_ONLY_RE = re.compile(
     r"(?:^|\s|一、|二、)(?:被告.{0,25}給付原告|原判決(?:及第一審判決)?關於.{0,120}(?:廢棄|駁回|發回)|"
@@ -165,9 +166,45 @@ def is_domain_compatible(case_domain: str, issue_domain: str) -> bool:
     return False
 
 
-def is_substantive_legal_holding(text: str, *, is_ref: int = 0, auth_score: float = 40.0) -> bool:
+_PROC_DISMISS_HEAD_RE = re.compile(
+    r"(?:本件(?:聲請|關於.{0,40})?不受理|聲請不受理|均不受理|顯無理由|程序不合|應不受理|暫時處分之聲請駁回)"
+)
+_CONST_DOCTRINAL_SUBSTANTIVE_RE = re.compile(
+    r"(?:暫時處分|急迫必要性|難以回復之重大損害|重要程序法理|受理標準|基本權利之保護義務|權力分立界限|憲法原則之闡釋)"
+)
+
+
+def is_constitutional_procedural_dismissal(case_id: str, text: str = "") -> bool:
+    """判定是否為憲法法庭程序不受理裁定（`憲裁字` / `憲暫裁` 或開頭即「本件不受理」）。"""
+    cid = str(case_id or "")
+    head = re.sub(r"\s+", "", str(text or ""))[:220]
+    is_const_ruling = ("憲裁" in cid or "憲暫裁" in cid or "審裁" in cid)
+    has_dismiss_head = bool(_PROC_DISMISS_HEAD_RE.search(head))
+    if is_const_ruling:
+        # 僅在無明確「本件不受理」開頭且具實質重要程序/暫時處分法理時才排除於純程序不受理外
+        if has_dismiss_head:
+            return True
+        if not _CONST_DOCTRINAL_SUBSTANTIVE_RE.search(text or ""):
+            return True
+    elif ("憲法法庭" in cid or "憲" in cid) and has_dismiss_head and "憲判" not in cid and "釋字" not in cid:
+        return True
+    return False
+
+
+def is_substantive_legal_holding(
+    text: str,
+    *,
+    is_ref: int = 0,
+    auth_score: float = 40.0,
+    case_id: str = "",
+) -> bool:
     t = re.sub(r"\s+", " ", str(text or "")).strip()
     if len(t) < 28:
+        return False
+    # P47：憲裁字／憲暫裁程序不受理裁定強制標記為非實質核心 (0)
+    if is_constitutional_procedural_dismissal(case_id, t):
+        return False
+    if _PROC_DISMISS_HEAD_RE.search(t[:80]) and not _CONST_DOCTRINAL_SUBSTANTIVE_RE.search(t):
         return False
     # 單純訴訟標的價額／裁判費裁定，即使高院或最高法院也屬程序裁定
     if _FEE_ONLY_RE.search(t) and len(t) < 260 and not re.search(r"(?:法理|比例原則|信賴保護|構成要件|訴訟標的理論)", t):
@@ -189,10 +226,20 @@ def compute_authority_score(
     *,
     is_ref: int = 0,
     is_ref_worthy: Optional[int] = None,
+    text: str = "",
 ) -> float:
     eff_ref = int(is_ref_worthy) if is_ref_worthy is not None else int(is_ref or 0)
     blob = f"{court} {case_id}"
-    if any(k in blob for k in ("憲法法庭", "大法官", "釋字", "憲判")):
+    # P47 嚴格區分「憲判字／釋字 (100)」vs「憲裁字／憲暫裁程序不受理 (30；具實質法理則 70)」
+    if ("憲裁" in blob or "憲暫裁" in blob or ("憲法法庭" in blob and "審裁" in blob)):
+        if is_constitutional_procedural_dismissal(case_id, text):
+            return 30.0
+        return 70.0
+    if "憲法法庭" in blob and "憲判" not in blob and "釋字" not in blob:
+        if is_constitutional_procedural_dismissal(case_id, text):
+            return 30.0
+        return 70.0
+    if any(k in blob for k in ("憲判", "釋字", "大法官解釋")):
         return 100.0
     if any(k in blob for k in ("大法庭", "台上大", "台抗大", "聯席會議", "庭會議決議", "決議")):
         return 95.0
@@ -262,18 +309,36 @@ def extract_short_title(text: str, issue_title: str = "") -> str:
     return f"（{best}）" if best else ""
 
 
-def detect_stance_cluster(text: str, *, court: str = "", auth_score: float = 40.0) -> str:
+def detect_stance_cluster(
+    text: str,
+    *,
+    court: str = "",
+    auth_score: float = 40.0,
+    case_id: str = "",
+) -> str:
     """
-    P46 立場語意精析（先剝離程序主文與結論駁回語句，根治「上訴無理由」誤判否定說！）。
+    P47 立場語意精析：
+    1) 憲裁字／憲暫裁／開頭即「本件不受理」強制歸為「程序不受理／駁回聲請」，絕不誤標宣告違憲！
+    2) 先剝離「上訴駁回／上訴無理由／抗告無理由／訴訟費用由上訴人負擔」等程序結論句。
     """
     raw = str(text or "")
+    if is_constitutional_procedural_dismissal(case_id or court, raw):
+        return "程序不受理／駁回聲請"
+    if _PROC_DISMISS_HEAD_RE.search(re.sub(r"\s+", "", raw)[:120]):
+        return "程序不受理／駁回聲請"
+
     # Step 1: 剝離「上訴駁回／上訴無理由／抗告無理由／訴訟費用由上訴人負擔」等程序結論句
     stripped = _DISPOSITION_STRIP_RE.sub(" ", raw)
     # Step 2: 若含法律見解核心標記（按／惟查／本院見解／經核／決議文），優先鎖定核心段判定立場
     m_core = _DOCTRINAL_CORE_RE.search(stripped)
     core = stripped[m_core.start(): m_core.start() + 500] if m_core else stripped[:500]
 
-    if auth_score >= 100 or "憲法法庭" in court:
+    is_substantive_const = (
+        auth_score >= 100
+        and ("憲裁" not in f"{court} {case_id}")
+        and ("憲暫裁" not in f"{court} {case_id}")
+    )
+    if is_substantive_const:
         if any(k in core for k in ("違憲", "失其效力", "不符憲法", "牴觸憲法", "變更釋字", "應即失效")):
             return "違憲審查／宣告違憲或限期失效"
         if any(k in core for k in ("合憲", "未違憲", "尚無違憲", "不生牴觸")):
@@ -826,23 +891,26 @@ def rebuild_clean_v5_statute_index(
         if not case_id or _FAKE_CASE_RE.search(case_id):
             blocked_fake += 1
             return 0
-        auth_sc = compute_authority_score(court, case_id, is_ref=is_ref)
         clean_text = strip_boilerplate_summary(text)
-        if len(clean_text) < 8:
+        if len(clean_text) < 8 or _SYNTHETIC_PROMPT_RE.search(clean_text[:40]):
+            blocked_fake += 1
             return 0
+        is_const_dismiss = is_constitutional_procedural_dismissal(case_id, clean_text)
+        eff_is_ref = 0 if is_const_dismiss else int(is_ref)
+        auth_sc = compute_authority_score(court, case_id, is_ref=eff_is_ref, text=clean_text)
         matches = matcher.match(
             case_id=case_id,
             court=court,
             text=clean_text,
             raw_statutes=raw_statutes,
-            is_ref=is_ref,
+            is_ref=eff_is_ref,
             max_labels=1,
         )
         if not matches:
             return 0
-        is_sub = 1 if is_substantive_legal_holding(clean_text, is_ref=is_ref, auth_score=auth_sc) else 0
+        is_sub = 1 if is_substantive_legal_holding(clean_text, is_ref=eff_is_ref, auth_score=auth_sc, case_id=case_id) else 0
         hold_sc = 30.0 if is_sub else 5.0
-        stance = detect_stance_cluster(clean_text, court=court, auth_score=auth_sc)
+        stance = detect_stance_cluster(clean_text, court=court, auth_score=auth_sc, case_id=case_id)
         sup_ref = detect_superseded_ref(clean_text)
         quote = clean_text[:280]
         nk = norm_key or normalize_case_key(case_id, court_hint=court)
@@ -857,7 +925,7 @@ def rebuild_clean_v5_statute_index(
                 continue
             lw, rest = valid_st.split("第", 1)
             ano = rest[:-1]
-            rank_sc = round(auth_sc + hold_sc + (15.0 if is_ref else 0.0) + min(15.0, m_sc * 1.8) + math.log1p(citation_count) * 4.0, 2)
+            rank_sc = round(auth_sc + hold_sc + (15.0 if eff_is_ref else 0.0) + min(15.0, m_sc * 1.8) + math.log1p(citation_count) * 4.0, 2)
             iss_obj = matcher.by_id[iid]
             subj = str(iss_obj.get("subject") or "綜合")
             s_title = extract_short_title(clean_text, str(iss_obj.get("title") or ""))
@@ -870,7 +938,7 @@ def rebuild_clean_v5_statute_index(
                 staged_labels[key] = (
                     jid or nk, nk, case_id, court, case_date,
                     lw, ano, valid_st, iid,
-                    auth_sc, hold_sc, is_sub, int(is_ref), int(citation_count),
+                    auth_sc, hold_sc, is_sub, eff_is_ref, int(citation_count),
                     rank_sc, stance, quote, subj, source_db,
                     s_title, sup_ref, 0,
                 )
@@ -1063,9 +1131,16 @@ def rebuild_clean_v5_statute_index(
                 fts_tbl = next((t for t in ("judgments_fts", "meta_fts") if t in m_tbls), "")
                 logger.info("Pass 2 cold-statute backfill: %d cold core statutes, fts=%s", len(cold_targets), fts_tbl or "none")
                 if fts_tbl:
-                    for ct in sorted(cold_targets)[:35]:
+                    # P47 解除 [:35] 硬截斷：全掃所有冷門核心法條（搭配 180s 安全時間預算與彈性 LIMIT 80）
+                    p2_t0 = time.perf_counter()
+                    p2_scanned = 0
+                    for ct in sorted(cold_targets):
                         if stat_counts.get(ct, 0) >= 5:
                             continue
+                        if (time.perf_counter() - p2_t0) > 180.0:
+                            logger.info("Pass 2 reached 180s budget at %d/%d cold statutes", p2_scanned, len(cold_targets))
+                            break
+                        p2_scanned += 1
                         try:
                             cur_p2 = mro.execute(
                                 f"""
@@ -1073,7 +1148,7 @@ def rebuild_clean_v5_statute_index(
                                 FROM {fts_tbl} f
                                 JOIN judgments_meta m ON m.rowid = f.rowid
                                 WHERE {fts_tbl} MATCH ?
-                                LIMIT 40
+                                LIMIT 80
                                 """,
                                 (f'"{ct}"',),
                             )
@@ -1102,6 +1177,7 @@ def rebuild_clean_v5_statute_index(
                                     break
                         except Exception as p2_exc:
                             logger.debug("Pass 2 FTS skipped for %s: %s", ct, p2_exc)
+                    logger.info("Pass 2 FTS scanned %d/%d cold statutes in %.1fs (+%d labels)", p2_scanned, len(cold_targets), time.perf_counter() - p2_t0, cold_backfilled)
                 else:
                     # 無 FTS 時改用單次輕量額外分片（80,000 rowids）一次命中冷門法條，絕不重複全表掃描
                     cold_set = set(cold_targets)
@@ -1220,13 +1296,39 @@ def rebuild_clean_v5_statute_index(
             [(lk["chunk_id"], lk["issue_id"], lk["score"]) for lk in note_links],
         )
 
-        # 4c.2) P46 歷屆考題反向聯通 statute_exam_links
-        from engines.data_integrator import collect_statute_exam_links
+        # 4c.2) P46/P47 歷屆考題反向聯通 statute_exam_links + 四大歷史語料實質入庫
+        from engines.data_integrator import (
+            collect_constitutional_cases_rows,
+            collect_evaluation_weak_mastery_rows,
+            collect_exam_scoring_standards_rows,
+            collect_statute_exam_links,
+        )
         exam_links_rows = collect_statute_exam_links(max_links=8000)
         if exam_links_rows:
             conn.executemany(
                 "INSERT OR REPLACE INTO statute_exam_links VALUES (?,?,?,?,?,?,?,?,?)",
                 exam_links_rows,
+            )
+
+        ss_rows = collect_exam_scoring_standards_rows(max_files=2000)
+        if ss_rows:
+            conn.executemany(
+                "INSERT OR REPLACE INTO exam_scoring_standards VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                ss_rows,
+            )
+
+        cc_rows = collect_constitutional_cases_rows(max_files=1000)
+        if cc_rows:
+            conn.executemany(
+                "INSERT OR REPLACE INTO constitutional_cases_index VALUES (?,?,?,?,?,?,?,?,?,?)",
+                cc_rows,
+            )
+
+        eval_weak_rows = collect_evaluation_weak_mastery_rows()
+        if eval_weak_rows:
+            conn.executemany(
+                "INSERT OR IGNORE INTO issue_mastery VALUES (?,?,?,?,?,?,?,?,?,?)",
+                eval_weak_rows,
             )
 
         # 4c.3) 還原既有 Loop A 回饋與人工最高優先權覆寫
@@ -1347,6 +1449,9 @@ def rebuild_clean_v5_statute_index(
         "user_note_chunks_count": len(note_chunks),
         "note_issue_links_count": len(note_links),
         "statute_exam_links_count": len(exam_links_rows),
+        "scoring_standards_count": len(ss_rows),
+        "constitutional_cases_indexed_count": len(cc_rows),
+        "eval_weak_mastery_seeded_count": len(eval_weak_rows),
         "human_overrides_replayed": len(override_rows),
         "statute_issues_map_count": len(sim_rows),
         "judgment_labels_count": len(all_labels),
@@ -1651,12 +1756,27 @@ def get_statute_fused_issues_and_reps(
             ).fetchall()
             exam_links_out = [dict(r) for r in el_rows]
 
+        # P47 歷屆評分標準給分點反向聯通
+        scoring_stds_out: List[Dict[str, Any]] = []
+        if "exam_scoring_standards" in tbls:
+            ss_q = conn.execute(
+                """
+                SELECT std_id, domain, topic, keyword, precedent_reference, rubric_excerpt, case_url, source_file
+                FROM exam_scoring_standards
+                WHERE canonical_statute IN (?, ?)
+                LIMIT 10
+                """,
+                (canon_disp, canon),
+            ).fetchall()
+            scoring_stds_out = [dict(r) for r in ss_q]
+
         return {
             "canonical_statute": canon_disp,
             "issues": out_issues,
             "user_notes": user_notes_out,
             "notes_total_count": notes_total_count,
             "exam_links": exam_links_out,
+            "scoring_standards": scoring_stds_out,
             "weak_info": weak_info_hit,
             "total_judgments": total_juds,
         }

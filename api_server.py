@@ -157,6 +157,21 @@ class _LegalIdeHandler(BaseHTTPRequestHandler):
                 refresh = (qs.get("refresh") or ["0"])[0] in ("1", "true", "yes")
                 self._send_json(200, handle_api_benchmark(force_refresh=refresh))
                 return
+            if parsed.path == "/api/scoring_standards":
+                from engines.feedback_flywheel import get_scoring_standards_for_statute
+                qs = parse_qs(parsed.query)
+                self._send_json(200, {"items": get_scoring_standards_for_statute((qs.get("law") or [""])[0], (qs.get("article") or [""])[0])})
+                return
+            if parsed.path == "/api/notes/search":
+                from engines.judgment_classifier import search_user_note_chunks_fts
+                qs = parse_qs(parsed.query)
+                self._send_json(200, {"items": search_user_note_chunks_fts((qs.get("q") or [""])[0], limit=int((qs.get("limit") or ["10"])[0]))})
+                return
+            if parsed.path == "/api/media_manifest":
+                from config import DATA_DIR
+                mp = Path(DATA_DIR) / "unocr_media_manifest.json"
+                self._send_json(200, json.loads(mp.read_text(encoding="utf-8")) if mp.exists() else {"count": 0, "items": []})
+                return
             self._send_json(404, {"error": f"Unknown path: {parsed.path}"})
         except Exception as exc:
             logger.exception("IDE GET %s error", parsed.path)

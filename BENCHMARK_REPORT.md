@@ -7,8 +7,8 @@
 
 | 模式 | Issue Recall@5 | Issue Recall@10 | Statute Recall | MRR | NDCG@5 | Strict Groundedness | P50 / P95 (ms) |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Standard BM25 Baseline (char 2-gram) | 77.5% | 82.0% | 85.5% | 0.6868 | 0.6737 | 100.0% | 6.24 / 9.38 |
-| **4-Layer Hybrid + legal_kg Engine** | **95.0%** | **98.0%** | **96.17%** | **0.9068** | **0.88** | **100.0%** | **30.59 / 46.65** |
+| Standard BM25 Baseline (char 2-gram) | 78.0% | 82.5% | 87.33% | 0.6876 | 0.6742 | 100.0% | 13.03 / 32.91 |
+| **4-Layer Hybrid + legal_kg Engine** | **96.0%** | **98.5%** | **98.0%** | **0.9083** | **0.8833** | **100.0%** | **44.81 / 157.53** |
 
 - **Issue Recall@10 淨提升**：`+16.00%`｜**Statute Recall 淨提升**：`+10.67%`
 
@@ -16,15 +16,15 @@
 
 | 模式 | Issue Recall@5 | Issue Recall@10 | Statute Recall | MRR | NDCG@5 | Strict Groundedness | P50 / P95 (ms) |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| BM25 Baseline (Blind Plain-Language) | 46.88% | 53.12% | 51.56% | 0.301 | 0.3296 | 100.0% | 6.25 / 9.27 |
-| **4-Layer Hybrid (Blind Plain-Language)** | **93.75%** | **96.88%** | **96.88%** | **0.9023** | **0.8961** | **100.0%** | **22.23 / 41.03** |
+| BM25 Baseline (Blind Plain-Language) | 46.88% | 53.12% | 51.56% | 0.301 | 0.3296 | 100.0% | 16.2 / 38.49 |
+| **4-Layer Hybrid (Blind Plain-Language)** | **93.75%** | **96.88%** | **96.88%** | **0.9008** | **0.8947** | **100.0%** | **93.83 / 336.21** |
 
-- **Blind Recall@10 淨提升**：`+43.76%`｜**MRR**：`+0.6013`｜**NDCG@5**：`+0.5665`
+- **Blind Recall@10 淨提升**：`+43.76%`｜**MRR**：`+0.5998`｜**NDCG@5**：`+0.5651`
 
 ## 3. 多爭點複合盲測子集（40 題，零爭點名／零條號／跨 2–3 爭點）
 
 | 指標 | BM25 Baseline | 4-Layer Sub-Clause Hybrid | 淨提升 |
 |---|---:|---:|---:|
-| Composite Recall@10 | 42.5% | **92.92%** | **+50.42%** |
-| MRR / Strict Groundedness | — | **0.9875 / 100.0%** | — |
-| P50 / P95 延遲 (ms) | — | **28.81 / 42.4** | — |
+| Composite Recall@10 | 45.0% | **92.92%** | **+47.92%** |
+| MRR / Strict Groundedness | — | **0.975 / 100.0%** | — |
+| P50 / P95 延遲 (ms) | — | **47.56 / 213.52** | — |

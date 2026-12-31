@@ -181,7 +181,7 @@ def _fetch_article_meta(law_name: str, article_no: str) -> Dict[str, Any]:
             else:
                 rr = str(det.get("summary_reasons") or det.get("intent") or "").strip()
             if rr:
-                out["revision_reason"] = rr[:360]
+                out["revision_reason"] = rr  # P47 移除 [:360] 硬截斷
     except Exception:
         pass
     try:
@@ -352,38 +352,94 @@ class _DoubleColWriter:
         self.y += pt
 
 
+def resolve_scope_articles(
+    law_name: str,
+    article_spec: str,
+    *,
+    scope_mode: str = "range",
+    max_articles: int = 120,
+) -> List[str]:
+    """支援三種匯出範圍：`range`（自訂條號/區間）、`chapter`（整章/預設大範圍）、`weak_and_notes`（個人弱點＋有筆記急救六法）。"""
+    disp_lw = normalize_canonical_law(law_name, for_display=True)
+    if scope_mode == "weak_and_notes":
+        from engines.feedback_flywheel import get_weak_statutes_from_mastery
+        from engines.storage_manager import open_sqlite_ro
+        from crawler_reference_judgments import get_statute_issue_db_path
+
+        picked: List[str] = []
+        seen = set()
+        for iid in get_weak_statutes_from_mastery().keys():
+            m = re.match(rf"^{re.escape(disp_lw)}第([0-9]+(?:-[0-9]+)?)條$", str(iid))
+            if m and m.group(1) not in seen:
+                seen.add(m.group(1))
+                picked.append(m.group(1))
+        idx_p = get_statute_issue_db_path()
+        if idx_p.exists():
+            conn = open_sqlite_ro(idx_p, timeout=15.0, use_ssd_mirror=True)
+            try:
+                for (sj,) in conn.execute(
+                    "SELECT statutes_json FROM user_note_chunks WHERE statutes_json LIKE ? LIMIT 400",
+                    (f'%"{disp_lw}第%',),
+                ).fetchall():
+                    for m in re.finditer(rf"{re.escape(disp_lw)}第([0-9]+(?:-[0-9]+)?)條", str(sj or "")):
+                        if m.group(1) not in seen:
+                            seen.add(m.group(1))
+                            picked.append(m.group(1))
+                            if len(picked) >= max_articles:
+                                break
+                    if len(picked) >= max_articles:
+                        break
+            finally:
+                conn.close()
+        if picked:
+            return sorted(picked, key=lambda x: tuple(int(p) if p.isdigit() else 0 for p in x.split("-")))[:max_articles]
+        return parse_article_spec(disp_lw, article_spec or "184-188", max_articles=max_articles)
+    if scope_mode == "chapter":
+        return parse_article_spec(disp_lw, article_spec or "all", max_articles=max_articles)
+    return parse_article_spec(disp_lw, article_spec, max_articles=max_articles)
+
+
 def export_study_six_codes_pdf_bytes(
     law_name: str,
     article_spec: str,
     *,
-    max_articles: int = 30,
-    max_issues_per_art: int = 5,
-    max_notes_per_art: int = 4,
-    max_reps_per_stance: int = 2,
+    max_articles: int = 120,
+    max_issues_per_art: int = 8,
+    max_notes_per_art: int = 8,
+    max_reps_per_stance: int = 3,
     include_notes: bool = True,
     include_exam_links: bool = True,
+    detail_mode: str = "full",
+    scope_mode: str = "range",
 ) -> bytes:
     """
-    匯出雙欄紙本排版學習式六法 PDF 位元組（bytes），供 Streamlit 下載或寫檔列印。
+    P47 雙欄紙本排版學習式六法 PDF 匯出（保留 `doc.subset_fonts()` 向量輕量化）：
+    - `detail_mode="full"`（預設完整精讀版）：解除筆記 `[:180]`、立法理由 `[:360]`、裁判要旨 `[:110]` 硬截斷，動態多頁流式排版。
+    - `detail_mode="compact"`（精簡速查版）：適度精簡供考前衝刺翻閱。
+    - `scope_mode`: `"range"`（條號區間）、`"chapter"`（整章/大範圍）、`"weak_and_notes"`（弱點＋筆記急救六法）。
     """
     import pymupdf as fitz
 
+    is_full = (str(detail_mode or "full") != "compact")
     disp_lw = normalize_canonical_law(law_name, for_display=True)
-    articles = parse_article_spec(disp_lw, article_spec, max_articles=max_articles)
+    articles = resolve_scope_articles(disp_lw, article_spec, scope_mode=scope_mode, max_articles=max_articles)
     if not articles:
         raise ValueError(f"找不到符合條件的法條：{law_name} {article_spec}")
 
+    mode_lbl = "完整精讀版" if is_full else "精簡速查版"
+    scope_lbl = {"range": "自訂範圍", "chapter": "整章/多條", "weak_and_notes": "弱點＋筆記急救"}[
+        scope_mode if scope_mode in ("range", "chapter", "weak_and_notes") else "range"
+    ]
     range_lbl = f"第 {articles[0]} 條" if len(articles) == 1 else f"第 {articles[0]}–{articles[-1]} 條（共 {len(articles)} 條）"
-    doc_title = f"{disp_lw}　{range_lbl}｜學習式六法"
+    doc_title = f"{disp_lw}　{range_lbl}｜學習式六法（{mode_lbl}）"
 
     reg_fp, bold_fp = _pick_cjk_fonts()
     doc = fitz.open()
     writer = _DoubleColWriter(doc, reg_fp, bold_fp, doc_title)
 
     # 首頁標題條
-    x0, col_w = writer._col_rect(0)
-    writer.draw_text_block(f"《{disp_lw}》學習式六法精讀本", fontsize=11.0, leading=15.0, color=_COL_NAVY, bold=True)
-    writer.draw_text_block(f"收錄範圍：{range_lbl}　｜　雙欄紙本印製版（LawExamData P46）", fontsize=7.0, leading=10.5, color=_COL_MUTED)
+    writer.draw_text_block(f"《{disp_lw}》學習式六法（{mode_lbl}）", fontsize=11.0, leading=15.0, color=_COL_NAVY, bold=True)
+    writer.draw_text_block(f"範圍：{range_lbl}（{scope_lbl}）　｜　雙欄紙本印製版（LawExamData P47）", fontsize=7.0, leading=10.5, color=_COL_MUTED)
     writer.add_spacer(4.0)
 
     for ano in articles:
@@ -398,9 +454,11 @@ def export_study_six_codes_pdf_bytes(
         art_txt = str(bundle.get("article_text") or "")
         paras = _format_article_paragraphs(art_txt)
 
-        # 灰底框線條文本文 + 外側直排條號
+        # 灰底框線條文本文 + 外側直排條號 + 個人弱點標記
+        w_info = bundle.get("weak_info")
+        weak_tag = f"  [弱點 錯{w_info.get('misses', 0)}次]" if w_info else ""
         writer.draw_outer_margin_badge(ano)
-        writer.draw_article_box(f"{disp_lw} 第 {ano} 條", paras)
+        writer.draw_article_box(f"{disp_lw} 第 {ano} 條{weak_tag}", paras)
 
         # • 相關條文
         rel_arts = meta.get("related_articles") or []
@@ -408,15 +466,26 @@ def export_study_six_codes_pdf_bytes(
             writer.draw_section_heading("• 相關條文")
             writer.draw_text_block("、".join(rel_arts), fontsize=7.0, leading=9.8, color=_COL_MUTED, indent=4.0)
 
-        # ◆ 修正理由
+        # ◆ 修正理由（完整精讀版不截斷！）
         rev_reason = str(meta.get("revision_reason") or "").strip()
         if rev_reason:
             writer.draw_section_heading("◆ 修正理由")
-            writer.draw_text_block(rev_reason, fontsize=7.0, leading=9.8, color=_COL_TEXT, indent=4.0)
+            rr_disp = rev_reason if is_full else rev_reason[:260]
+            writer.draw_text_block(rr_disp, fontsize=7.0, leading=9.8, color=_COL_TEXT, indent=4.0)
 
-        # ▲ 學說爭點與個人筆記
+        # 【評分標準給分點】
+        sc_stds = list(bundle.get("scoring_standards") or [])
+        if sc_stds:
+            writer.draw_section_heading("【評分標準給分點】", color=_COL_ACCENT_WARN)
+            for sc_item in sc_stds[: (4 if is_full else 2)]:
+                sc_t = str(sc_item.get("topic") or sc_item.get("keyword") or "").strip()
+                sc_r = re.sub(r"\s+", " ", str(sc_item.get("rubric_excerpt") or "")).strip()
+                sc_r_disp = sc_r if is_full else sc_r[:200]
+                writer.draw_text_block(f"▪ {sc_t}：{sc_r_disp}" if sc_t else sc_r_disp, fontsize=6.9, leading=9.6, color=_COL_TEXT, indent=4.0)
+
+        # ▲ 學說爭點與個人筆記（完整精讀版解除 [:180] 硬截斷！）
         issues = bundle.get("issues") or []
-        user_notes = (bundle.get("user_notes") or [])[:max_notes_per_art] if include_notes else []
+        user_notes = (bundle.get("user_notes") or [])[: (max_notes_per_art if is_full else 3)] if include_notes else []
         if issues or user_notes:
             writer.draw_section_heading("▲ 學說爭點與個人筆記")
             for iss in issues[:max_issues_per_art]:
@@ -424,21 +493,21 @@ def export_study_six_codes_pdf_bytes(
                 isum = str(iss.get("summary") or "").strip()
                 writer.draw_text_block(f"・{ititle}", fontsize=7.2, leading=10.0, color=_COL_NAVY, bold=True, indent=3.0)
                 if isum:
-                    writer.draw_text_block(isum[:150], fontsize=6.9, leading=9.6, color=_COL_TEXT, indent=8.0)
+                    writer.draw_text_block(isum if is_full else isum[:150], fontsize=6.9, leading=9.6, color=_COL_TEXT, indent=8.0)
             for nc in user_notes:
-                src = str(nc.get("source_file") or "個人筆記")[:28]
-                # 濾除來源 PDF OCR 殘缺字元方框
-                txt = re.sub(r"[\s\ufffd\ue000-\uf8ff]+", " ", str(nc.get("chunk_text") or "")).strip()[:180]
-                writer.draw_text_block(f"[筆記] {src}：{txt}", fontsize=6.8, leading=9.5, color=_COL_ACCENT_NOTE, indent=4.0)
+                src = str(nc.get("source_file") or "個人筆記")[:34]
+                txt_clean = re.sub(r"[\s\ufffd\ue000-\uf8ff]+", " ", str(nc.get("chunk_text") or "")).strip()
+                txt_disp = txt_clean if is_full else txt_clean[:180]
+                writer.draw_text_block(f"[筆記] {src}：{txt_disp}", fontsize=6.8, leading=9.5, color=_COL_ACCENT_NOTE, indent=4.0)
 
-        # * 實務見解（依立場分群 + 簡稱字號 + 括號一句話 + superseded_ref）
+        # * 實務見解（依立場分群 + 簡稱字號 + 完整精讀版不硬砍 [:110]）
         has_practice = any(bool(iss.get("stance_groups")) for iss in issues)
         if has_practice:
             writer.draw_section_heading("* 實務見解")
             for iss in issues[:max_issues_per_art]:
                 for sg in (iss.get("stance_groups") or [])[:3]:
                     st_name = str(sg.get("stance") or "主流實務見解")
-                    reps = [sg.get("reference_rep"), sg.get("latest_rep")]
+                    reps = [sg.get("reference_rep"), sg.get("earliest_rep"), sg.get("latest_rep")]
                     seen_c = set()
                     clean_reps = []
                     for rp in reps:
@@ -454,7 +523,8 @@ def export_study_six_codes_pdf_bytes(
                         short_cit = format_short_citation(str(rp.get("case_id") or ""))
                         stitle = str(rp.get("short_title") or "").strip()
                         sup_r = str(rp.get("superseded_ref") or "").strip()
-                        qtxt = str(rp.get("llm_summary") or stitle or rp.get("holding_quote") or "")[:110]
+                        full_q = str(rp.get("llm_summary") or rp.get("holding_quote") or stitle or "").strip()
+                        qtxt = full_q if is_full else (stitle or full_q[:110])
                         if qtxt and not qtxt.startswith("（") and len(qtxt) <= 44:
                             qtxt = f"（{qtxt}）"
                         badge = "★ " if int(rp.get("is_reference_worthy") or 0) else "· "
@@ -465,10 +535,10 @@ def export_study_six_codes_pdf_bytes(
         # 【參考資料】
         refs: List[str] = []
         if include_exam_links:
-            for ex in (bundle.get("exam_links") or [])[:4]:
+            for ex in (bundle.get("exam_links") or [])[:6]:
                 refs.append(f"歷屆：{ex.get('exam_year') or ''}{ex.get('subject') or ''}#{ex.get('question_no') or ''}")
-        for nc in user_notes[:3]:
-            refs.append(f"筆記：{str(nc.get('source_file') or '')[:24]}")
+        for nc in user_notes[:4]:
+            refs.append(f"筆記：{str(nc.get('source_file') or '')[:28]}")
         if refs:
             writer.draw_section_heading("【參考資料】", color=_COL_MUTED)
             writer.draw_text_block("；".join(refs), fontsize=6.6, leading=9.0, color=_COL_MUTED, indent=4.0)

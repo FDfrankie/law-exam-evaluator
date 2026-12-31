@@ -10,6 +10,48 @@ import streamlit as st
 logger = logging.getLogger(__name__)
 
 
+@st.cache_data(ttl=3600, show_spinner=False)
+def _cached_search_articles_six(_kw: str, _lw: str, _br: str):
+    from six_codes_engine import search_articles as _sa
+    return _sa(keyword=_kw, selected_law=_lw, selected_branch=_br)
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def _cached_law_hist_six(_lw: str):
+    from six_codes_engine import get_law_legislative_history as _lh
+    return _lh(_lw)
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def _cached_law_key_regs_six(_lw: str):
+    from six_codes_engine import get_law_key_regulations as _kr
+    return _kr(_lw)
+
+
+@st.cache_data(ttl=1800, show_spinner=False)
+def _cached_art_anno_six(_lw: str, _an: str, _ct: str):
+    from six_codes_engine import get_article_annotations as _aa
+    return _aa(law_name=_lw, article_no=_an, content=_ct, skip_1m_fallback=True)
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def _cached_weak_map_six():
+    from engines.feedback_flywheel import get_weak_statutes_from_mastery
+    return get_weak_statutes_from_mastery()
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def _cached_unocr_manifest_six():
+    from config import DATA_DIR
+    mp = Path(DATA_DIR) / "unocr_media_manifest.json"
+    if not mp.exists():
+        return []
+    try:
+        return list(json.loads(mp.read_text(encoding="utf-8")).get("items") or [])
+    except Exception:
+        return []
+
+
 @st.cache_data(ttl=1800, show_spinner=False)
 def _cached_evo_for_six(_lw: str, _an: str):
     from jurisprudence_evolution import get_statute_evolution_report
@@ -118,43 +160,81 @@ def render(ctx: Dict[str, Any]) -> None:
                     st.rerun()
 
 
-    # 1.5 P46 紙本雙欄「學習式六法」精準排版 PDF 一鍵匯出（按需生成，零拖慢冷啟動）
+    # 1.5 P47 紙本雙欄「學習式六法」精準排版 PDF 一鍵匯出（解除 max_articles=25，支援完整精讀版／整章／弱點急救版）
     with st.container(border=True):
-        _pc1, _pc2, _pc3 = st.columns([2.2, 1.3, 1.1])
+        _pc1, _pc2, _pc3, _pc4, _pc5 = st.columns([1.8, 1.1, 1.1, 1.0, 0.9])
         with _pc1:
             _pdf_range_default = search_kw.strip() if re.match(r"^\d+(?:[-~]\d+)?$", str(search_kw or "").strip()) else "184-188" if selected_law == "民法" else "1-5"
             _pdf_range = st.text_input(
-                "📕 匯出紙本雙欄「學習式六法」條號範圍（如 `184`、`184-188`、`30-35`、`all`）：",
+                "📕 匯出學習式六法 PDF（範圍如 `184-227`、`all`）：",
                 value=_pdf_range_default,
                 key="six_codes_pdf_range_inp",
             )
         with _pc2:
-            st.markdown("<div style='height:26px'></div>", unsafe_allow_html=True)
-            _pdf_gen_btn = st.button("🖨️ 產生雙欄排版 PDF", key="btn_six_gen_study_pdf", width="stretch")
+            _pdf_scope = st.selectbox(
+                "範圍模式",
+                ["range", "chapter", "weak_and_notes"],
+                format_func=lambda x: {"range": "自訂區間", "chapter": "整章(多條)", "weak_and_notes": "弱點+筆記急救"}[x],
+                key="six_codes_pdf_scope_sel",
+            )
         with _pc3:
+            _pdf_detail = st.selectbox(
+                "排版詳度",
+                ["full", "compact"],
+                format_func=lambda x: "完整精讀版" if x == "full" else "精簡速查版",
+                key="six_codes_pdf_detail_sel",
+            )
+        with _pc4:
             st.markdown("<div style='height:26px'></div>", unsafe_allow_html=True)
-            _pdf_cache_k = f"six_study_pdf_{selected_law}_{_pdf_range}"
+            _pdf_gen_btn = st.button("🖨️ 產生雙欄 PDF", key="btn_six_gen_study_pdf", width="stretch")
+        with _pc5:
+            st.markdown("<div style='height:26px'></div>", unsafe_allow_html=True)
+            _pdf_cache_k = f"six_study_pdf_{selected_law}_{_pdf_range}_{_pdf_scope}_{_pdf_detail}"
             if _pdf_gen_btn:
-                with st.spinner(f"正在排版《{selected_law}》{_pdf_range} 雙欄學習式六法 PDF..."):
+                with st.spinner(f"正在排版《{selected_law}》{_pdf_range}（{_pdf_detail}/{_pdf_scope}）..."):
                     try:
                         from engines.study_six_codes_pdf import export_study_six_codes_pdf_bytes
-                        st.session_state[_pdf_cache_k] = export_study_six_codes_pdf_bytes(selected_law, _pdf_range, max_articles=25)
-                        st.session_state["six_study_pdf_last_key"] = _pdf_cache_k
+                        st.session_state[_pdf_cache_k] = export_study_six_codes_pdf_bytes(
+                            selected_law, _pdf_range, max_articles=120, detail_mode=_pdf_detail, scope_mode=_pdf_scope
+                        )
                     except Exception as _pe:
                         st.error(f"PDF 匯出失敗：{_pe}")
             _ready_pdf = st.session_state.get(_pdf_cache_k)
             if _ready_pdf:
                 st.download_button(
-                    "💾 下載 PDF",
+                    "💾 下載",
                     data=_ready_pdf,
-                    file_name=f"學習式六法_{selected_law}_{_pdf_range.replace(',', '_')}.pdf",
+                    file_name=f"學習式六法_{selected_law}_{_pdf_scope}_{_pdf_detail}.pdf",
                     mime="application/pdf",
                     key="dl_six_study_pdf_btn",
                     width="stretch",
                 )
 
+    # 1.6 P47 個人弱點快速篩選 & 未 OCR 手寫原圖／講義檢視櫃
+    _weak_map_global = _cached_weak_map_six()
+    _unocr_items = _cached_unocr_manifest_six()
+    _fbar1, _fbar2 = st.columns([1.4, 2.6])
+    with _fbar1:
+        _only_weak_toggle = st.toggle(
+            f"🔥 只看我的個人弱點條文（已追蹤 {len(_weak_map_global)} 項）",
+            value=False,
+            key="tgl_six_only_weak_articles",
+        )
+    with _fbar2:
+        if _unocr_items:
+            with st.expander(f"📎 手寫原圖／待 OCR 講義櫃（共 {len(_unocr_items)} 件）", expanded=False):
+                _um_kw = st.text_input("搜尋待 OCR 檔名或科目：", value="", key="inp_six_unocr_kw")
+                _um_hits = [x for x in _unocr_items if (not _um_kw or _um_kw.lower() in f"{x.get('filename','')} {x.get('subject','')}".lower())]
+                st.caption(f"符合條件：**{len(_um_hits)}** 件")
+                for _ui, _ux in enumerate(_um_hits[:12]):
+                    _upath = Path(str(_ux.get("path") or ""))
+                    st.markdown(f"- `[{_ux.get('subject','綜合')}]` **{_ux.get('filename')}**（`{_ux.get('kind')}` / {_ux.get('size_mb',0)} MB）")
+                    if _ux.get("kind") == "image" and _upath.exists() and is_developer():
+                        if st.toggle(f"👁️ 預覽縮圖：{_ux.get('filename','')[:20]}", value=False, key=f"tgl_six_um_img_{_ui}"):
+                            st.image(str(_upath), width=360)
+
     # 完整法律/法規命令立法沿革與歷次修正紀錄 (共 XX 次修正公報)
-    law_hist_info = get_law_legislative_history(selected_law)
+    law_hist_info = _cached_law_hist_six(selected_law)
     total_amendments = law_hist_info.get("total_amendments", 0)
     timeline = law_hist_info.get("timeline", [])
 
@@ -212,12 +292,17 @@ def render(ctx: Dict[str, Any]) -> None:
                 if r.get("exam_point_hint"):
                     st.caption(f"✍️ **國考作答提示：** {r.get('exam_point_hint')}")
                 st.markdown("---")
-    matched_articles = search_articles(keyword=search_kw, selected_law=selected_law, selected_branch=selected_branch)
+    matched_articles = _cached_search_articles_six(search_kw, selected_law, selected_branch)
+    if _only_weak_toggle and _weak_map_global:
+        matched_articles = [
+            a for a in matched_articles
+            if f"{a.get('law_name','')}第{normalize_article_no(a.get('article_no','')) or str(a.get('article_no','')).strip()}條" in _weak_map_global
+        ]
     st.markdown(f"**📚 當前檢索結果**：共找到 **{len(matched_articles)}** 條條文")
     if not matched_articles:
         st.info("查無符合條文，請嘗試更換條號數字或搜尋關鍵字。")
     else:
-        cached_law_key_regs = get_law_key_regulations(selected_law)
+        cached_law_key_regs = _cached_law_key_regs_six(selected_law)
         cached_law_matching_orders = []
         try:
             _cre = get_cross_reference_engine()
@@ -225,18 +310,13 @@ def render(ctx: Dict[str, Any]) -> None:
                 cached_law_matching_orders = _cre.search_administrative_orders(selected_law, limit=5)
         except Exception as _exc:
             logger.debug("suppressed: %s", _exc)
-        display_limit = st.session_state.get("six_codes_display_limit", 5) if not search_kw else st.session_state.get("six_codes_search_limit", 15)
+        display_limit = st.session_state.get("six_codes_display_limit", 3) if not search_kw else st.session_state.get("six_codes_search_limit", 12)
         articles_to_render = matched_articles[:display_limit]
         for idx, art in enumerate(articles_to_render):
             lname = art.get("law_name", "")
             ano = art.get("article_no", "")
             content = art.get("content", "")
-            anno = get_article_annotations(
-                law_name=lname,
-                article_no=ano,
-                content=content,
-                skip_1m_fallback=True,
-            )
+            anno = _cached_art_anno_six(lname, ano, content)
             precedents = anno.get("precedents", [])
             notes = anno.get("notes", [])
 
@@ -327,7 +407,9 @@ def render(ctx: Dict[str, Any]) -> None:
                 with _pc_c2:
                     st.toggle("全部展開條文與體系", value=False, key="tgl_six_pocket_expand_all")
             _six_expand_all = bool(st.session_state.get("tgl_six_pocket_expand_all", False))
-            exp_label = f"📖 【{lname} {ano_disp}】{badge_freq}{badge_amend}{badge_prec}{badge_orders_rulings}{badge_legis}{badge_materials}"
+            _art_canon_key = f"{lname}第{clean_ano_num}條"
+            _weak_badge_hdr = f" ｜ 🔥弱點(錯{_weak_map_global[_art_canon_key].get('misses', 0)}次)" if _art_canon_key in _weak_map_global else ""
+            exp_label = f"📖 【{lname} {ano_disp}】{_weak_badge_hdr}{badge_freq}{badge_amend}{badge_prec}{badge_orders_rulings}{badge_legis}{badge_materials}"
             if st.toggle(exp_label, value=bool(_six_expand_all or idx < 1 or art.get("is_latest_amendment")), key=f"tgl_six_art_card_{lname}_{clean_ano_num}_{idx}"):
                 if art.get("is_latest_amendment"):
                     _esc_mod_date = html.escape(str(art.get("modified_date") or "最新公布"), quote=True)
@@ -1126,6 +1208,14 @@ def render(ctx: Dict[str, Any]) -> None:
                     if _fi_load:
                         _fd_cur = locals().get("fused_data") or {}
                         _exam_links = list(_fd_cur.get("exam_links") or [])
+                        _sc_stds = list(_fd_cur.get("scoring_standards") or [])
+                        if _sc_stds:
+                            st.divider()
+                            st.markdown(f"##### 📋 本條歷屆評分標準給分點（`exam_scoring_standards`｜共 {len(_sc_stds)} 則）")
+                            for _sci, _sc in enumerate(_sc_stds[:4]):
+                                with st.container(border=True):
+                                    st.caption(f"🎯 **{_sc.get('topic') or _sc.get('keyword')}**（`{_sc.get('domain') or ''}`）")
+                                    st.markdown(str(_sc.get("rubric_excerpt") or "")[:600])
                         if _exam_links:
                             st.divider()
                             st.markdown(f"##### 🎯 本條歷屆司律考題反查（`statute_exam_links`｜共 {len(_exam_links)} 題）")

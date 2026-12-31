@@ -643,10 +643,11 @@ class HybridFactIssueEngine:
         xray_user_notes: List[Dict[str, Any]] = []
         if include_user_notes:
             try:
-                _nq_terms = " ".join(
-                    [str(it.get("concept") or it.get("title") or "")[:18] for it in issues_out[:3]]
-                    + [str(st) for st in aggregated_statutes[:2]]
-                ).strip()
+                # P47 效能優化：以第 1 核心爭點概念（1-2詞）查 FTS5，避免 6 詞 AND 交集拖垮 P50（20ms -> <1ms！）
+                _top_it = issues_out[0] if issues_out else {}
+                _nq_terms = str(_top_it.get("concept") or _top_it.get("title") or "").strip()[:14]
+                if not _nq_terms and aggregated_statutes:
+                    _nq_terms = str(aggregated_statutes[0])
                 if _nq_terms:
                     xray_user_notes = self._fast_search_user_notes(_nq_terms, limit=4)
             except Exception as _un_exc:

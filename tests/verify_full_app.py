@@ -2333,7 +2333,8 @@ def test_79_judgment_issue_labels_three_reps_and_notes_fusion():
     import crawler_reference_judgments as crj
     import legal_issue_labeller as lil
 
-    assert lil._compute_authority_score("憲法法庭") == 100.0
+    assert lil._compute_authority_score("憲法法庭", "111年憲判字第2號") == 100.0
+    assert lil._compute_authority_score("憲法法庭", "114年憲裁字第72號", text="本件不受理。") <= 35.0
     assert lil._compute_authority_score("最高法院民事大法庭") == 95.0
     assert lil._compute_authority_score("最高法院", is_ref_worthy=1) == 90.0
     assert lil._compute_authority_score("最高法院", is_ref_worthy=0) == 80.0
@@ -2463,7 +2464,8 @@ def test_81_mcp_server_and_three_pane_ide_contracts():
         "extract_case_issues",
         "mutate_case_facts",
     }
-    assert tool_names == expected_tools, f"MCP tools mismatch: {tool_names}"
+    assert expected_tools.issubset(tool_names), f"MCP tools missing core 7: {expected_tools - tool_names}"
+    assert len(tool_names) >= 12, f"Expected >= 12 MCP tools (P47), got {len(tool_names)}"
 
     call_ext = mcp_srv.dispatch_mcp_request({
         "jsonrpc": "2.0",
@@ -3242,6 +3244,125 @@ def test_119_p46_whole_repo_ui_and_api_flywheel_wiring() -> None:
     assert "fb_pos_" in fx_src and "fb_neg_" in fx_src and "missed_btn" in fx_src
 
 
+def test_120_p47_constitutional_dismissal_demotion_and_stance() -> None:
+    from engines.judgment_classifier import (
+        compute_authority_score,
+        detect_stance_cluster,
+        is_constitutional_procedural_dismissal,
+        is_substantive_legal_holding,
+    )
+    txt_dismiss = "本件不受理。 一、聲請人認最高法院112年度台抗字第1743號刑事裁定違憲，聲請裁判憲法審查。"
+    assert is_constitutional_procedural_dismissal("憲法法庭 114 年憲裁字第 72 號裁定", txt_dismiss) is True
+    assert compute_authority_score("憲法法庭", "憲法法庭 114 年憲裁字第 72 號裁定", text=txt_dismiss) <= 35.0
+    assert is_substantive_legal_holding(txt_dismiss, is_ref=1, auth_score=100.0, case_id="憲法法庭 114 年憲裁字第 72 號裁定") is False
+    assert detect_stance_cluster(txt_dismiss, court="憲法法庭", auth_score=100.0, case_id="憲法法庭 114 年憲裁字第 72 號裁定") == "程序不受理／駁回聲請"
+    # 實質憲判字／釋字維持 100 分
+    assert compute_authority_score("憲法法庭", "111年憲判字第2號", text="主文：系爭規定違憲，失其效力。") == 100.0
+    assert compute_authority_score("司法院大法官", "釋字第656號", text="系爭規定違憲。") == 100.0
+
+
+def test_121_p47_audit_50_zero_const_dismissal_at_100() -> None:
+    import re
+    from pathlib import Path
+    audit_p = Path(__file__).resolve().parent.parent.parent / "data" / "label_audit_sample_50.md"
+    if not audit_p.exists():
+        return
+    for ln in audit_p.read_text(encoding="utf-8").splitlines():
+        if not re.match(r"^\|\s*\d+\s*\|", ln):
+            continue
+        cols = [c.strip() for c in ln.split("|")]
+        if len(cols) < 9:
+            continue
+        cid, auth, quote = cols[2], cols[3], cols[8]
+        if ("憲裁" in cid or quote.startswith("本件不受理")) and auth.isdigit():
+            assert int(auth) < 100, f"Constitutional procedural dismissal mis-scored 100: {cid} ({auth})"
+
+
+def test_122_p47_data_integrator_four_corpora_and_resource_lnk() -> None:
+    from pathlib import Path
+    from engines.storage_manager import open_sqlite_ro
+    idx_p = Path(__file__).resolve().parent.parent.parent / "data" / "statute_issue_index.db"
+    if not idx_p.exists():
+        return
+    conn = open_sqlite_ro(idx_p, timeout=20.0, use_ssd_mirror=True)
+    try:
+        tbls = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+        assert "exam_scoring_standards" in tbls and "constitutional_cases_index" in tbls
+        ss_cnt = conn.execute("SELECT COUNT(*) FROM exam_scoring_standards").fetchone()[0]
+        cc_cnt = conn.execute("SELECT COUNT(*) FROM constitutional_cases_index").fetchone()[0]
+        im_cnt = conn.execute("SELECT COUNT(*) FROM issue_mastery").fetchone()[0]
+        assert ss_cnt >= 100, f"Expected real exam_scoring_standards >= 100, got {ss_cnt}"
+        assert cc_cnt >= 50, f"Expected real constitutional_cases_index >= 50, got {cc_cnt}"
+        assert im_cnt >= 1, f"Expected issue_mastery seeded from evaluation_reports, got {im_cnt}"
+        # 憲法索引中不得混入純「本件不受理」憲裁字
+        bad_cc = conn.execute("SELECT COUNT(*) FROM constitutional_cases_index WHERE case_no LIKE '%憲裁%' AND holding LIKE '本件不受理%'").fetchone()[0]
+        assert bad_cc == 0, f"Found {bad_cc} procedural dismissals inside constitutional_cases_index"
+    finally:
+        conn.close()
+
+
+def test_123_p47_loop_b_corpus_seeds_non_empty_zero_overlap() -> None:
+    import json
+    from pathlib import Path
+    data_root = Path(__file__).resolve().parent.parent.parent / "data"
+    dpo_p = data_root / "dpo_preference_pairs.jsonl"
+    grpo_fb_p = data_root / "grpo_user_feedback.jsonl"
+    gold_p = data_root / "grpo_eval_gold.jsonl"
+    assert dpo_p.exists() and dpo_p.stat().st_size > 100, "dpo_preference_pairs.jsonl empty!"
+    assert grpo_fb_p.exists() and grpo_fb_p.stat().st_size > 100, "grpo_user_feedback.jsonl empty!"
+    dpo_items = [json.loads(ln) for ln in dpo_p.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    grpo_items = [json.loads(ln) for ln in grpo_fb_p.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    assert len(dpo_items) >= 20 and all(it.get("source") in ("corpus_seed", "user_live") for it in dpo_items)
+    assert len(grpo_items) >= 20 and all(it.get("source") in ("corpus_seed", "user_live") for it in grpo_items)
+    if gold_p.exists():
+        gold_facts = {json.loads(ln).get("fact", "").strip() for ln in gold_p.read_text(encoding="utf-8").splitlines() if ln.strip()}
+        assert not any(str(it.get("fact") or "").strip() in gold_facts for it in grpo_items), "GRPO feedback overlaps Gold eval!"
+
+
+def test_124_p47_mcp_12_tools_and_api_new_endpoints() -> None:
+    from pathlib import Path
+    import lawexam_mcp_server as srv
+    for name in (
+        "search_user_notes",
+        "get_statute_scoring_standards",
+        "record_learning_feedback",
+        "get_weak_statutes",
+        "export_study_six_codes_pdf",
+    ):
+        assert name in srv.TOOL_REGISTRY, f"Missing MCP tool: {name}"
+    assert len(srv.TOOL_REGISTRY) >= 12
+    api_src = (Path(__file__).resolve().parent.parent / "api_server.py").read_text(encoding="utf-8")
+    for ep in ("/api/scoring_standards", "/api/notes/search", "/api/media_manifest"):
+        assert ep in api_src, f"Missing API endpoint: {ep}"
+
+
+def test_125_p47_ui_bank_search_six_codes_full_wiring() -> None:
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    bank_src = (root / "views" / "mode_bank.py").read_text(encoding="utf-8")
+    assert "btn_bank_weak_" in bank_src and "get_scoring_standards_for_statute" in bank_src
+    srch_src = (root / "views" / "mode_search.py").read_text(encoding="utf-8")
+    assert "btn_m5_fb_pos_" in srch_src and "btn_m5_fb_neg_" in srch_src and "btn_m5_fb_sft_" in srch_src
+    six_src = (root / "views" / "mode_six_codes.py").read_text(encoding="utf-8")
+    for k in ("_cached_search_articles_six", "tgl_six_only_weak_articles", "inp_six_unocr_kw", "six_codes_pdf_scope_sel", "six_codes_pdf_detail_sel", "exam_scoring_standards"):
+        assert k in six_src, f"Missing Six Codes P47 feature: {k}"
+
+
+def test_126_p47_untruncated_study_pdf_full_and_weak_modes() -> None:
+    import pymupdf
+    from engines.study_six_codes_pdf import export_study_six_codes_pdf_bytes
+    b_full = export_study_six_codes_pdf_bytes("民法", "184-185", detail_mode="full", scope_mode="range")
+    b_cmp = export_study_six_codes_pdf_bytes("民法", "184-185", detail_mode="compact", scope_mode="range")
+    assert b_full.startswith(b"%PDF-") and b_cmp.startswith(b"%PDF-")
+    assert len(b_full) < 2 * 1024 * 1024, f"PDF should stay subsetted (<2MB), got {len(b_full)}"
+    doc = pymupdf.open(stream=b_full, filetype="pdf")
+    try:
+        txt = "\n".join(pg.get_text("text") for pg in doc)
+        assert "完整精讀版" in txt and "民法" in txt
+    finally:
+        doc.close()
+
+
 def main() -> int:
     checks: List[Tuple[str, Callable[[], None]]] = [
         ("1. 全專案語法與 Import 完整性", test_1_syntax_and_imports),
@@ -3363,6 +3484,13 @@ def main() -> int:
         ("117. P46 QA/教科書預設啟用個人筆記與案情 X 光 user_notes 回傳", test_117_p46_default_include_notes_and_xray_notes),
         ("118. P46 紙本雙欄學習式六法 PDF 匯出（字型內嵌與實質內容）", test_118_p46_study_six_codes_double_col_pdf_export),
         ("119. P46 API/IDE/Streamlit 全站 Loop A/B 互動接線閘門", test_119_p46_whole_repo_ui_and_api_flywheel_wiring),
+        ("120. P47 憲裁字不受理降級、非實質核心與立場分類根治", test_120_p47_constitutional_dismissal_demotion_and_stance),
+        ("121. P47 抽檢表 50 列零「憲裁不受理誤評 100 分」閘門", test_121_p47_audit_50_zero_const_dismissal_at_100),
+        ("122. P47 四大歷史語料實質入庫（評分標準/憲法/弱點）與零不受理污染", test_122_p47_data_integrator_four_corpora_and_resource_lnk),
+        ("123. P47 Loop B 訓練種子非空、來源標記與 Gold 零洩漏", test_123_p47_loop_b_corpus_seeds_non_empty_zero_overlap),
+        ("124. P47 MCP 擴充至 12 Tools 與 API 新增 3 端點契約", test_124_p47_mcp_12_tools_and_api_new_endpoints),
+        ("125. P47 mode_bank / mode_search / mode_six_codes 全閉環與快取接線", test_125_p47_ui_bank_search_six_codes_full_wiring),
+        ("126. P47 無截斷完整精讀版／弱點急救版雙欄學習式六法 PDF", test_126_p47_untruncated_study_pdf_full_and_weak_modes),
     ]
 
     print("=" * 74)

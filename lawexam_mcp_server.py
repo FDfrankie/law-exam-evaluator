@@ -301,6 +301,69 @@ def tool_mutate_case_facts(facts_text: str, mutation_key: Optional[str] = None) 
     return {"count": len(muts), "mutations": muts}
 
 
+def tool_search_user_notes(query: str, subject_filter: str = "", limit: int = 10) -> Dict[str, Any]:
+    """P47 檢索個人筆記與講義無損全文切片（`user_note_chunks_fts`）。"""
+    from engines.judgment_classifier import search_user_note_chunks_fts
+    hits = search_user_note_chunks_fts(query, subject_filter=subject_filter, limit=max(1, min(int(limit or 10), 40)))
+    return {"query": query, "count": len(hits), "notes": hits}
+
+
+def tool_get_statute_scoring_standards(law_name: str, article_no: str, limit: int = 8) -> Dict[str, Any]:
+    """P47 查詢指定法條之歷屆評分標準給分關鍵字與學說實務對照。"""
+    from engines.feedback_flywheel import get_scoring_standards_for_statute
+    rows = get_scoring_standards_for_statute(law_name, article_no, limit=max(1, min(int(limit or 8), 30)))
+    return {"law_name": law_name, "article_no": article_no, "count": len(rows), "standards": rows}
+
+
+def tool_record_learning_feedback(
+    source_view: str = "mcp_external",
+    action_type: str = "save_gold_sft",
+    target_type: str = "qa_pair",
+    target_id: str = "",
+    payload: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """P47 讓外部 AI 對話也能將學習回饋／糾錯寫回 Loop A 雙層飛輪。"""
+    from engines.feedback_flywheel import record_feedback_event
+    return record_feedback_event(
+        source_view=source_view or "mcp_external",
+        action_type=action_type or "save_gold_sft",
+        target_type=target_type or "qa_pair",
+        target_id=target_id or "",
+        payload=payload or {},
+    )
+
+
+def tool_get_weak_statutes(limit: int = 20) -> Dict[str, Any]:
+    """P47 查詢使用者目前之弱點法條與曾錯考點清單（SM-2 `issue_mastery`）。"""
+    from engines.feedback_flywheel import get_weak_statutes_from_mastery
+    wmap = get_weak_statutes_from_mastery()
+    items = [{"issue_id": k, **v} for k, v in sorted(wmap.items(), key=lambda kv: (-int(kv[1].get("misses") or 0), float(kv[1].get("ease_factor") or 2.5)))]
+    return {"count": len(items), "weak_items": items[:max(1, min(int(limit or 20), 100))]}
+
+
+def tool_export_study_six_codes_pdf(
+    law_name: str,
+    article_spec: str = "184-188",
+    detail_mode: str = "full",
+    scope_mode: str = "range",
+    out_path: str = "",
+) -> Dict[str, Any]:
+    """P47 依章節、條號範圍或弱點＋筆記模式匯出紙本雙欄學習式六法 PDF（向量字型子集化）。"""
+    import tempfile
+    from engines.study_six_codes_pdf import export_study_six_codes_pdf_file
+    safe_lw = re.sub(r"[^\u4e00-\u9fffA-Za-z0-9]+", "_", str(law_name or "法典"))
+    safe_sp = re.sub(r"[^\u4e00-\u9fffA-Za-z0-9\-]+", "_", str(article_spec or scope_mode))
+    tgt = Path(out_path) if out_path else (Path(tempfile.gettempdir()) / f"study_six_{safe_lw}_{safe_sp}.pdf")
+    saved = export_study_six_codes_pdf_file(
+        law_name,
+        article_spec,
+        tgt,
+        detail_mode=detail_mode if detail_mode in ("full", "compact") else "full",
+        scope_mode=scope_mode if scope_mode in ("range", "chapter", "weak_and_notes") else "range",
+    )
+    return {"status": "ok", "pdf_path": str(saved), "size_bytes": int(saved.stat().st_size)}
+
+
 TOOL_REGISTRY: Dict[str, Dict[str, Any]] = {
     "search_judgments": {
         "handler": tool_search_judgments,
@@ -390,6 +453,69 @@ TOOL_REGISTRY: Dict[str, Dict[str, Any]] = {
                 "mutation_key": {"type": "string", "description": "Optional specific mutation key; auto-detects best match if omitted."},
             },
             "required": ["facts_text"],
+        },
+    },
+    "search_user_notes": {
+        "handler": tool_search_user_notes,
+        "description": "Full-text search over lossless personal Samsung Notes and lecture PDF chunks (user_note_chunks_fts).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string"},
+                "subject_filter": {"type": "string", "default": ""},
+                "limit": {"type": "integer", "default": 10},
+            },
+            "required": ["query"],
+        },
+    },
+    "get_statute_scoring_standards": {
+        "handler": tool_get_statute_scoring_standards,
+        "description": "Retrieve Taiwan Bar Exam scoring standard rubrics, keywords, and scholarly/practice notes for a statute article.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "law_name": {"type": "string"},
+                "article_no": {"type": "string"},
+                "limit": {"type": "integer", "default": 8},
+            },
+            "required": ["law_name", "article_no"],
+        },
+    },
+    "record_learning_feedback": {
+        "handler": tool_record_learning_feedback,
+        "description": "Record external AI/user learning feedback into Loop A closed-loop flywheel (user_feedback_events).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "source_view": {"type": "string", "default": "mcp_external"},
+                "action_type": {"type": "string", "default": "save_gold_sft"},
+                "target_type": {"type": "string", "default": "qa_pair"},
+                "target_id": {"type": "string", "default": ""},
+                "payload": {"type": "object", "default": {}},
+            },
+        },
+    },
+    "get_weak_statutes": {
+        "handler": tool_get_weak_statutes,
+        "description": "List the user's weak statutes and missed exam issues from SM-2 issue_mastery.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"limit": {"type": "integer", "default": 20}},
+        },
+    },
+    "export_study_six_codes_pdf": {
+        "handler": tool_export_study_six_codes_pdf,
+        "description": "Generate a double-column print Study Six Codes PDF (subsetted CJK vector fonts) by range, chapter, or weak+notes.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "law_name": {"type": "string"},
+                "article_spec": {"type": "string", "default": "184-188"},
+                "detail_mode": {"type": "string", "enum": ["full", "compact"], "default": "full"},
+                "scope_mode": {"type": "string", "enum": ["range", "chapter", "weak_and_notes"], "default": "range"},
+                "out_path": {"type": "string", "default": ""},
+            },
+            "required": ["law_name"],
         },
     },
 }

@@ -126,6 +126,42 @@ def render(ctx: Dict[str, Any]) -> None:
                     st.markdown("#### 試題內容：")
                     st.write(text)
 
+                    # P47 聯動相關個人筆記與評分標準給分點
+                    try:
+                        from engines.statute_registry import extract_grounded_statutes
+                        from engines.feedback_flywheel import get_scoring_standards_for_statute
+                        _bq_stats = extract_grounded_statutes(f"{subj} {text[:800]}", limit=2, for_display=True)
+                        if _bq_stats:
+                            _blw, _brest = _bq_stats[0].split("第", 1)
+                            _bsts = get_scoring_standards_for_statute(_blw, _brest[:-1], limit=2)
+                            if _bsts:
+                                st.info("📌 **評分標準給分點提示（" + _bq_stats[0] + "）：** " + str(_bsts[0].get("rubric_excerpt") or "")[:240])
+                    except Exception as _be_exc:
+                        logger.debug("bank scoring hint skipped: %s", _be_exc)
+
+                    # P47 Loop A：弱點自我標記，即時寫入 issue_mastery 與 user_feedback_events
+                    _bm1, _bm2 = st.columns(2)
+                    with _bm1:
+                        if st.button("🔥 標記本題為弱點（排入 SRS 複習）", key=f"btn_bank_weak_{e_id}", width="stretch"):
+                            from engines.query_service import record_mastery_bundle
+                            from engines.feedback_flywheel import record_feedback_event
+                            from engines.statute_registry import extract_grounded_statutes
+                            _ws = extract_grounded_statutes(f"{subj} {text[:600]}", limit=1, for_display=True)
+                            _wiid = _ws[0] if _ws else f"bank::{e_id}"
+                            record_mastery_bundle(issue_id=_wiid, subject=subj, title=f"{yr}{sch}｜{subj}：{text[:28]}", quality=1)
+                            record_feedback_event(source_view="mode_bank", action_type="mark_weak_exam", target_type="exam_item", target_id=str(e_id), payload={"subject": subj, "statute": _wiid})
+                            st.toast(f"已標記弱點並同步至六法徽章：{_wiid}")
+                    with _bm2:
+                        if st.button("✅ 已精熟掌握本題", key=f"btn_bank_ok_{e_id}", width="stretch"):
+                            from engines.query_service import record_mastery_bundle
+                            from engines.feedback_flywheel import record_feedback_event
+                            from engines.statute_registry import extract_grounded_statutes
+                            _ws = extract_grounded_statutes(f"{subj} {text[:600]}", limit=1, for_display=True)
+                            _wiid = _ws[0] if _ws else f"bank::{e_id}"
+                            record_mastery_bundle(issue_id=_wiid, subject=subj, title=f"{yr}{sch}｜{subj}：{text[:28]}", quality=5)
+                            record_feedback_event(source_view="mode_bank", action_type="mark_mastered_exam", target_type="exam_item", target_id=str(e_id), payload={"subject": subj, "statute": _wiid})
+                            st.toast(f"已更新精熟度：{_wiid}")
+
 
                     # 若文字較短（如掃描影像），提供 OCR 按鈕
                     if "[試題掃描檔" in text or len(text) < 100:

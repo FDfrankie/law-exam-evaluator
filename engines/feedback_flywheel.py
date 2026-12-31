@@ -125,6 +125,36 @@ def ensure_flywheel_schema(conn: sqlite3.Connection) -> None:
             chunk_text,
             search_tokens
         );
+
+        CREATE TABLE IF NOT EXISTS exam_scoring_standards (
+            std_id TEXT PRIMARY KEY,
+            canonical_statute TEXT DEFAULT '',
+            law_name TEXT DEFAULT '',
+            article_no TEXT DEFAULT '',
+            domain TEXT DEFAULT '',
+            topic TEXT DEFAULT '',
+            keyword TEXT DEFAULT '',
+            precedent_reference TEXT DEFAULT '',
+            rubric_excerpt TEXT DEFAULT '',
+            case_url TEXT DEFAULT '',
+            source_file TEXT DEFAULT ''
+        );
+        CREATE INDEX IF NOT EXISTS idx_ess_canon ON exam_scoring_standards(canonical_statute);
+        CREATE INDEX IF NOT EXISTS idx_ess_law_art ON exam_scoring_standards(law_name, article_no);
+
+        CREATE TABLE IF NOT EXISTS constitutional_cases_index (
+            case_no TEXT PRIMARY KEY,
+            kind TEXT DEFAULT '',
+            title TEXT DEFAULT '',
+            issue TEXT DEFAULT '',
+            holding TEXT DEFAULT '',
+            reasoning TEXT DEFAULT '',
+            outcome TEXT DEFAULT '',
+            statutes_json TEXT DEFAULT '[]',
+            ruling_date TEXT DEFAULT '',
+            data_url TEXT DEFAULT ''
+        );
+        CREATE INDEX IF NOT EXISTS idx_cci_outcome ON constitutional_cases_index(outcome);
         """
     )
     # 確保 judgment_issue_labels 具 P46 新欄位
@@ -683,3 +713,175 @@ def export_flywheel_datasets(db_path: Optional[Path] = None) -> Dict[str, Any]:
         "sft_new_written": len(sft_rows),
         "train_gold_overlap": overlap,
     }
+
+
+def get_scoring_standards_for_statute(
+    law_name: str,
+    article_no: str,
+    *,
+    db_path: Optional[Path] = None,
+    limit: int = 8,
+) -> List[Dict[str, Any]]:
+    """查詢指定法條之歷屆評分標準給分關鍵字與學說／實務對照。"""
+    from engines.statute_registry import normalize_article_no, normalize_canonical_law
+    p = _db_path(db_path)
+    if not p.exists():
+        return []
+    disp_lw = normalize_canonical_law(law_name, for_display=True)
+    off_lw = normalize_canonical_law(law_name, for_display=False)
+    ano = normalize_article_no(article_no)
+    canon_d = f"{disp_lw}第{ano}條"
+    canon_o = f"{off_lw}第{ano}條"
+    conn = open_sqlite_ro(p, timeout=15.0, use_ssd_mirror=True)
+    try:
+        tbls = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+        if "exam_scoring_standards" not in tbls:
+            return []
+        rows = conn.execute(
+            """
+            SELECT std_id, canonical_statute, domain, topic, keyword, precedent_reference, rubric_excerpt, case_url, source_file
+            FROM exam_scoring_standards
+            WHERE canonical_statute IN (?, ?) OR (law_name IN (?, ?) AND article_no = ?)
+            LIMIT ?
+            """,
+            (canon_d, canon_o, disp_lw, off_lw, ano, max(1, int(limit))),
+        ).fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        conn.close()
+
+
+def seed_flywheel_from_existing_corpora(
+    *,
+    db_path: Optional[Path] = None,
+    max_dpo_seeds: int = 120,
+    max_grpo_seeds: int = 80,
+) -> Dict[str, Any]:
+    """
+    P47 Loop B 訓練資料冷啟動種子灌入：
+    從 `scoring_standards/`、`evaluation_reports/`、`constitutional_cases_index` 與 `judgment_issue_labels`
+    產生可追溯來源（`source="corpus_seed"`，嚴格區分 `source="user_live"`）之初始：
+    - `data/dpo_preference_pairs.jsonl`
+    - `data/grpo_user_feedback.jsonl`
+    嚴守 `train_gold_overlap == 0`（排除 `grpo_eval_gold.jsonl` 內所有題幹）。
+    """
+    p = _db_path(db_path)
+    data_root = Path(DATA_DIR)
+    data_root.mkdir(parents=True, exist_ok=True)
+    now = _now_iso()
+
+    gold_facts: Set[str] = set()
+    gold_p = data_root / "grpo_eval_gold.jsonl"
+    if gold_p.exists():
+        for ln in gold_p.read_text(encoding="utf-8").splitlines():
+            if ln.strip():
+                try:
+                    gold_facts.add(str(json.loads(ln).get("fact") or "").strip())
+                except Exception:
+                    pass
+
+    # 先保留任何已存在的 user_live 資料
+    def _load_live(fp: Path) -> List[Dict[str, Any]]:
+        if not fp.exists():
+            return []
+        kept: List[Dict[str, Any]] = []
+        for ln in fp.read_text(encoding="utf-8").splitlines():
+            if not ln.strip():
+                continue
+            try:
+                it = json.loads(ln)
+                if it.get("source") != "corpus_seed":
+                    kept.append(it)
+            except Exception:
+                pass
+        return kept
+
+    dpo_path = data_root / "dpo_preference_pairs.jsonl"
+    grpo_path = data_root / "grpo_user_feedback.jsonl"
+    dpo_rows = _load_live(dpo_path)
+    grpo_rows = _load_live(grpo_path)
+    seen_dpo_prompts = {str(r.get("prompt") or "") for r in dpo_rows}
+    seen_grpo_facts = {str(r.get("fact") or "") for r in grpo_rows}
+
+    dpo_seeded = 0
+    grpo_seeded = 0
+
+    if p.exists():
+        conn = open_sqlite_ro(p, timeout=20.0, use_ssd_mirror=True)
+        try:
+            tbls = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+            # 1) 從 exam_scoring_standards 建立 DPO 偏好對（高分實務+學說評分標準 vs 缺漏法條/無理由籠統作答）
+            if "exam_scoring_standards" in tbls:
+                for st, topic, prec_ref, rubric in conn.execute(
+                    "SELECT canonical_statute, topic, precedent_reference, rubric_excerpt FROM exam_scoring_standards WHERE rubric_excerpt != '' LIMIT ?",
+                    (max_dpo_seeds * 2,),
+                ).fetchall():
+                    if dpo_seeded >= max_dpo_seeds:
+                        break
+                    topic_s = str(topic or "").strip()
+                    rub_s = str(rubric or "").strip()
+                    if len(rub_s) < 40 or not topic_s:
+                        continue
+                    prompt = f"請依台灣現行法與實務見解剖析爭點「{topic_s}」（關聯：{st or '綜合'}）。"
+                    if prompt in seen_dpo_prompts or prompt in gold_facts:
+                        continue
+                    seen_dpo_prompts.add(prompt)
+                    dpo_rows.append({
+                        "prompt": prompt,
+                        "chosen": rub_s[:900] + (f"\n指標實務：{prec_ref}" if prec_ref else ""),
+                        "rejected": f"本題涉及「{topic_s}」，依相關法律規定處理即可，視個案情況認定。",
+                        "source": "corpus_seed",
+                        "seed_origin": "exam_scoring_standards",
+                        "created_at": now,
+                    })
+                    dpo_seeded += 1
+
+            # 2) 從 judgment_issue_labels 建立 GRPO 正負對比樣本（實質核心 vs 非實質程序裁定）
+            if "judgment_issue_labels" in tbls:
+                sub_rows = conn.execute(
+                    """
+                    SELECT case_id, canonical_statute, issue_id, holding_quote
+                    FROM judgment_issue_labels
+                    WHERE is_substantive_holding = 1 AND authority_score >= 80 AND length(holding_quote) >= 45
+                    ORDER BY final_rank_score DESC
+                    LIMIT ?
+                    """,
+                    (max_grpo_seeds,),
+                ).fetchall()
+                for cid, st, iid, qtxt in sub_rows:
+                    fact_s = re.sub(r"\s+", " ", str(qtxt or "")).strip()[:400]
+                    if not fact_s or fact_s in gold_facts or fact_s in seen_grpo_facts:
+                        continue
+                    seen_grpo_facts.add(fact_s)
+                    grpo_rows.append({
+                        "fact": fact_s,
+                        "expected_issues": [str(iid)],
+                        "expected_statutes": [str(st)] if st else [],
+                        "rejected_issues": ["程序不受理／駁回聲請"],
+                        "source": "corpus_seed",
+                        "seed_origin": f"judgment_issue_labels:{cid}",
+                        "created_at": now,
+                    })
+                    grpo_seeded += 1
+                    if grpo_seeded >= max_grpo_seeds:
+                        break
+        finally:
+            conn.close()
+
+    with open(dpo_path, "w", encoding="utf-8") as f:
+        for it in dpo_rows:
+            f.write(json.dumps(it, ensure_ascii=False) + "\n")
+    with open(grpo_path, "w", encoding="utf-8") as f:
+        for it in grpo_rows:
+            f.write(json.dumps(it, ensure_ascii=False) + "\n")
+
+    overlap = sum(1 for r in grpo_rows if str(r.get("fact") or "").strip() in gold_facts)
+    return {
+        "status": "ok",
+        "dpo_total": len(dpo_rows),
+        "dpo_seeded": dpo_seeded,
+        "grpo_total": len(grpo_rows),
+        "grpo_seeded": grpo_seeded,
+        "train_gold_overlap": overlap,
+    }
+

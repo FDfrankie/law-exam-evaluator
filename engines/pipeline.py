@@ -95,13 +95,14 @@ def run_incremental_pipeline(*, force: bool = False, dry_run: bool = False) -> D
     from legal_kg_builder import build_legal_kg
     from rlvr_issue_trainer import build_grpo_dataset_from_local_dbs
     from engines.data_integrator import sync_all_notes_and_media_manifest
-    from engines.feedback_flywheel import export_flywheel_datasets, get_flywheel_metrics
+    from engines.feedback_flywheel import export_flywheel_datasets, get_flywheel_metrics, seed_flywheel_from_existing_corpora
 
-    notes_sync_res = sync_all_notes_and_media_manifest(max_new_pdfs=20, update_cache=True)
+    notes_sync_res = sync_all_notes_and_media_manifest(max_new_pdfs=500, max_pdf_mb=0.0, include_resource_lnk=True, max_resource_files=120, update_cache=True)
     purify_res = repair_and_purify_index_incremental()
     kg_res = build_legal_kg()
     grpo_res = build_grpo_dataset_from_local_dbs()
     flywheel_res = export_flywheel_datasets()
+    seed_res = seed_flywheel_from_existing_corpora()
     flywheel_metrics = get_flywheel_metrics()
     integrity = check_sidecars_and_mother_dbs()
 
@@ -113,6 +114,7 @@ def run_incremental_pipeline(*, force: bool = False, dry_run: bool = False) -> D
         "kg": kg_res,
         "grpo": grpo_res,
         "flywheel_export": flywheel_res,
+        "flywheel_seed": seed_res,
         "flywheel_metrics": flywheel_metrics,
         "integrity": integrity,
         "elapsed_sec": round(time.perf_counter() - t0, 2),

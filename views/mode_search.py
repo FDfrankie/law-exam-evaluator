@@ -372,6 +372,31 @@ def render(ctx: Dict[str, Any]) -> None:
                             st.link_button("🏛️ 司法院直連全文", official_link, width="stretch")
                         with b_c5:
                             st.link_button("⚖️ 司法院法學檢索", "https://jirs.judicial.gov.tw/Index.aspx", width="stretch")
+
+                        # P47 Loop A：檢索結果即時正負回饋與黃金 SFT 收錄（寫入 user_feedback_events 與 retrieval_weight_deltas）
+                        _sfb1, _sfb2, _sfb3 = st.columns(3)
+                        _q_ctx_str = f"{lb_cause} {lb_argument} {lb_statute} {lb_opinion}".strip() or c_id
+                        with _sfb1:
+                            if st.button("👍 精準命中", key=f"btn_m5_fb_pos_{idx}", width="stretch"):
+                                from engines.feedback_flywheel import record_xray_feedback
+                                record_xray_feedback(fact_text=_q_ctx_str, issue_id=c_id, is_positive=True, source_view="mode_search")
+                                st.toast(f"已記錄精準命中並強化權重：{c_id}")
+                        with _sfb2:
+                            if st.button("👎 離題降權", key=f"btn_m5_fb_neg_{idx}", width="stretch"):
+                                from engines.feedback_flywheel import record_xray_feedback
+                                record_xray_feedback(fact_text=_q_ctx_str, issue_id=c_id, is_positive=False, source_view="mode_search")
+                                st.toast(f"已記錄離題降權：{c_id}")
+                        with _sfb3:
+                            if st.button("⭐ 存為黃金 SFT", key=f"btn_m5_fb_sft_{idx}", width="stretch"):
+                                from engines.feedback_flywheel import record_feedback_event
+                                record_feedback_event(
+                                    source_view="mode_search",
+                                    action_type="save_gold_sft",
+                                    target_type="search_result",
+                                    target_id=c_id,
+                                    payload={"question": _q_ctx_str, "answer": f"{c_id}：{str(r.get('holding') or r.get('issue') or r.get('title') or '')[:2000]}"},
+                                )
+                                st.toast(f"已收錄為黃金 SFT 樣本：{c_id}")
                 try:
                     from views.judgment_matrix import render_judgment_matrix_section
                     render_judgment_matrix_section(lb_results, session_prefix="m5_adv_matrix")
