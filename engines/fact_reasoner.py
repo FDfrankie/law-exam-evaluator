@@ -109,6 +109,7 @@ class HybridFactIssueEngine:
         self._verified_statute_cache: Dict[str, bool] = {}
         self._notes_fts_conn: Any = None
         self._notes_fts_db_sig: Tuple[str, float] = ("", 0.0)
+        self._notes_fts_last_stat_ts: float = 0.0
         self._notes_fts_lru: Dict[str, List[Dict[str, Any]]] = {}
         # 稀疏倒排 posting table：gram -> (doc_indices_arr, bm25_w_arr, tfidf_w_arr)
         self._gram_postings: Dict[str, Tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
@@ -673,7 +674,7 @@ class HybridFactIssueEngine:
         }
 
     def _fast_search_user_notes(self, query: str, limit: int = 4) -> List[Dict[str, Any]]:
-        """複用單一 SSD RO 連線查詢 `user_note_chunks_fts`（維持 P95 < 50ms 同時回傳無損筆記）。"""
+        """複用單一 SSD RO 連線查詢 `user_note_chunks_fts`（P48：60 秒 stat() 節流消除 DriveFS 抖動 + 512 LRU）。"""
         cached = self._notes_fts_lru.get(query)
         if cached is not None:
             return cached
@@ -681,29 +682,35 @@ class HybridFactIssueEngine:
         from engines.judgment_classifier import build_fts_query_expression
         from engines.storage_manager import open_sqlite_ro
 
-        p = get_statute_issue_db_path()
-        if not p.exists():
-            return []
-        try:
-            mt = p.stat().st_mtime
-        except OSError:
-            return []
-        sig = (str(p), mt)
-        if self._notes_fts_conn is None or self._notes_fts_db_sig != sig:
-            if self._notes_fts_conn is not None:
-                try:
-                    self._notes_fts_conn.close()
-                except Exception:
-                    pass
-            conn = open_sqlite_ro(p, timeout=10.0, use_ssd_mirror=True)
-            tbls = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
-            if "user_note_chunks_fts" not in tbls:
-                conn.close()
+        now_m = time.monotonic()
+        need_check = (self._notes_fts_conn is None) or ((now_m - self._notes_fts_last_stat_ts) >= 60.0)
+        if need_check:
+            p = get_statute_issue_db_path()
+            if not p.exists():
                 return []
-            self._notes_fts_conn = conn
-            self._notes_fts_db_sig = sig
-            self._notes_fts_lru.clear()
+            try:
+                mt = p.stat().st_mtime
+            except OSError:
+                return []
+            self._notes_fts_last_stat_ts = now_m
+            sig = (str(p), mt)
+            if self._notes_fts_conn is None or self._notes_fts_db_sig != sig:
+                if self._notes_fts_conn is not None:
+                    try:
+                        self._notes_fts_conn.close()
+                    except Exception:
+                        pass
+                conn = open_sqlite_ro(p, timeout=10.0, use_ssd_mirror=True)
+                tbls = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+                if "user_note_chunks_fts" not in tbls:
+                    conn.close()
+                    return []
+                self._notes_fts_conn = conn
+                self._notes_fts_db_sig = sig
+                self._notes_fts_lru.clear()
 
+        if self._notes_fts_conn is None:
+            return []
         fts_expr = build_fts_query_expression(query)
         if not fts_expr:
             return []
@@ -714,7 +721,7 @@ class HybridFactIssueEngine:
                 (fts_expr, max(1, int(limit))),
             ).fetchall()
         ]
-        if len(self._notes_fts_lru) >= 128:
+        if len(self._notes_fts_lru) >= 512:
             self._notes_fts_lru.clear()
         self._notes_fts_lru[query] = rows
         return rows

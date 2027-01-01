@@ -38,6 +38,7 @@ ROOT_DIR = Path(__file__).resolve().parent.parent.parent
 _TEXT_EXTS = {".txt", ".md"}
 _IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
 _DOCX_EXTS = {".docx"}
+_PPTX_EXTS = {".pptx"}
 
 
 def _sha256_file(path: Path, *, max_bytes: int = 0) -> str:
@@ -116,39 +117,101 @@ def _infer_subject_from_filename(name: str) -> str:
     return "綜合"
 
 
-def _extract_pdf_text_streaming(fp: Path, fitz_mod: Any, *, max_pages: int = 60) -> Tuple[str, int]:
-    """逐頁流式抽取 PDF 文字層（記憶體友善、支援大檔 PDF 不跳過）。"""
+def _extract_pdf_text_streaming(fp: Path, fitz_mod: Any, *, max_pages: int = 0) -> Tuple[str, int]:
+    """逐頁流式抽取 PDF 文字層（`max_pages=0` 代表全本無截斷，逐頁釋放記憶體、單頁異常安全跳過）。"""
     parts: List[str] = []
     page_cnt = 0
     doc = fitz_mod.open(str(fp))
     try:
         page_cnt = len(doc)
-        for p_i in range(min(page_cnt, max_pages)):
-            pg = doc[p_i]
-            t = pg.get_text("text")
-            if t:
-                parts.append(t)
-            del pg
+        limit = page_cnt if (not max_pages or max_pages <= 0) else min(page_cnt, int(max_pages))
+        for p_i in range(limit):
+            try:
+                pg = doc[p_i]
+                t = pg.get_text("text")
+                if t:
+                    parts.append(t)
+                del pg
+            except Exception as pg_exc:
+                logger.debug("PDF page %d skipped (%s): %s", p_i, fp.name, pg_exc)
     finally:
         doc.close()
     return "\n".join(parts).strip(), page_cnt
+
+
+def _extract_pptx_text(fp: Path) -> Tuple[str, int]:
+    """抽取 `.pptx` 每張投影片標題、內文、表格與備忘稿 speaker notes（python-pptx 優先，XML zipfile 備援）。"""
+    parts: List[str] = []
+    slides_count = 0
+    try:
+        from pptx import Presentation
+        prs = Presentation(str(fp))
+        slides_count = len(prs.slides)
+        for s_i, slide in enumerate(prs.slides, 1):
+            s_lines: List[str] = []
+            for shp in slide.shapes:
+                if getattr(shp, "has_text_frame", False) and shp.text_frame:
+                    t = (shp.text_frame.text or "").strip()
+                    if t:
+                        s_lines.append(t)
+                if getattr(shp, "has_table", False) and shp.table:
+                    for row in shp.table.rows:
+                        row_txt = " | ".join((cell.text or "").strip() for cell in row.cells if (cell.text or "").strip())
+                        if row_txt:
+                            s_lines.append(row_txt)
+            if getattr(slide, "has_notes_slide", False) and slide.notes_slide and slide.notes_slide.notes_text_frame:
+                nt = (slide.notes_slide.notes_text_frame.text or "").strip()
+                if nt:
+                    s_lines.append(f"[備忘稿] {nt}")
+            if s_lines:
+                parts.append(f"【投影片 {s_i}】\n" + "\n".join(s_lines))
+        return "\n\n".join(parts).strip(), slides_count
+    except Exception as exc:
+        logger.debug("python-pptx fallback to XML (%s): %s", fp.name, exc)
+    # Fallback: zipfile + XML
+    try:
+        import zipfile
+        import xml.etree.ElementTree as ET
+        with zipfile.ZipFile(str(fp), "r") as zf:
+            slide_names = sorted(
+                [n for n in zf.namelist() if re.match(r"^ppt/slides/slide\d+\.xml$", n)],
+                key=lambda x: int(re.search(r"(\d+)", x).group(1)),
+            )
+            slides_count = len(slide_names)
+            for idx, sn in enumerate(slide_names, 1):
+                root = ET.fromstring(zf.read(sn))
+                txts = [el.text.strip() for el in root.iter() if el.tag.endswith("}t") and el.text and el.text.strip()]
+                if txts:
+                    parts.append(f"【投影片 {idx}】\n" + " ".join(txts))
+        return "\n\n".join(parts).strip(), slides_count
+    except Exception as zexc:
+        logger.debug("PPTX XML extraction failed (%s): %s", fp.name, zexc)
+        return "", 0
 
 
 def _extract_docx_text(fp: Path) -> str:
     try:
         from docx import Document
         d = Document(str(fp))
-        return "\n".join(p.text for p in d.paragraphs if p.text and p.text.strip()).strip()
+        lines = [p.text for p in d.paragraphs if p.text and p.text.strip()]
+        for tbl in d.tables:
+            for row in tbl.rows:
+                rt = " | ".join((c.text or "").strip() for c in row.cells if (c.text or "").strip())
+                if rt:
+                    lines.append(rt)
+        return "\n".join(lines).strip()
     except Exception:
         return ""
 
 
 def sync_all_notes_and_media_manifest(
     *,
-    max_new_pdfs: int = 500,
-    max_pdf_mb: float = 0.0,  # 0 = 不跳過大檔 PDF，全部串流檢測文字層！
+    max_new_pdfs: int = 0,  # P48: 0 = 全掃無截斷
+    max_pdf_mb: float = 0.0,  # 0 = 不跳過大檔 PDF
+    max_pdf_pages: int = 0,  # P48: 0 = 全本無截斷
     include_resource_lnk: bool = True,
-    max_resource_files: int = 120,
+    max_resource_files: int = 0,  # P48: 0 = 全掃無截斷
+    checkpoint_every: int = 25,
     update_cache: bool = True,
 ) -> Dict[str, Any]:
     """
@@ -177,7 +240,10 @@ def sync_all_notes_and_media_manifest(
     updated_text = 0
     skipped_unchanged = 0
     large_pdf_extracted = 0
+    pptx_extracted = 0
     resource_files_seen = 0
+    total_files_scanned = 0
+    dirty_since_save = 0
     unocr_items: List[Dict[str, Any]] = []
     pdf_parsed_count = 0
 
@@ -189,6 +255,12 @@ def sync_all_notes_and_media_manifest(
         except ImportError:
             fitz = None
 
+    def _flush_cache() -> None:
+        nonlocal dirty_since_save
+        if update_cache and dirty_since_save > 0:
+            cache_p.write_text(json.dumps(cache_obj, ensure_ascii=False), encoding="utf-8")
+            dirty_since_save = 0
+
     for sdir in existing_dirs:
         is_ext_resource = (sdir.name == "資源")
         ext_count_here = 0
@@ -196,13 +268,14 @@ def sync_all_notes_and_media_manifest(
             if not fp.is_file() or fp.name == "desktop.ini" or "_cache" in fp.parts:
                 continue
             ext = fp.suffix.lower()
-            if ext not in (_TEXT_EXTS | _IMAGE_EXTS | _DOCX_EXTS | {".pdf"}):
+            if ext not in (_TEXT_EXTS | _IMAGE_EXTS | _DOCX_EXTS | _PPTX_EXTS | {".pdf"}):
                 continue
             if is_ext_resource:
-                if ext_count_here >= max_resource_files:
+                if max_resource_files and max_resource_files > 0 and ext_count_here >= max_resource_files:
                     break
                 ext_count_here += 1
                 resource_files_seen += 1
+            total_files_scanned += 1
 
             subj = _infer_subject_from_filename(fp.name)
             rel_path = str(fp)
@@ -292,8 +365,26 @@ def sync_all_notes_and_media_manifest(
                     }
                     known_sha.add(fsha)
                     added_text += 1
+            elif ext in _PPTX_EXTS:
+                txt, scnt = _extract_pptx_text(fp)
+                if len(txt) >= 15:
+                    cache_obj[fp.name] = {
+                        "subject": subj, "text": txt, "size_mb": size_mb,
+                        "size_bytes": size_bytes, "mtime_ns": mtime_ns,
+                        "logical_key": fp.stem, "sha256": fsha, "source_path": rel_path,
+                        "slides_count": scnt, "kind": "pptx",
+                    }
+                    known_sha.add(fsha)
+                    pptx_extracted += 1
+                    dirty_since_save += 1
+                    if is_update:
+                        updated_text += 1
+                    else:
+                        added_text += 1
+                    if checkpoint_every > 0 and dirty_since_save >= checkpoint_every:
+                        _flush_cache()
             elif ext == ".pdf":
-                if pdf_parsed_count >= max_new_pdfs or fitz is None:
+                if (max_new_pdfs and max_new_pdfs > 0 and pdf_parsed_count >= max_new_pdfs) or fitz is None:
                     unocr_items.append({
                         "filename": fp.name, "path": rel_path, "subject": subj,
                         "kind": "pdf_deferred", "pages": 0, "size_mb": size_mb,
@@ -302,9 +393,9 @@ def sync_all_notes_and_media_manifest(
                     continue
                 pdf_parsed_count += 1
                 try:
-                    txt, page_cnt = _extract_pdf_text_streaming(fp, fitz, max_pages=60)
-                    if pdf_parsed_count % 15 == 0:
-                        logger.info("PDF sync progress: parsed=%d, added=%d, large=%d, current=%s", pdf_parsed_count, added_text, large_pdf_extracted, fp.name)
+                    txt, page_cnt = _extract_pdf_text_streaming(fp, fitz, max_pages=max_pdf_pages)
+                    if pdf_parsed_count % 25 == 0:
+                        logger.info("PDF sync progress: parsed=%d, added=%d, pptx=%d, large=%d, current=%s", pdf_parsed_count, added_text, pptx_extracted, large_pdf_extracted, fp.name)
                 except Exception as exc:
                     logger.debug("PDF parse skipped (%s): %s", fp.name, exc)
                     continue
@@ -313,14 +404,18 @@ def sync_all_notes_and_media_manifest(
                         "subject": subj, "text": txt, "size_mb": size_mb,
                         "size_bytes": size_bytes, "mtime_ns": mtime_ns,
                         "logical_key": fp.stem, "sha256": fsha, "source_path": rel_path,
+                        "pages": page_cnt, "kind": "pdf",
                     }
                     known_sha.add(fsha)
+                    dirty_since_save += 1
                     if size_mb >= 10.0:
                         large_pdf_extracted += 1
                     if is_update:
                         updated_text += 1
                     else:
                         added_text += 1
+                    if checkpoint_every > 0 and dirty_since_save >= checkpoint_every:
+                        _flush_cache()
                 else:
                     unocr_items.append({
                         "filename": fp.name, "path": rel_path, "subject": subj,
@@ -328,8 +423,7 @@ def sync_all_notes_and_media_manifest(
                         "sha256": fsha, "ocr_status": "pending_ocr",
                     })
 
-    if update_cache and (added_text > 0 or updated_text > 0):
-        cache_p.write_text(json.dumps(cache_obj, ensure_ascii=False), encoding="utf-8")
+    _flush_cache()
 
     manifest_p = data_root / "unocr_media_manifest.json"
     manifest_payload = {
@@ -343,10 +437,12 @@ def sync_all_notes_and_media_manifest(
     return {
         "scanned_dirs": len(existing_dirs),
         "scanned_dir_paths": [str(d) for d in existing_dirs],
+        "total_files_scanned": total_files_scanned,
         "resource_files_seen": resource_files_seen,
         "cache_entries_total": len(cache_obj),
         "added_text_entries": added_text,
         "updated_text_entries": updated_text,
+        "pptx_extracted": pptx_extracted,
         "large_pdf_extracted": large_pdf_extracted,
         "pdfs_parsed": pdf_parsed_count,
         "skipped_unchanged": skipped_unchanged,

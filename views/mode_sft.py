@@ -1050,5 +1050,15 @@ def render(ctx: Dict[str, Any]) -> None:
                     with st.spinner("正在將人工標註／X光糾錯／問答回饋匯出為 DPO / GRPO / SFT..."):
                         from engines.feedback_flywheel import export_flywheel_datasets
                         st.json(export_flywheel_datasets())
+                try:
+                    from engines.batch_ocr_pipeline import detect_available_ocr_backends
+                    _ocr_info = detect_available_ocr_backends()
+                    st.caption(f"🔎 批次 OCR 後端偵測：`{', '.join(_ocr_info.get('available_backends') or ['無'])}`（首選：`{_ocr_info.get('preferred')}`）")
+                except Exception:
+                    pass
+                if st.button("🔎 執行斷點續跑批次 OCR（每次 5 份）", key="btn_dev_run_batch_ocr", width="stretch"):
+                    with st.spinner("正在執行手寫筆記／掃描 PDF 批次 OCR..."):
+                        from engines.batch_ocr_pipeline import run_batch_ocr
+                        st.json(run_batch_ocr(max_files=5, max_pages_per_pdf=2))
             from developer_file_manager import render_developer_file_manager
             render_developer_file_manager()

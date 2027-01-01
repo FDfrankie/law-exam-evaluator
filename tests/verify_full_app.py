@@ -3363,6 +3363,101 @@ def test_126_p47_untruncated_study_pdf_full_and_weak_modes() -> None:
         doc.close()
 
 
+def test_127_p48_data_integrator_unlimited_and_pptx_support() -> None:
+    import inspect, tempfile
+    from pathlib import Path
+    from engines.data_integrator import _extract_pptx_text, sync_all_notes_and_media_manifest
+
+    sig = inspect.signature(sync_all_notes_and_media_manifest)
+    assert sig.parameters["max_new_pdfs"].default == 0, "max_new_pdfs default must be 0 (unlimited)"
+    assert sig.parameters["max_resource_files"].default == 0, "max_resource_files default must be 0 (unlimited)"
+    assert sig.parameters["max_pdf_pages"].default == 0, "max_pdf_pages default must be 0 (unlimited)"
+
+    from pptx import Presentation
+    with tempfile.TemporaryDirectory() as td:
+        tp = Path(td) / "sample_law.pptx"
+        prs = Presentation()
+        s = prs.slides.add_slide(prs.slide_layouts[1])
+        s.shapes.title.text = "民法第184條侵權責任"
+        s.placeholders[1].text = "故意或過失不法侵害他人權利"
+        s.notes_slide.notes_text_frame.text = "備忘稿：注意純粹經濟上損失"
+        prs.save(str(tp))
+        txt, scnt = _extract_pptx_text(tp)
+        assert scnt == 1 and "民法第184條" in txt and "純粹經濟上損失" in txt, f"Bad PPTX extract: {scnt}, {txt}"
+
+
+def test_128_p48_zero_synthetic_prompts_in_live_db_and_audit_50() -> None:
+    import re
+    from pathlib import Path
+    from engines.storage_manager import open_sqlite_ro
+
+    data_root = Path(__file__).resolve().parent.parent.parent / "data"
+    idx_p = data_root / "statute_issue_index.db"
+    if idx_p.exists():
+        c = open_sqlite_ro(idx_p, timeout=20.0, use_ssd_mirror=True)
+        try:
+            b1 = c.execute("SELECT COUNT(*) FROM judgment_issue_labels WHERE case_id GLOB '憲法法庭判決_[0-9]*' OR holding_quote LIKE '%你是一位憲法與公法學專精%' OR holding_quote LIKE '%司律閱卷委員%'").fetchone()[0]
+            b2 = c.execute("SELECT COUNT(*) FROM labeled_judgments_fts WHERE case_id LIKE '憲法法庭判決_%' OR holding_quote LIKE '%你是一位憲法與公法學專精%' OR holding_quote LIKE '%司律閱卷委員%'").fetchone()[0]
+            c100 = c.execute("SELECT COUNT(*) FROM judgment_issue_labels WHERE (case_id LIKE '%憲裁%' OR holding_quote LIKE '本件不受理%') AND authority_score >= 100").fetchone()[0]
+            assert b1 == 0 and b2 == 0 and c100 == 0, f"Synthetic/const-100 residue: labels={b1}, fts={b2}, const100={c100}"
+        finally:
+            c.close()
+    audit_p = data_root / "label_audit_sample_50.md"
+    if audit_p.exists():
+        txt = audit_p.read_text(encoding="utf-8")
+        assert "你是一位憲法與公法學專精" not in txt and "憲法法庭判決_" not in txt
+        cids = [ln.split("|")[2].strip() for ln in txt.splitlines() if re.match(r"^\|\s*\d+\s*\|", ln)]
+        assert len(cids) == 50 and len(set(cids)) == 50
+
+
+def test_129_p48_fact_reasoner_stat_throttle_and_lru() -> None:
+    from pathlib import Path
+    src = (Path(__file__).resolve().parent.parent / "engines" / "fact_reasoner.py").read_text(encoding="utf-8")
+    assert "_notes_fts_last_stat_ts" in src and ">= 60.0" in src and ">= 512" in src
+
+
+def test_130_p48_batch_ocr_pipeline_mock_and_graceful_fallback() -> None:
+    import json, tempfile
+    from pathlib import Path
+    from PIL import Image
+    from engines.batch_ocr_pipeline import detect_available_ocr_backends, run_batch_ocr
+    from engines.judgment_classifier import init_statute_issue_index_schema
+    from engines.storage_manager import open_sqlite_rw
+
+    info = detect_available_ocr_backends()
+    assert "available_backends" in info and "preferred" in info
+    with tempfile.TemporaryDirectory() as td:
+        td_p = Path(td)
+        img_p = td_p / "note_184.png"
+        Image.new("RGB", (64, 32), color=(255, 255, 255)).save(str(img_p))
+        man_p = td_p / "manifest.json"
+        man_p.write_text(json.dumps({"items": [{"filename": "note_184.png", "path": str(img_p), "subject": "債總", "kind": "image", "ocr_status": "pending_ocr"}]}, ensure_ascii=False), encoding="utf-8")
+        cap_p = td_p / "cache.json"
+        cap_p.write_text("{}", encoding="utf-8")
+        db_p = td_p / "test_ocr.db"
+        conn = open_sqlite_rw(db_p, timeout=15.0)
+        init_statute_issue_index_schema(conn)
+        conn.close()
+        res = run_batch_ocr(
+            max_files=2,
+            custom_ocr_fn=lambda _b: "民法第184條故意過失侵害權利與純粹經濟上損失之區分重點",
+            manifest_path=man_p,
+            cache_path=cap_p,
+            db_path=db_p,
+            index_to_db=True,
+        )
+        assert res["status"] == "ok" and res["succeeded_files"] == 1 and res["chunks_added"] >= 1
+        man_after = json.loads(man_p.read_text(encoding="utf-8"))
+        assert man_after["items"][0]["ocr_status"] == "ocr_done"
+
+
+def test_131_p48_ui_batch_ocr_wiring() -> None:
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    assert "btn_six_run_batch_ocr" in (root / "views" / "mode_six_codes.py").read_text(encoding="utf-8")
+    assert "btn_dev_run_batch_ocr" in (root / "views" / "mode_sft.py").read_text(encoding="utf-8")
+
+
 def main() -> int:
     checks: List[Tuple[str, Callable[[], None]]] = [
         ("1. 全專案語法與 Import 完整性", test_1_syntax_and_imports),
@@ -3491,6 +3586,11 @@ def main() -> int:
         ("124. P47 MCP 擴充至 12 Tools 與 API 新增 3 端點契約", test_124_p47_mcp_12_tools_and_api_new_endpoints),
         ("125. P47 mode_bank / mode_search / mode_six_codes 全閉環與快取接線", test_125_p47_ui_bank_search_six_codes_full_wiring),
         ("126. P47 無截斷完整精讀版／弱點急救版雙欄學習式六法 PDF", test_126_p47_untruncated_study_pdf_full_and_weak_modes),
+        ("127. P48 解除資源/PDF 截斷上限與 PPTX 投影片＋備忘稿抽取", test_127_p48_data_integrator_unlimited_and_pptx_support),
+        ("128. P48 線上 DB 與 50 列抽檢表淨空假判決 LLM Prompt（0 殘留）", test_128_p48_zero_synthetic_prompts_in_live_db_and_audit_50),
+        ("129. P48 fact_reasoner 60 秒 stat() 節流與 512 LRU 快取", test_129_p48_fact_reasoner_stat_throttle_and_lru),
+        ("130. P48 斷點續跑批次 OCR 管線（Mock 端對端＋FTS5 寫入）", test_130_p48_batch_ocr_pipeline_mock_and_graceful_fallback),
+        ("131. P48 六法未 OCR 櫃與開發者總管批次 OCR UI 接線", test_131_p48_ui_batch_ocr_wiring),
     ]
 
     print("=" * 74)

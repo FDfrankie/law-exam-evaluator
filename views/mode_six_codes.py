@@ -228,10 +228,19 @@ def render(ctx: Dict[str, Any]) -> None:
                 st.caption(f"符合條件：**{len(_um_hits)}** 件")
                 for _ui, _ux in enumerate(_um_hits[:12]):
                     _upath = Path(str(_ux.get("path") or ""))
-                    st.markdown(f"- `[{_ux.get('subject','綜合')}]` **{_ux.get('filename')}**（`{_ux.get('kind')}` / {_ux.get('size_mb',0)} MB）")
+                    _ust = _ux.get("ocr_status", "pending_ocr")
+                    st.markdown(f"- `[{_ux.get('subject','綜合')}]` **{_ux.get('filename')}**（`{_ux.get('kind')}` / `{_ust}` / {_ux.get('size_mb',0)} MB）")
                     if _ux.get("kind") == "image" and _upath.exists() and is_developer():
                         if st.toggle(f"👁️ 預覽縮圖：{_ux.get('filename','')[:20]}", value=False, key=f"tgl_six_um_img_{_ui}"):
                             st.image(str(_upath), width=360)
+                if is_developer():
+                    if st.button("🔎 啟動離線批次 OCR（每次處理 3 份）", key="btn_six_run_batch_ocr", width="stretch"):
+                        with st.spinner("正在執行斷點續跑離線 OCR..."):
+                            from engines.batch_ocr_pipeline import run_batch_ocr
+                            _ocr_r = run_batch_ocr(max_files=3, max_pages_per_pdf=2)
+                            _cached_unocr_manifest_six.clear()
+                            _cached_fused_for_six.clear()
+                            st.json(_ocr_r)
 
     # 完整法律/法規命令立法沿革與歷次修正紀錄 (共 XX 次修正公報)
     law_hist_info = _cached_law_hist_six(selected_law)

@@ -46,6 +46,24 @@ from services.db_service import (
 
 from views.shared_entities import is_developer, render_citation_quick_cards
 
+
+@st.cache_data(ttl=600, show_spinner=False)
+def _cached_fetch_topic_context(
+    topic_id: str,
+    title: str,
+    articles_t: tuple,
+    concepts_t: tuple,
+):
+    return fetch_topic_context(
+        {
+            "id": topic_id,
+            "title": title,
+            "articles": list(articles_t),
+            "core_concepts": list(concepts_t),
+        }
+    )
+
+
 def render_textbook_learning_view():
 
     st.header("📖 體系導引式法學教科書研析")
@@ -185,29 +203,40 @@ def render_textbook_learning_view():
                 st.rerun()
 
 
-    # 自動預覽關聯條文與司法權威判例要旨
+    # 自動預覽關聯條文與司法權威判例要旨（Lazy Load，避免首次進頁阻塞 80s+）
     with st.expander("🔍 預覽本講關聯法條全文與司法權威判例要旨（即時聯動六法大庫）", expanded=False):
-        with st.spinner("正在聯動六法全書與裁判大庫..."):
-            ctx_preview = fetch_topic_context(sel_topic)
+        _load_tb_ctx = st.checkbox(
+            "📡 立即聯動六法全書與裁判大庫載入預覽",
+            value=False,
+            key=f"chk_tb_preview_{sel_topic['id']}",
+        )
+        if _load_tb_ctx:
+            with st.spinner("正在聯動六法全書與裁判大庫..."):
+                ctx_preview = _cached_fetch_topic_context(
+                    str(sel_topic.get("id", "")),
+                    str(sel_topic.get("title", "")),
+                    tuple(str(x) for x in sel_topic.get("articles", [])),
+                    tuple(str(x) for x in sel_topic.get("core_concepts", [])),
+                )
 
+            st.markdown("#### 📜 【法定條文與立法意旨】")
+            for art_item in ctx_preview.get("articles", []):
+                st.markdown(f"**{art_item.get('title')}**")
+                if art_item.get("content"):
+                    st.info(art_item.get("content"))
+                if art_item.get("legislative_reason"):
+                    st.caption(f"💡 立法理由：{art_item.get('legislative_reason')}")
 
-        st.markdown("#### 📜 【法定條文與立法意旨】")
-        for art_item in ctx_preview.get("articles", []):
-            st.markdown(f"**{art_item.get('title')}**")
-            if art_item.get("content"):
-                st.info(art_item.get("content"))
-            if art_item.get("legislative_reason"):
-                st.caption(f"💡 立法理由：{art_item.get('legislative_reason')}")
-
-
-        st.markdown("#### 🏛️ 【最高法院經典判例與裁判要旨】")
-        precs = ctx_preview.get("precedents", [])
-        if precs:
-            for p in precs:
-                st.markdown(f"**[{p.get('source')}] {p.get('case_no')}**")
-                st.write(p.get("holding"))
+            st.markdown("#### 🏛️ 【最高法院經典判例與裁判要旨】")
+            precs = ctx_preview.get("precedents", [])
+            if precs:
+                for p in precs:
+                    st.markdown(f"**[{p.get('source')}] {p.get('case_no')}**")
+                    st.write(p.get("holding"))
+            else:
+                st.caption("本講關聯條文之深度判例與大法庭見解將於 AI 生成章節時完整融入。")
         else:
-            st.caption("本講關聯條文之深度判例與大法庭見解將於 AI 生成章節時完整融入。")
+            st.caption("為維持頁面秒開，勾選上方開關後再即時查詢六法與裁判大庫（結果自動快取 10 分鐘）。")
 
 
     # 按鈕行為分流與強制重生保護開關

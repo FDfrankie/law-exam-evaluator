@@ -97,7 +97,7 @@ def run_incremental_pipeline(*, force: bool = False, dry_run: bool = False) -> D
     from engines.data_integrator import sync_all_notes_and_media_manifest
     from engines.feedback_flywheel import export_flywheel_datasets, get_flywheel_metrics, seed_flywheel_from_existing_corpora
 
-    notes_sync_res = sync_all_notes_and_media_manifest(max_new_pdfs=500, max_pdf_mb=0.0, include_resource_lnk=True, max_resource_files=120, update_cache=True)
+    notes_sync_res = sync_all_notes_and_media_manifest(max_new_pdfs=0, max_pdf_mb=0.0, max_pdf_pages=0, include_resource_lnk=True, max_resource_files=0, update_cache=True)
     purify_res = repair_and_purify_index_incremental()
     kg_res = build_legal_kg()
     grpo_res = build_grpo_dataset_from_local_dbs()
