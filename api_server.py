@@ -31,8 +31,12 @@ if str(BASE_DIR) not in sys.path:
 from crawler_reference_judgments import get_statute_issue_db_path
 from engines.query_service import (
     analyze_case_bundle,
+    get_distilled_rubrics_for_statute,
     get_mastery_due_bundle,
+    get_refined_insights_for_statute,
+    get_refined_judgment_insight,
     get_statute_detail_bundle,
+    get_statute_system_tree,
     mutate_case_bundle,
     record_mastery_bundle,
 )
@@ -82,6 +86,39 @@ def handle_api_mutate(payload: Dict[str, Any]) -> Dict[str, Any]:
 
 def handle_api_mastery_due(limit: int = 12) -> Dict[str, Any]:
     return get_mastery_due_bundle(limit=limit)
+
+
+def handle_api_scoring_standards(law_name: str, article_no: str, limit: int = 8) -> Dict[str, Any]:
+    from engines.feedback_flywheel import get_scoring_standards_for_statute
+    lim = max(1, min(int(limit or 8), 30))
+    items = get_scoring_standards_for_statute(law_name, article_no, limit=lim)
+    distilled = get_distilled_rubrics_for_statute(law_name, article_no, limit=lim)
+    return {
+        "law_name": law_name,
+        "article_no": article_no,
+        "items": items,
+        "distilled_count": len(distilled),
+        "distilled_rubrics": distilled,
+    }
+
+
+def handle_api_statute_system_tree(law_name: str, article_no: str) -> Optional[Dict[str, Any]]:
+    return get_statute_system_tree(law_name, article_no)
+
+
+def handle_api_refined_insight(
+    *,
+    jid: str = "",
+    case_no: str = "",
+    law_name: str = "",
+    article_no: str = "",
+    limit: int = 8,
+) -> Dict[str, Any]:
+    if jid or case_no:
+        ins = get_refined_judgment_insight(jid=jid, case_no=case_no)
+        return {"found": ins is not None, "insight": ins}
+    items = get_refined_insights_for_statute(law_name, article_no, limit=max(1, min(int(limit or 8), 50)))
+    return {"law_name": law_name, "article_no": article_no, "count": len(items), "items": items}
 
 
 def handle_api_mastery_record(payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -158,9 +195,50 @@ class _LegalIdeHandler(BaseHTTPRequestHandler):
                 self._send_json(200, handle_api_benchmark(force_refresh=refresh))
                 return
             if parsed.path == "/api/scoring_standards":
-                from engines.feedback_flywheel import get_scoring_standards_for_statute
                 qs = parse_qs(parsed.query)
-                self._send_json(200, {"items": get_scoring_standards_for_statute((qs.get("law") or [""])[0], (qs.get("article") or [""])[0])})
+                lw = (qs.get("law_name") or qs.get("law") or [""])[0]
+                ano = (qs.get("article_no") or qs.get("article") or [""])[0]
+                lim = max(1, min(int((qs.get("limit") or ["8"])[0]), 30))
+                self._send_json(200, handle_api_scoring_standards(lw, ano, limit=lim))
+                return
+            if parsed.path == "/api/statute_system_tree":
+                qs = parse_qs(parsed.query)
+                lw = (qs.get("law_name") or qs.get("law") or [""])[0].strip()
+                ano = (qs.get("article_no") or qs.get("article") or [""])[0].strip()
+                if not lw or not ano:
+                    self._send_json(400, {"error": "law_name and article_no are required"})
+                    return
+                tree = handle_api_statute_system_tree(lw, ano)
+                if tree is None:
+                    self._send_json(
+                        404,
+                        {
+                            "found": False,
+                            "law_name": lw,
+                            "article_no": ano,
+                            "requirement_tree": {},
+                            "evolution_timeline": [],
+                            "cross_code_links": [],
+                        },
+                    )
+                    return
+                self._send_json(200, {"found": True, **tree})
+                return
+            if parsed.path == "/api/refined_insight":
+                qs = parse_qs(parsed.query)
+                jid = (qs.get("jid") or [""])[0].strip()
+                case_no = (qs.get("case_no") or [""])[0].strip()
+                lw = (qs.get("law_name") or qs.get("law") or [""])[0].strip()
+                ano = (qs.get("article_no") or qs.get("article") or [""])[0].strip()
+                lim = max(1, min(int((qs.get("limit") or ["8"])[0]), 50))
+                if not (jid or case_no or (lw and ano)):
+                    self._send_json(400, {"error": "Provide jid/case_no or law_name+article_no"})
+                    return
+                res = handle_api_refined_insight(jid=jid, case_no=case_no, law_name=lw, article_no=ano, limit=lim)
+                if (jid or case_no) and not res.get("found"):
+                    self._send_json(404, res)
+                    return
+                self._send_json(200, res)
                 return
             if parsed.path == "/api/notes/search":
                 from engines.judgment_classifier import search_user_note_chunks_fts

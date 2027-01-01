@@ -64,6 +64,7 @@ def resolve_resource_dirs() -> List[Path]:
         data_root / "SamsungNotes",
         ROOT_DIR / "資源",
         data_root / "資源",
+        ROOT_DIR.parent / "資源",
     ]
     # 動態解析 ROOT_DIR 下之 `資源.lnk`
     lnk_p = ROOT_DIR / "資源.lnk"
@@ -698,4 +699,464 @@ def collect_aux_corpus_summary() -> Dict[str, Any]:
         "evaluation_reports_files": sum(1 for _ in (ROOT_DIR / "evaluation_reports").glob("*.json")) if (ROOT_DIR / "evaluation_reports").exists() else 0,
         "evaluation_weak_issues_seeded": len(ev_rows),
         "weak_statutes_from_eval": [r[0] for r in ev_rows[:20]],
+    }
+
+
+_HEADING_CONDENSE_RE = re.compile(
+    r"^\s*(?:#{1,4}\s*|[第][一二三四五六七八九十\d]+[編章節款項]\s*|[一二三四五六七八九十]{1,3}、|（[一二三四五六七八九十]{1,3}）|【[^】]{2,32}】)"
+)
+_CHUNK_SPLIT_RE = re.compile(
+    r"(?:^|\n)\s*(?:#{1,4}\s*|[一二三四五六七八九十]+、|（[一二三四五六七八九十]+）|【[^】]{2,32}】|\d+[.)]\s+)"
+)
+
+
+def _condense_chapters_and_summary(text: str, *, max_headings: int = 24, max_summary_chars: int = 600) -> Tuple[List[str], str]:
+    """抽取講義／PDF 章節標題與精簡爭點導讀（純決定性抽取，零幻覺）。"""
+    headings: List[str] = []
+    seen_h: Set[str] = set()
+    lead_lines: List[str] = []
+    for raw_ln in str(text or "").splitlines():
+        ln = raw_ln.strip()
+        if len(ln) < 2:
+            continue
+        if _HEADING_CONDENSE_RE.match(ln) and len(ln) <= 72:
+            if ln not in seen_h:
+                seen_h.add(ln)
+                headings.append(ln)
+                if len(headings) >= max_headings:
+                    break
+        elif len(lead_lines) < 6 and len(ln) >= 12 and not re.match(r"^(?:頁次|列印時間|第\s*\d+\s*頁)", ln):
+            lead_lines.append(ln)
+    parts: List[str] = []
+    if headings:
+        parts.append("章節：" + " / ".join(headings[:12]))
+    if lead_lines:
+        parts.append("重點摘錄：" + " ".join(lead_lines[:4]))
+    summary = "｜".join(parts)[:max_summary_chars]
+    return headings, summary
+
+
+def _extract_pdf_with_fallback(local_fp: Path, fitz_mod: Any, *, max_pages: int = 0) -> Tuple[str, int]:
+    """優先 `pymupdf` 逐頁流式抽取，異常或空文字時備援 `pypdfium2`。"""
+    txt = ""
+    page_cnt = 0
+    if fitz_mod is not None:
+        try:
+            txt, page_cnt = _extract_pdf_text_streaming(local_fp, fitz_mod, max_pages=max_pages)
+        except Exception as exc:
+            logger.debug("pymupdf failed (%s), trying pypdfium2: %s", local_fp.name, exc)
+    if len(txt) < 40:
+        try:
+            import pypdfium2 as pdfium
+            pdf = pdfium.PdfDocument(str(local_fp))
+            try:
+                p_total = len(pdf)
+                page_cnt = max(page_cnt, p_total)
+                limit = p_total if (not max_pages or max_pages <= 0) else min(p_total, int(max_pages))
+                parts: List[str] = []
+                for p_i in range(limit):
+                    page = pdf[p_i]
+                    tp = page.get_textpage()
+                    pt = tp.get_text_range()
+                    if pt and pt.strip():
+                        parts.append(pt.strip())
+                    tp.close()
+                    page.close()
+                txt2 = "\n".join(parts).strip()
+                if len(txt2) > len(txt):
+                    txt = txt2
+            finally:
+                pdf.close()
+        except Exception as exc2:
+            logger.debug("pypdfium2 fallback skipped (%s): %s", local_fp.name, exc2)
+    return txt, page_cnt
+
+
+def extract_resource_pdfs_delta(
+    *,
+    resource_dirs: Optional[List[Path]] = None,
+    cache_path: Optional[Path] = None,
+    out_dir: Optional[Path] = None,
+    checkpoint_every: int = 25,
+    max_pdfs: int = 0,
+    max_pdf_pages: int = 0,
+    use_temp_ssd: bool = True,
+    exclude_subdirs: Tuple[str, ...] = ("DLCV", "近代物理"),
+    resume: bool = True,
+    target_chunk_chars: int = 1100,
+    overlap_chars: int = 120,
+) -> Dict[str, Any]:
+    """
+    P49 資源庫 PDF 增量全本抽取管線（**絕不直接改動** `statute_issue_index.db` 或 `samsung_notes_cache.json`！）：
+    1. 針對 `資源/`（透過 `resolve_resource_dirs()` 動態解析）全部 PDF 執行零截斷流式文字層抽取。
+    2. 對既有 `samsung_notes_cache.json`（505 筆）同時比對 8MB-prefix SHA-256 與完整 SHA-256 去重。
+    3. 經 `%TEMP%/lawexam_pdf_tmp/` SSD 暫存加速讀取並逐檔立即清理。
+    4. 自動章節／爭點濃縮＋法條錨定（經 `statute_registry` 100% Strict Groundedness 驗證）。
+    5. 每 `checkpoint_every` 份寫入斷點並增量輸出至 `data/llm_enrichment/track2_ocr/`：
+       - `resource_pdfs_extracted.jsonl`
+       - `resource_chunks.jsonl`
+       - `resource_scan_checkpoint.json`
+    """
+    import shutil
+    import tempfile
+    from engines.taxonomy_registry import _clean_pdf_noise_lines, _extract_statutes_with_context
+
+    data_root = Path(DATA_DIR)
+    cap_p = Path(cache_path) if cache_path else (data_root / "samsung_notes_cache.json")
+    t2_dir = Path(out_dir) if out_dir else (data_root / "llm_enrichment" / "track2_ocr")
+    t2_dir.mkdir(parents=True, exist_ok=True)
+
+    pdfs_jsonl = t2_dir / "resource_pdfs_extracted.jsonl"
+    chunks_jsonl = t2_dir / "resource_chunks.jsonl"
+    ckpt_json = t2_dir / "resource_scan_checkpoint.json"
+
+    # Read-only load of existing samsung_notes_cache.json for SHA-256 dedup
+    cache_known_sha: Set[str] = set()
+    cache_count = 0
+    if cap_p.exists():
+        cache_obj = json.loads(cap_p.read_text(encoding="utf-8"))
+        cache_count = len(cache_obj)
+        for v in cache_obj.values():
+            if isinstance(v, dict):
+                s = str(v.get("sha256") or "").strip()
+                if s:
+                    cache_known_sha.add(s)
+
+    # Load prior checkpointed SHA-256s if resuming
+    done_sha: Set[str] = set()
+    done_paths: Set[str] = set()
+    scanned_pdf_no_text: List[Dict[str, Any]] = []
+    failed_pdfs: List[Dict[str, Any]] = []
+    stats_acc: Dict[str, int] = {
+        "total_pdfs_found": 0,
+        "skipped_excluded_subdir": 0,
+        "skipped_already_done": 0,
+        "deduped_in_cache": 0,
+        "deduped_in_session": 0,
+        "newly_extracted": 0,
+        "scanned_pdf_no_text": 0,
+        "failed": 0,
+        "chunks_produced": 0,
+        "statute_refs_total": 0,
+        "statute_refs_grounded": 0,
+    }
+    if resume and pdfs_jsonl.exists():
+        for ln in pdfs_jsonl.read_text(encoding="utf-8").splitlines():
+            if not ln.strip():
+                continue
+            try:
+                obj = json.loads(ln)
+                if obj.get("sha256"):
+                    done_sha.add(str(obj["sha256"]))
+                if obj.get("sha256_8m"):
+                    done_sha.add(str(obj["sha256_8m"]))
+                if obj.get("path"):
+                    done_paths.add(str(obj["path"]))
+            except Exception:
+                continue
+    if resume and ckpt_json.exists():
+        try:
+            old_ck = json.loads(ckpt_json.read_text(encoding="utf-8"))
+            for x in old_ck.get("scanned_pdf_no_text_items") or []:
+                if x.get("path"):
+                    done_paths.add(str(x["path"]))
+                scanned_pdf_no_text.append(x)
+        except Exception:
+            pass
+    if not resume:
+        pdfs_jsonl.write_text("", encoding="utf-8")
+        chunks_jsonl.write_text("", encoding="utf-8")
+
+    if resource_dirs is None:
+        all_dirs = resolve_resource_dirs()
+        target_dirs = [d for d in all_dirs if d.name == "資源"]
+        if not target_dirs:
+            target_dirs = [d for d in all_dirs if d.exists()]
+    else:
+        target_dirs = [Path(d) for d in resource_dirs if Path(d).exists()]
+
+    try:
+        import pymupdf as fitz
+    except ImportError:
+        try:
+            import fitz
+        except ImportError:
+            fitz = None
+
+    reg = get_statute_registry()
+    tmp_root = Path(tempfile.gettempdir()) / "lawexam_pdf_tmp"
+    if use_temp_ssd:
+        tmp_root.mkdir(parents=True, exist_ok=True)
+
+    seen_session_sha: Set[str] = set()
+    buf_pdfs: List[str] = []
+    buf_chunks: List[str] = []
+    dirty_files = 0
+    processed_new_attempts = 0
+    exclude_set = set(exclude_subdirs)
+
+    def _append_lines_safe(target: Path, lines: List[str]) -> None:
+        if not lines:
+            return
+        import time
+        payload = "\n".join(lines) + "\n"
+        # DriveFS can reject huge single write() buffers with EINVAL; write in small UTF-8 chunks with retry.
+        max_chars = 65536
+        for attempt in range(4):
+            try:
+                with open(target, "a", encoding="utf-8") as f:
+                    for pos in range(0, len(payload), max_chars):
+                        f.write(payload[pos : pos + max_chars])
+                    f.flush()
+                return
+            except OSError as exc:
+                if attempt >= 3:
+                    raise
+                logger.debug("DriveFS append retry %d for %s: %s", attempt + 1, target.name, exc)
+                time.sleep(0.6 * (attempt + 1))
+
+    def _flush() -> None:
+        nonlocal dirty_files
+        if buf_pdfs:
+            _append_lines_safe(pdfs_jsonl, buf_pdfs)
+            buf_pdfs.clear()
+        if buf_chunks:
+            _append_lines_safe(chunks_jsonl, buf_chunks)
+            buf_chunks.clear()
+        ckpt_payload = {
+            "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "cache_entries_checked": cache_count,
+            "target_dirs": [str(d) for d in target_dirs],
+            "exclude_subdirs": list(exclude_subdirs),
+            "stats": dict(stats_acc),
+            "scanned_pdf_no_text_items": scanned_pdf_no_text,
+            "failed_items": failed_pdfs,
+        }
+        tmp_ckpt = ckpt_json.with_suffix(".tmp")
+        tmp_ckpt.write_text(json.dumps(ckpt_payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        try:
+            os.replace(str(tmp_ckpt), str(ckpt_json))
+        except OSError:
+            ckpt_json.write_text(json.dumps(ckpt_payload, ensure_ascii=False, indent=2), encoding="utf-8")
+            tmp_ckpt.unlink(missing_ok=True)
+        dirty_files = 0
+
+    for sdir in target_dirs:
+        pdf_list = sorted(
+            fp for fp in sdir.rglob("*.pdf")
+            if fp.is_file() and fp.name != "desktop.ini" and "_cache" not in fp.parts
+        )
+        for fp in pdf_list:
+            stats_acc["total_pdfs_found"] += 1
+            try:
+                rel_parts = fp.relative_to(sdir).parts
+            except ValueError:
+                rel_parts = fp.parts
+            if exclude_set and rel_parts and rel_parts[0] in exclude_set:
+                stats_acc["skipped_excluded_subdir"] += 1
+                continue
+            rel_str = str(fp)
+            if resume and rel_str in done_paths:
+                stats_acc["skipped_already_done"] += 1
+                continue
+            if max_pdfs > 0 and processed_new_attempts >= max_pdfs:
+                break
+
+            try:
+                st = fp.stat()
+                size_bytes = int(st.st_size)
+                mtime_ns = int(st.st_mtime_ns)
+            except OSError as exc:
+                stats_acc["failed"] += 1
+                failed_pdfs.append({"filename": fp.name, "path": rel_str, "error": str(exc)[:120]})
+                continue
+            size_mb = round(size_bytes / (1024 * 1024), 3)
+
+            # Subject inference uses folder name + filename for higher precision
+            subdir_hint = rel_parts[0] if len(rel_parts) > 1 else ""
+            subj = _infer_subject_from_filename(f"{subdir_hint}_{fp.name}")
+
+            # Stream 8MB-prefix SHA-256 first so deduped files never incur full %TEMP% copy overhead
+            try:
+                sha_8m = _sha256_file(fp, max_bytes=8 * 1024 * 1024)
+            except Exception as exc:
+                stats_acc["failed"] += 1
+                failed_pdfs.append({"filename": fp.name, "path": rel_str, "error": f"hash:{str(exc)[:120]}"})
+                continue
+
+            if sha_8m in cache_known_sha:
+                stats_acc["deduped_in_cache"] += 1
+                continue
+            if sha_8m in done_sha:
+                stats_acc["skipped_already_done"] += 1
+                continue
+            if sha_8m in seen_session_sha:
+                stats_acc["deduped_in_session"] += 1
+                continue
+
+            # Copy to %TEMP% SSD only for non-deduped PDFs requiring full hash + text extraction
+            local_fp = fp
+            copied_tmp: Optional[Path] = None
+            try:
+                if use_temp_ssd:
+                    copied_tmp = tmp_root / f"p_{os.getpid()}_{hashlib.sha1(rel_str.encode('utf-8')).hexdigest()[:12]}.pdf"
+                    shutil.copy2(str(fp), str(copied_tmp))
+                    local_fp = copied_tmp
+                sha_full = sha_8m if size_bytes <= 8 * 1024 * 1024 else _sha256_file(local_fp, max_bytes=0)
+            except Exception as exc:
+                if copied_tmp is not None:
+                    copied_tmp.unlink(missing_ok=True)
+                stats_acc["failed"] += 1
+                failed_pdfs.append({"filename": fp.name, "path": rel_str, "error": f"copy_or_hash:{str(exc)[:120]}"})
+                continue
+
+            try:
+                if sha_full in cache_known_sha:
+                    stats_acc["deduped_in_cache"] += 1
+                    continue
+                if sha_full in done_sha:
+                    stats_acc["skipped_already_done"] += 1
+                    continue
+                if sha_full in seen_session_sha:
+                    stats_acc["deduped_in_session"] += 1
+                    continue
+                seen_session_sha.add(sha_full)
+                seen_session_sha.add(sha_8m)
+
+                processed_new_attempts += 1
+                txt, page_cnt = _extract_pdf_with_fallback(local_fp, fitz, max_pages=max_pdf_pages)
+            finally:
+                if copied_tmp is not None:
+                    copied_tmp.unlink(missing_ok=True)
+
+            if len(txt) < 40:
+                stats_acc["scanned_pdf_no_text"] += 1
+                scanned_pdf_no_text.append({
+                    "filename": fp.name,
+                    "path": rel_str,
+                    "subject": subj,
+                    "pages": page_cnt,
+                    "size_mb": size_mb,
+                    "sha256": sha_full,
+                    "kind": "scanned_pdf",
+                    "ocr_status": "pending_ocr",
+                })
+                dirty_files += 1
+                if checkpoint_every > 0 and dirty_files >= checkpoint_every:
+                    _flush()
+                continue
+
+            cleaned = _clean_pdf_noise_lines(txt)
+            if len(cleaned) < 20:
+                cleaned = txt.strip()
+            chapters, condensed_summary = _condense_chapters_and_summary(cleaned)
+            raw_refs = _extract_statutes_with_context(cleaned[:24000], fp.name, subj, limit=24)
+            statute_refs: List[str] = []
+            for r in raw_refs:
+                vr = reg.resolve_and_validate_canonical(r, for_display=True)
+                if vr and reg.is_valid_canonical_statute(vr):
+                    law_p, rest_p = vr.split("第", 1)
+                    if reg.get_article_text(law_p, rest_p[:-1]):
+                        if vr not in statute_refs:
+                            statute_refs.append(vr)
+            stats_acc["statute_refs_total"] += len(statute_refs)
+            stats_acc["statute_refs_grounded"] += sum(1 for s in statute_refs if reg.is_valid_canonical_statute(s))
+
+            # Semantic chunking (zero truncation caps!)
+            raw_secs = [p.strip() for p in _CHUNK_SPLIT_RE.split(cleaned) if len(p.strip()) >= 20]
+            if not raw_secs:
+                raw_secs = [cleaned]
+            merged_blocks: List[str] = []
+            buf = ""
+            for sec in raw_secs:
+                if len(buf) + len(sec) + 1 <= target_chunk_chars:
+                    buf = f"{buf}\n{sec}".strip() if buf else sec
+                else:
+                    if buf:
+                        merged_blocks.append(buf)
+                    if len(sec) > int(target_chunk_chars * 1.35):
+                        step = max(400, target_chunk_chars - overlap_chars)
+                        for pos in range(0, len(sec), step):
+                            sub_b = sec[pos : pos + target_chunk_chars].strip()
+                            if len(sub_b) >= 20:
+                                merged_blocks.append(sub_b)
+                        buf = ""
+                    else:
+                        buf = sec
+            if buf:
+                merged_blocks.append(buf)
+
+            doc_chunks_count = 0
+            for idx, blk in enumerate(merged_blocks):
+                c_raw = _extract_statutes_with_context(blk, fp.name, subj, limit=16)
+                c_stats: List[str] = []
+                for cr in c_raw:
+                    vcr = reg.resolve_and_validate_canonical(cr, for_display=True)
+                    if vcr and reg.is_valid_canonical_statute(vcr):
+                        lw_p, rt_p = vcr.split("第", 1)
+                        if reg.get_article_text(lw_p, rt_p[:-1]) and vcr not in c_stats:
+                            c_stats.append(vcr)
+                cid = "res::" + hashlib.sha1(f"{sha_full[:12]}#{idx}".encode("utf-8")).hexdigest()[:12]
+                first_line = blk.splitlines()[0].strip()[:60] if blk.splitlines() else ""
+                buf_chunks.append(json.dumps({
+                    "chunk_id": cid,
+                    "source_file": fp.name[:180],
+                    "source_path": rel_str,
+                    "sha256": sha_full,
+                    "subject": subj[:24],
+                    "chunk_index": idx,
+                    "chapter_hint": first_line,
+                    "chunk_text": blk,
+                    "statutes": c_stats,
+                }, ensure_ascii=False))
+                doc_chunks_count += 1
+
+            buf_pdfs.append(json.dumps({
+                "filename": fp.name,
+                "path": rel_str,
+                "subdir": subdir_hint,
+                "sha256": sha_full,
+                "sha256_8m": sha_8m,
+                "subject": subj,
+                "kind": "pdf",
+                "pages": page_cnt,
+                "size_mb": size_mb,
+                "size_bytes": size_bytes,
+                "mtime_ns": mtime_ns,
+                "logical_key": fp.stem,
+                "char_count": len(cleaned),
+                "chunks_count": doc_chunks_count,
+                "chapters": chapters,
+                "condensed_summary": condensed_summary,
+                "statute_refs": statute_refs,
+                "text": cleaned,
+            }, ensure_ascii=False))
+            stats_acc["newly_extracted"] += 1
+            stats_acc["chunks_produced"] += doc_chunks_count
+            dirty_files += 1
+            if checkpoint_every > 0 and dirty_files >= checkpoint_every:
+                _flush()
+                logger.info(
+                    "Resource PDF delta progress: found=%d new=%d dedup_cache=%d chunks=%d no_text=%d",
+                    stats_acc["total_pdfs_found"], stats_acc["newly_extracted"],
+                    stats_acc["deduped_in_cache"], stats_acc["chunks_produced"],
+                    stats_acc["scanned_pdf_no_text"],
+                )
+
+    _flush()
+    if use_temp_ssd and tmp_root.exists():
+        try:
+            shutil.rmtree(tmp_root, ignore_errors=True)
+        except Exception:
+            pass
+
+    g_tot = stats_acc["statute_refs_total"]
+    g_ok = stats_acc["statute_refs_grounded"]
+    return {
+        "status": "ok",
+        **stats_acc,
+        "groundedness_pct": round(100.0 * g_ok / g_tot, 2) if g_tot > 0 else 100.0,
+        "resource_pdfs_jsonl": str(pdfs_jsonl),
+        "resource_chunks_jsonl": str(chunks_jsonl),
+        "checkpoint_json": str(ckpt_json),
     }

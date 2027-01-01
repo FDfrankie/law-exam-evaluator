@@ -56,6 +56,7 @@ LAW_ALIAS_TO_OFFICIAL: Dict[str, str] = {
     "健保法": "全民健康保險法",
     "毒品條例": "毒品危害防制條例",
     "性平法": "性別平等工作法",
+    "涉民法": "涉外民事法律適用法",
     "台灣地區與大陸地區人民關係條例": "臺灣地區與大陸地區人民關係條例",
     "兩公約施行法": "公民與政治權利國際公約及經濟社會文化權利國際公約施行法",
 }
@@ -373,12 +374,14 @@ class StatuteRegistry:
         if not m:
             return False
         raw_law, ano = m.group(1), m.group(2)
+        self._ensure_loaded()
+        # 先比對官方／別名／經典舊法白名單，再檢查禁用前綴，
+        # 避免官方全名內含「適用」（如《涉外民事法律適用法》）遭誤殺。
+        if raw_law in self._official_laws or raw_law in LAW_ALIAS_TO_OFFICIAL or raw_law in _LEGACY_LAW_MAX_ART:
+            return self.is_valid_statute(raw_law, ano)
         if any(bp in raw_law for bp in _BAD_PREFIX_SUBSTRS):
             return False
-        self._ensure_loaded()
-        if raw_law not in self._official_laws and raw_law not in LAW_ALIAS_TO_OFFICIAL and raw_law not in _LEGACY_LAW_MAX_ART:
-            return False
-        return self.is_valid_statute(raw_law, ano)
+        return False
 
     def extract_grounded_statutes(self, text: str, *, limit: int = 16, for_display: bool = True) -> List[str]:
         """

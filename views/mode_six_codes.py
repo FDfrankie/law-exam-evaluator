@@ -72,6 +72,228 @@ def _cached_fused_for_six(_lw: str, _an: str, _no: bool, _ro: bool, _kw: str):
     )
 
 
+@st.cache_data(ttl=300, show_spinner=False)
+def _cached_refined_insights_six(_lw: str, _an: str, _lim: int = 8):
+    from engines.query_service import get_refined_insights_for_statute
+    return get_refined_insights_for_statute(_lw, _an, limit=_lim)
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def _cached_refined_one_six(_jid: str, _cno: str):
+    from engines.query_service import get_refined_judgment_insight
+    return get_refined_judgment_insight(jid=_jid, case_no=_cno)
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def _cached_distilled_rubrics_six(_lw: str, _an: str, _lim: int = 6):
+    from engines.query_service import get_distilled_rubrics_for_statute
+    return get_distilled_rubrics_for_statute(_lw, _an, limit=_lim)
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def _cached_system_tree_six(_lw: str, _an: str):
+    from engines.query_service import get_statute_system_tree
+    return get_statute_system_tree(_lw, _an)
+
+
+def _render_refined_insight_box(ri: Dict[str, Any], key_suffix: str) -> None:
+    """渲染 Track 1 精煉裁判洞察卡片（使用 st.container，絕不使用巢狀 expander）。"""
+    if not isinstance(ri, dict) or not (ri.get("core_issue_one_liner") or ri.get("exam_application_template")):
+        return
+    stance = str(ri.get("stance_cluster_refined") or "").strip()
+    backend = str(ri.get("source_backend") or "").strip()
+    badge_html = ""
+    if stance:
+        badge_html += (
+            f'<span style="background:#EEF2FF;color:#1E3A8A;border:1px solid #C7D2FE;'
+            f'border-radius:4px;padding:1px 8px;font-size:0.78rem;font-weight:700;margin-right:6px;">'
+            f'⚖️ {html.escape(stance, quote=True)}</span>'
+        )
+    if backend:
+        _blbl = "✨ native_llm" if backend == "native_llm" else backend
+        badge_html += (
+            f'<span style="background:#F0FDF4;color:#166534;border:1px solid #BBF7D0;'
+            f'border-radius:4px;padding:1px 8px;font-size:0.76rem;font-weight:600;">'
+            f'{html.escape(_blbl, quote=True)}</span>'
+        )
+    with st.container(border=True):
+        st.markdown(
+            f'<div style="margin-bottom:4px;"><b style="color:#1B365D;">✨ 精煉裁判洞察</b> {badge_html}</div>',
+            unsafe_allow_html=True,
+        )
+        one_liner = str(ri.get("core_issue_one_liner") or "").strip()
+        if one_liner:
+            st.markdown(f"**核心爭點一句話：** {one_liner}")
+        elements = [str(e).strip() for e in (ri.get("legal_test_elements") or []) if str(e).strip()]
+        if elements:
+            st.markdown("**判斷要件拆解：**\n" + "\n".join(f"- {el}" for el in elements[:6]))
+        opp = str(ri.get("opposing_or_superseded_view") or "").strip()
+        if opp:
+            st.warning(f"🔄 **反面／被變更見解對照：** {opp}")
+        tmpl = str(ri.get("exam_application_template") or "").strip()
+        if tmpl:
+            st.caption("📋 **國考涵攝作答模板（可一鍵複製）：**")
+            st.code(tmpl, language="text")
+
+
+def _render_distilled_rubrics_panel(
+    rubrics: List[Dict[str, Any]],
+    law_name: str,
+    ano_disp: str,
+    key_prefix: str,
+) -> None:
+    """渲染 Track 3【近十年司律必考給分點與扣分雷區】（零巢狀 expander）。"""
+    if not rubrics:
+        return
+    with st.container(border=True):
+        st.markdown(f"##### 🎯 【近十年司律必考給分點與扣分雷區】（{law_name} {ano_disp}｜共 {len(rubrics)} 組精粹）")
+        show_all = len(rubrics) > 2 and st.toggle(
+            f"展開全部 {len(rubrics)} 組必考給分點（預設顯示前 2 組）",
+            value=False,
+            key=f"{key_prefix}_show_all",
+        )
+        view_items = rubrics if show_all else rubrics[:2]
+        for r_i, rb in enumerate(view_items):
+            if not isinstance(rb, dict):
+                continue
+            src_lbl = str(rb.get("exam_year_subject") or rb.get("topic") or rb.get("domain") or "司律評分標準").strip()
+            bk_lbl = str(rb.get("source_backend") or "").strip()
+            bk_tag = " `✨native_llm`" if bk_lbl == "native_llm" else (f" `{bk_lbl}`" if bk_lbl else "")
+            st.markdown(f"**{r_i + 1}. {src_lbl}**{bk_tag}")
+            hook = str(rb.get("issue_spotting_hook") or "").strip()
+            if hook:
+                st.info(f"🪝 **審題觸發線索：** {hook}")
+            kws = [str(k).strip() for k in (rb.get("must_hit_keywords") or []) if str(k).strip()]
+            if kws:
+                chips = "".join(
+                    f'<span style="display:inline-block;background:#EFF6FF;color:#1D4ED8;border:1px solid #BFDBFE;'
+                    f'border-radius:999px;padding:2px 9px;font-size:0.78rem;font-weight:600;margin:2px 5px 2px 0;">'
+                    f'{html.escape(k, quote=True)}</span>'
+                    for k in kws[:10]
+                )
+                st.markdown(f'<div style="margin:4px 0 6px 0;"><b>✅ 必踩給分關鍵字：</b><br>{chips}</div>', unsafe_allow_html=True)
+            pitfalls = [str(pf).strip() for pf in (rb.get("common_pitfalls") or []) if str(pf).strip()]
+            if pitfalls:
+                st.markdown("**⚠️ 常見扣分雷區：**\n" + "\n".join(f"- :red[{pf}]" for pf in pitfalls[:5]))
+            views = rb.get("majority_and_minority_views")
+            if isinstance(views, dict) and views:
+                v_lines = []
+                for vk, vv in views.items():
+                    if vv:
+                        _vlbl = {"majority": "多數／實務說", "minority": "少數／學說有力說", "majority_view": "多數／實務說", "minority_view": "少數／學說有力說"}.get(str(vk), str(vk))
+                        v_lines.append(f"- **{_vlbl}：** {vv}")
+                if v_lines:
+                    st.markdown("**⚖️ 實務與學說兩說對照：**\n" + "\n".join(v_lines[:4]))
+            elif isinstance(views, list) and views:
+                st.markdown("**⚖️ 實務與學說兩說對照：**\n" + "\n".join(f"- {v}" for v in views[:4] if v))
+            elif isinstance(views, str) and views.strip():
+                st.markdown(f"**⚖️ 實務與學說兩說對照：** {views.strip()}")
+            if r_i < len(view_items) - 1:
+                st.divider()
+
+
+def _render_system_tree_panel(
+    sys_tree: Dict[str, Any],
+    law_name: str,
+    ano_disp: str,
+    key_prefix: str,
+) -> None:
+    """渲染 Track 5 請求權體系樹與實務演變時間軸（採 checkbox/tabs，絕不使用巢狀 expander）。"""
+    if not isinstance(sys_tree, dict):
+        return
+    req_tree = sys_tree.get("requirement_tree") if isinstance(sys_tree.get("requirement_tree"), dict) else {}
+    timeline = list(sys_tree.get("evolution_timeline") or [])
+    cross_links = list(sys_tree.get("cross_code_links") or req_tree.get("cross_code_links") or [])
+    if not req_tree and not timeline and not cross_links:
+        return
+    alert_cnt = sum(1 for ev in timeline if isinstance(ev, dict) and ev.get("is_superseded_alert"))
+    alert_sfx = f"｜⚠️ {alert_cnt} 筆演變／變更警示" if alert_cnt else ""
+    with st.container(border=True):
+        st.markdown(f"##### 🌳 請求權體系樹與實務演變時間軸（{law_name} {ano_disp}{alert_sfx}）")
+        if st.checkbox("展開互動式請求權體系樹與跨法典演變時間軸", value=True, key=f"{key_prefix}_open"):
+            st_tab_req, st_tab_link, st_tab_evo = st.tabs([
+                "🧭 要件與抗辯階層",
+                f"🔗 競合與跨法典連動 ({len(cross_links)})",
+                f"⏳ 實務演變時間軸 ({len(timeline)})",
+            ])
+            with st_tab_req:
+                prim_nodes = list(req_tree.get("primary_claim_or_rule") or [])
+                def_nodes = list(req_tree.get("defenses_and_exceptions") or [])
+                c_rq1, c_rq2 = st.columns(2)
+                with c_rq1:
+                    st.markdown("**📌 請求權基礎／核心構成要件**")
+                    if prim_nodes:
+                        for n in prim_nodes[:8]:
+                            if isinstance(n, dict):
+                                basis = f"（`{n.get('basis')}`）" if n.get("basis") else ""
+                                detail = str(n.get("detail") or "").strip()
+                                st.markdown(f"- **{n.get('node') or ''}**{basis}" + (f"：{detail}" if detail else ""))
+                            else:
+                                st.markdown(f"- {n}")
+                    else:
+                        st.caption("（無額外要件節點）")
+                with c_rq2:
+                    st.markdown("**🛡️ 抗辯事由與例外排除**")
+                    if def_nodes:
+                        for n in def_nodes[:8]:
+                            if isinstance(n, dict):
+                                basis = f"（`{n.get('basis')}`）" if n.get("basis") else ""
+                                detail = str(n.get("detail") or "").strip()
+                                st.markdown(f"- **{n.get('node') or ''}**{basis}" + (f"：{detail}" if detail else ""))
+                            else:
+                                st.markdown(f"- {n}")
+                    else:
+                        st.caption("（無額外抗辯節點）")
+            with st_tab_link:
+                conc_nodes = list(req_tree.get("concurrence_and_related") or [])
+                if conc_nodes:
+                    st.markdown("**同法典競合與關聯條文：**")
+                    for cn in conc_nodes[:8]:
+                        if isinstance(cn, dict):
+                            st.markdown(f"- `{cn.get('statute_key') or ''}` ｜ **{cn.get('relation_label') or cn.get('relation') or ''}** — {cn.get('note') or ''}")
+                        else:
+                            st.markdown(f"- {cn}")
+                if cross_links:
+                    st.markdown("**跨法典連動節點：**")
+                    for cl in cross_links[:10]:
+                        if isinstance(cl, dict):
+                            st.markdown(
+                                f"- **`{cl.get('target_statute_key') or ''}`** (`{cl.get('link_pair') or cl.get('target_subject') or ''}`) "
+                                f"— {cl.get('note') or cl.get('relation_label') or ''}"
+                            )
+                        else:
+                            st.markdown(f"- {cl}")
+                if not conc_nodes and not cross_links:
+                    st.caption("（暫無競合或跨法典連動資料）")
+            with st_tab_evo:
+                if timeline:
+                    for ev_i, ev in enumerate(timeline[:15]):
+                        if not isinstance(ev, dict):
+                            continue
+                        dt = str(ev.get("date") or "日期未詳").strip()
+                        cno = str(ev.get("case_no") or "").strip()
+                        stg = str(ev.get("stage") or "").strip()
+                        sm = str(ev.get("summary") or "").strip()
+                        is_alert = bool(ev.get("is_superseded_alert"))
+                        sup_by = str(ev.get("superseded_by") or "").strip()
+                        if is_alert:
+                            st.warning(
+                                f"⚠️ **[{dt}] {cno}**（`{stg}`｜已受較新見解變更或限縮）\n\n{sm}"
+                                + (f"\n\n↳ **後續指標見解：** `{sup_by}`" if sup_by else "")
+                            )
+                        else:
+                            st.markdown(f"- **[{dt}] {cno}**（`{stg}`）：{sm}")
+                        tmpl = str(ev.get("exam_application_template") or "").strip()
+                        if tmpl and st.checkbox(
+                            f"顯示答題模板：{cno[:18]}",
+                            value=False,
+                            key=f"{key_prefix}_evo_tmpl_{ev_i}",
+                        ):
+                            st.code(tmpl, language="text")
+                else:
+                    st.caption("（本條暫無實務演變時間軸節點）")
+
+
 def render(ctx: Dict[str, Any]) -> None:
     M5_SUB_APPEAL_CHAIN = ctx.get("M5_SUB_APPEAL_CHAIN")
     M5_SUB_UNIFIED_CORPUS = ctx.get("M5_SUB_UNIFIED_CORPUS")
@@ -688,6 +910,22 @@ def render(ctx: Dict[str, Any]) -> None:
                                 if p.get("exam_application_hint"):
                                     st.success(f"✍️ **國考作答指示：** {p['exam_application_hint']}")
 
+                                # Track 1 精煉裁判洞察（按需顯示／前 3 則自動查詢，零巢狀 expander）
+                                _show_ri = (p_idx < 3) or st.toggle(
+                                    "✨ 顯示精煉裁判洞察",
+                                    value=False,
+                                    key=f"tgl_six_prec_ri_{lname}_{clean_ano_num}_{idx}_{p_idx}",
+                                )
+                                if _show_ri:
+                                    try:
+                                        _ri_one = _cached_refined_one_six("", p_cid)
+                                        if _ri_one:
+                                            _render_refined_insight_box(
+                                                _ri_one,
+                                                key_suffix=f"prec_{lname}_{clean_ano_num}_{idx}_{p_idx}",
+                                            )
+                                    except Exception as _ri_exc:
+                                        logger.debug("refined_insight lookup skipped: %s", _ri_exc)
 
                                 # 4 大實務行動按鈕
                                 b_col1, b_col2, b_col3, b_col4 = st.columns([1.2, 1.2, 1.2, 1])
@@ -1121,6 +1359,44 @@ def render(ctx: Dict[str, Any]) -> None:
                                     )
                         except Exception as _evo_exc:
                             logger.debug("six_codes evolution skipped: %s", _evo_exc)
+                        # Track 5 請求權體系樹與實務演變時間軸 + Track 3 近十年必考給分點與扣分雷區 + Track 1 精煉實務洞察彙整
+                        try:
+                            _sys_tree_six = _cached_system_tree_six(lname, clean_ano_num)
+                            if _sys_tree_six:
+                                _render_system_tree_panel(
+                                    _sys_tree_six,
+                                    lname,
+                                    ano_disp,
+                                    key_prefix=f"six_t5_{lname}_{clean_ano_num}_{idx}",
+                                )
+                        except Exception as _t5_exc:
+                            logger.debug("six_codes system_tree skipped: %s", _t5_exc)
+                        try:
+                            _distilled_rubrics_six = _cached_distilled_rubrics_six(lname, clean_ano_num, 6)
+                            if _distilled_rubrics_six:
+                                _render_distilled_rubrics_panel(
+                                    _distilled_rubrics_six,
+                                    lname,
+                                    ano_disp,
+                                    key_prefix=f"six_t3_{lname}_{clean_ano_num}_{idx}",
+                                )
+                        except Exception as _t3_exc:
+                            logger.debug("six_codes distilled_rubrics skipped: %s", _t3_exc)
+                        try:
+                            _refined_list_six = _cached_refined_insights_six(lname, clean_ano_num, 8)
+                            if _refined_list_six and st.toggle(
+                                f"✨ 檢視本條 Track 1 精煉裁判洞察彙整（共 {len(_refined_list_six)} 則）",
+                                value=False,
+                                key=f"tgl_six_t1_list_{lname}_{clean_ano_num}_{idx}",
+                            ):
+                                for _ri_i, _ri_item in enumerate(_refined_list_six):
+                                    st.caption(f"📌 **{_ri_item.get('case_no') or _ri_item.get('jid')}**（`{_ri_item.get('case_date') or '-'}`）")
+                                    _render_refined_insight_box(
+                                        _ri_item,
+                                        key_suffix=f"t1_{lname}_{clean_ano_num}_{idx}_{_ri_i}",
+                                    )
+                        except Exception as _t1_exc:
+                            logger.debug("six_codes refined_insights list skipped: %s", _t1_exc)
                         fi_c1, fi_c2, fi_c3 = st.columns([2.2, 1.0, 1.0])
                         with fi_c1:
                             fi_kw = st.text_input("關鍵字／白話詞篩選爭點：", value="", key=f"six_fi_kw_{idx}")
@@ -1175,6 +1451,20 @@ def render(ctx: Dict[str, Any]) -> None:
                                             f"｜ 權威 `{rep_obj.get('authority_score')}`\n"
                                             f"  > {disp_quote}{sup_md}"
                                         )
+                                        _rep_ri = rep_obj.get("refined_insight") if isinstance(rep_obj.get("refined_insight"), dict) else None
+                                        if not _rep_ri and rep_i == 0:
+                                            try:
+                                                _rep_ri = _cached_refined_one_six(
+                                                    str(rep_obj.get("jid") or ""),
+                                                    str(rep_obj.get("case_id") or rep_obj.get("case_no") or ""),
+                                                )
+                                            except Exception as _rep_ri_exc:
+                                                logger.debug("rep refined insight skipped: %s", _rep_ri_exc)
+                                        if _rep_ri:
+                                            _render_refined_insight_box(
+                                                _rep_ri,
+                                                key_suffix=f"fi_{lname}_{clean_ano_num}_{idx}_{f_i}_{s_i}_{rep_i}",
+                                            )
                                         _nk_r = str(rep_obj.get("norm_key") or "")
                                         _iid_r = str(f_item.get("issue_id") or "")
                                         if _nk_r and _iid_r and rep_i == 0:

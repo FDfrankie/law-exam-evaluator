@@ -21,9 +21,39 @@ logger = logging.getLogger(__name__)
 _JUMP_STATUTE_RE = re.compile(
     r"(中華民國憲法增修條文|中華民國憲法|憲法訴訟法|憲法|民法|刑法|民事訴訟法|刑事訴訟法|"
     r"行政程序法|行政訴訟法|訴願法|行政執行法|行政罰法|國家賠償法|公司法|證券交易法|"
-    r"保險法|票據法|強制執行法|土地法|消費者保護法|勞動基準法)"
+    r"保險法|票據法|強制執行法|土地法|消費者保護法|勞動基準法|著作權法|商標法|專利法|"
+    r"涉外民事法律適用法)"
     r"\s*第?\s*([\d一二三四五六七八九十百千]+(?:\s*(?:之|-)\s*[\d一二三四五六七八九十百千]+)?)\s*條"
 )
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def _cached_system_tree_xray(_lw: str, _an: str):
+    from engines.query_service import get_statute_system_tree
+    return get_statute_system_tree(_lw, _an)
+
+
+def _extract_statute_pairs_xray(statute_list, limit: int = 5):
+    pairs = []
+    seen = set()
+    try:
+        from engines.statute_registry import normalize_article_no, normalize_canonical_law
+    except Exception:
+        normalize_article_no = lambda s: str(s).replace("之", "-").strip()
+        normalize_canonical_law = lambda s, for_display=True: str(s).strip()
+    for raw in statute_list or []:
+        m = _JUMP_STATUTE_RE.search(str(raw or ""))
+        if not m:
+            continue
+        lw = normalize_canonical_law(m.group(1), for_display=True)
+        ano = normalize_article_no(m.group(2))
+        key = (lw, ano)
+        if lw and ano and key not in seen:
+            seen.add(key)
+            pairs.append((f"{lw}第{ano}條", lw, ano))
+        if len(pairs) >= limit:
+            break
+    return pairs
 
 
 def render_fact_xray_panel(
@@ -131,6 +161,44 @@ def render_fact_xray_panel(
                     if st.button("🎯 一鍵匯出薄弱爭點至命題練習", key=f"{key_prefix}_exp_gen", width="stretch"):
                         from services.app_core import MODE_GEN
                         navigate_to(MODE_GEN, extra_state={"gen_from_statute_topic": ctree.get("mode_gen_prompt") or ""})
+
+        # Track 5 跨法典請求權體系與演變警示（最多前 5 條命中法條，零巢狀 expander）
+        _top_st_pairs = _extract_statute_pairs_xray(res.get("statutes") or [], limit=5)
+        _xray_trees = []
+        for _st_canon, _st_lw, _st_an in _top_st_pairs:
+            try:
+                _tr = _cached_system_tree_xray(_st_lw, _st_an)
+                if isinstance(_tr, dict) and (_tr.get("requirement_tree") or _tr.get("evolution_timeline")):
+                    _xray_trees.append((_st_canon, _tr))
+            except Exception as _tr_exc:
+                logger.debug("xray system tree skipped for %s: %s", _st_canon, _tr_exc)
+        if _xray_trees:
+            with st.container(border=True):
+                st.markdown(f"**🌐 跨法典請求權體系與演變警示（命中 {len(_xray_trees)} 條核心體系樹）**")
+                for _xc_i, (_xc_canon, _xc_tr) in enumerate(_xray_trees):
+                    _xreq = _xc_tr.get("requirement_tree") if isinstance(_xc_tr.get("requirement_tree"), dict) else {}
+                    _xprim = list(_xreq.get("primary_claim_or_rule") or [])
+                    _xlinks = list(_xc_tr.get("cross_code_links") or _xreq.get("cross_code_links") or [])
+                    _xalerts = [
+                        ev for ev in (_xc_tr.get("evolution_timeline") or [])
+                        if isinstance(ev, dict) and ev.get("is_superseded_alert")
+                    ]
+                    _prim_txt = "；".join(
+                        f"{n.get('node') or ''}（{n.get('basis') or ''}）" if isinstance(n, dict) else str(n)
+                        for n in _xprim[:3] if n
+                    )
+                    _link_txt = "、".join(
+                        f"`{c.get('target_statute_key')}`" if isinstance(c, dict) else f"`{c}`"
+                        for c in _xlinks[:5] if c
+                    )
+                    st.markdown(f"- **`{_xc_canon}`**" + (f"｜核心要件：{_prim_txt}" if _prim_txt else ""))
+                    if _link_txt:
+                        st.caption(f"  🔗 跨法典連動：{_link_txt}")
+                    for _al in _xalerts[:2]:
+                        st.warning(
+                            f"  ⚠️ 實務演變警示：`{_al.get('case_no') or ''}` ({_al.get('date') or '-'})"
+                            + (f" → 後續見解：`{_al.get('superseded_by')}`" if _al.get("superseded_by") else "")
+                        )
 
         for idx, it in enumerate(res["issues"][:8]):
             lbl = f"{idx + 1}. {it['title']} ｜ {it['subject']}（綜合分 {it['score']}）"

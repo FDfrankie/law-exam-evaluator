@@ -61,7 +61,14 @@ def render(ctx: Dict[str, Any]) -> None:
 
     tab_ai_gen, tab_shared_pool = st.tabs(["🎲 AI 即時命題", "📚 共享題庫隨選刷題"])
     with tab_shared_pool:
-        render_shared_question_pool_ui()
+        if st.toggle(
+            "📚 載入共享題庫隨選刷題面板（按需載入，加速首屏）",
+            value=False,
+            key="tgl_gen_load_shared_pool",
+        ):
+            render_shared_question_pool_ui()
+        else:
+            st.caption("為加速模擬命題首屏載入，共享題庫採按需載入；切換上方開關即可瀏覽並隨選刷題。")
 
 
     with tab_ai_gen:

@@ -3312,8 +3312,13 @@ def test_123_p47_loop_b_corpus_seeds_non_empty_zero_overlap() -> None:
     assert grpo_fb_p.exists() and grpo_fb_p.stat().st_size > 100, "grpo_user_feedback.jsonl empty!"
     dpo_items = [json.loads(ln) for ln in dpo_p.read_text(encoding="utf-8").splitlines() if ln.strip()]
     grpo_items = [json.loads(ln) for ln in grpo_fb_p.read_text(encoding="utf-8").splitlines() if ln.strip()]
-    assert len(dpo_items) >= 20 and all(it.get("source") in ("corpus_seed", "user_live") for it in dpo_items)
-    assert len(grpo_items) >= 20 and all(it.get("source") in ("corpus_seed", "user_live") for it in grpo_items)
+    assert len(dpo_items) >= 20 and all(
+        it.get("source") in ("corpus_seed", "user_live", "track1_dpo", "track3_dpo", "track5_dpo") for it in dpo_items
+    )
+    assert len(grpo_items) >= 20 and all(
+        it.get("source") in ("corpus_seed", "user_live", "track1_grpo", "track3_grpo", "track5_grpo", "note_chunk_grpo")
+        for it in grpo_items
+    )
     if gold_p.exists():
         gold_facts = {json.loads(ln).get("fact", "").strip() for ln in gold_p.read_text(encoding="utf-8").splitlines() if ln.strip()}
         assert not any(str(it.get("fact") or "").strip() in gold_facts for it in grpo_items), "GRPO feedback overlaps Gold eval!"
@@ -3458,6 +3463,173 @@ def test_131_p48_ui_batch_ocr_wiring() -> None:
     assert "btn_dev_run_batch_ocr" in (root / "views" / "mode_sft.py").read_text(encoding="utf-8")
 
 
+def test_132_p49_track1_refined_judgment_insights() -> None:
+    from pathlib import Path
+    from engines.storage_manager import open_sqlite_ro
+
+    idx_p = Path(__file__).resolve().parent.parent.parent / "data" / "statute_issue_index.db"
+    assert idx_p.exists(), "statute_issue_index.db missing"
+    conn = open_sqlite_ro(idx_p, timeout=20.0, use_ssd_mirror=True)
+    try:
+        tot = conn.execute("SELECT COUNT(*) FROM refined_judgment_insights").fetchone()[0]
+        assert tot >= 5000, f"Expected refined_judgment_insights >= 5000, got {tot}"
+        ungrounded = conn.execute(
+            "SELECT COUNT(*) FROM refined_judgment_insights WHERE grounded_ok != 1"
+        ).fetchone()[0]
+        assert ungrounded == 0, f"Found {ungrounded} ungrounded refined_judgment_insights rows"
+        bad_const = conn.execute(
+            "SELECT COUNT(*) FROM refined_judgment_insights "
+            "WHERE stance_cluster_refined LIKE '%違憲%' AND "
+            "(case_no LIKE '%憲裁%' AND (core_issue_one_liner LIKE '%不受理%' OR opposing_or_superseded_view LIKE '%不受理%'))"
+        ).fetchone()[0]
+        assert bad_const == 0, f"Found {bad_const} procedural dismissal rows misclassified as 違憲"
+        r813 = conn.execute(
+            "SELECT case_date, stance_cluster_refined FROM refined_judgment_insights "
+            "WHERE case_no LIKE '%釋字第813號%' OR norm_key LIKE '%813%' LIMIT 5"
+        ).fetchall()
+        assert any(str(r[0] or "") == "2021-12-24" for r in r813), f"釋字第813號 date 2021-12-24 missing: {r813}"
+    finally:
+        conn.close()
+
+
+def test_133_p49_track2_ocr_fts_and_manifest() -> None:
+    import json
+    from collections import Counter
+    from pathlib import Path
+    from engines.judgment_classifier import search_user_note_chunks_fts
+    from engines.storage_manager import open_sqlite_ro
+
+    data_root = Path(__file__).resolve().parent.parent.parent / "data"
+    idx_p = data_root / "statute_issue_index.db"
+    assert idx_p.exists()
+    conn = open_sqlite_ro(idx_p, timeout=20.0, use_ssd_mirror=True)
+    try:
+        nc_cnt = conn.execute("SELECT COUNT(*) FROM user_note_chunks").fetchone()[0]
+        fts_cnt = conn.execute("SELECT COUNT(*) FROM user_note_chunks_fts").fetchone()[0]
+        assert nc_cnt == fts_cnt and nc_cnt >= 13000, f"Expected 1:1 user_note_chunks==fts >= 13000, got {nc_cnt}/{fts_cnt}"
+    finally:
+        conn.close()
+
+    for kw in (
+        "運動神經元疾病",
+        "蛋殼頭蓋骨理論",
+        "台積電條款",
+        "大同條款",
+        "差額理論",
+        "113台簡抗大246",
+        "閉鎖性股份有限公司",
+    ):
+        hits = search_user_note_chunks_fts(kw, limit=5)
+        assert len(hits) >= 1, f"Expected Track 2 OCR FTS hit for {kw}, got 0"
+
+    man_p = data_root / "unocr_media_manifest.json"
+    assert man_p.exists()
+    man = json.loads(man_p.read_text(encoding="utf-8"))
+    items = man.get("items") or []
+    assert len(items) == 96, f"Expected 96 manifest items, got {len(items)}"
+    sc = Counter(it.get("ocr_status") for it in items)
+    assert sc.get("ocr_done") == 45 and sc.get("pending_ocr") == 51, f"Unexpected manifest status counts: {dict(sc)}"
+
+
+def test_134_p49_track3_rubrics_intl_private_law_and_mode_eval() -> None:
+    from pathlib import Path
+    from engines.statute_registry import get_statute_registry
+    from engines.storage_manager import open_sqlite_ro
+    from views.mode_eval import _detect_statute_pairs, _evaluate_rubric_checklist, _render_red_pen_rubric_table
+
+    idx_p = Path(__file__).resolve().parent.parent.parent / "data" / "statute_issue_index.db"
+    assert idx_p.exists()
+    conn = open_sqlite_ro(idx_p, timeout=20.0, use_ssd_mirror=True)
+    try:
+        cnt = conn.execute("SELECT COUNT(*) FROM distilled_exam_rubrics").fetchone()[0]
+        assert cnt == 2870, f"Expected 2870 distilled_exam_rubrics, got {cnt}"
+    finally:
+        conn.close()
+
+    reg = get_statute_registry()
+    assert reg.resolve_and_validate_canonical("涉外民事法律適用法第1條") == "涉外民事法律適用法第1條"
+    assert reg.resolve_and_validate_canonical("涉民法第1條") == "涉外民事法律適用法第1條"
+
+    pairs = _detect_statute_pairs("本題涉及民法第184條與涉外民事法律適用法第25條之適用。")
+    assert pairs, "Expected _detect_statute_pairs to extract statutes"
+    chk = _evaluate_rubric_checklist(
+        "甲故意背於善良風俗加害乙，請依民法第184條析論損害賠償責任。",
+        "依民法第184條第1項前段與後段，須具備故意過失、不法性、侵害權利及因果關係。",
+    )
+    assert isinstance(chk, dict) and callable(_render_red_pen_rubric_table)
+
+
+def test_135_p49_track4_datasets_deployed_and_zero_overlap() -> None:
+    import json
+    from pathlib import Path
+    from engines.feedback_flywheel import get_flywheel_metrics
+
+    data_root = Path(__file__).resolve().parent.parent.parent / "data"
+
+    def _cnt_lines(fp: Path) -> int:
+        assert fp.exists(), f"Missing dataset: {fp}"
+        with open(fp, "r", encoding="utf-8") as f:
+            return sum(1 for ln in f if ln.strip())
+
+    sft_n = _cnt_lines(data_root / "law_exam_verified_sft.jsonl")
+    dpo_n = _cnt_lines(data_root / "dpo_preference_pairs.jsonl")
+    grpo_n = _cnt_lines(data_root / "grpo_user_feedback.jsonl")
+    assert sft_n >= 5000, f"Expected SFT >= 5000, got {sft_n}"
+    assert dpo_n >= 3000, f"Expected DPO >= 3000, got {dpo_n}"
+    assert grpo_n >= 3000, f"Expected GRPO >= 3000, got {grpo_n}"
+    assert (sft_n + dpo_n + grpo_n) >= 10000
+
+    sum_p = data_root / "llm_enrichment" / "track4_datasets" / "summary.json"
+    assert sum_p.exists(), "Track 4 summary.json missing"
+    summary = json.loads(sum_p.read_text(encoding="utf-8"))
+    for key in ("law_exam_verified_sft", "dpo_preference_pairs", "grpo_user_feedback"):
+        ds = summary["datasets"][key]
+        assert float(ds["grounded_pct"]) == 100.0, f"{key} grounded_pct != 100.0: {ds['grounded_pct']}"
+        assert int(ds["train_gold_overlap"]) == 0, f"{key} train_gold_overlap != 0: {ds['train_gold_overlap']}"
+
+    fm = get_flywheel_metrics()
+    assert fm["sft_verified_rows"] >= 5000 and fm["dpo_pairs"] >= 3000 and fm["grpo_feedback_rows"] >= 3000
+
+
+def test_136_p49_track5_systree_mcp13_api_and_ssd_mirror() -> None:
+    import inspect
+    from pathlib import Path
+    import api_server
+    import lawexam_mcp_server as mcp
+    from engines import storage_manager
+    from engines.storage_manager import open_sqlite_ro
+
+    idx_p = Path(__file__).resolve().parent.parent.parent / "data" / "statute_issue_index.db"
+    assert idx_p.exists()
+    conn = open_sqlite_ro(idx_p, timeout=20.0, use_ssd_mirror=True)
+    try:
+        tot = conn.execute("SELECT COUNT(*) FROM statute_system_trees").fetchone()[0]
+        bad = conn.execute("SELECT COUNT(*) FROM statute_system_trees WHERE grounded_ok != 1").fetchone()[0]
+        assert tot == 500 and bad == 0, f"Expected 500 grounded statute_system_trees, got {tot} (bad={bad})"
+    finally:
+        conn.close()
+
+    assert len(mcp.TOOL_REGISTRY) == 13, f"Expected 13 MCP tools, got {len(mcp.TOOL_REGISTRY)}"
+    for tool_name in ("get_statute_system_tree", "get_statute_scoring_standards"):
+        assert tool_name in mcp.TOOL_REGISTRY, f"Missing MCP tool: {tool_name}"
+    tree_res = mcp.TOOL_REGISTRY["get_statute_system_tree"]["handler"]("民法", "184")
+    assert tree_res and tree_res.get("found") is True
+    std_res = mcp.TOOL_REGISTRY["get_statute_scoring_standards"]["handler"]("民法", "184")
+    assert std_res and int(std_res.get("count") or 0) >= 1
+
+    api_tree = api_server.handle_api_statute_system_tree("民法", "184")
+    assert api_tree and api_tree.get("statute_key") == "民法第184條"
+    api_std = api_server.handle_api_scoring_standards("民法", "184")
+    assert api_std and int(api_std.get("distilled_count") or 0) >= 1 and len(api_std.get("items") or []) >= 1
+    api_ins = api_server.handle_api_refined_insight(case_no="釋字第813號")
+    assert api_ins and api_ins.get("found") is True
+
+    sig = inspect.signature(storage_manager.resolve_fast_ro_path)
+    assert int(sig.parameters["max_mirror_mb"].default) >= 512, (
+        f"Expected max_mirror_mb >= 512, got {sig.parameters['max_mirror_mb'].default}"
+    )
+
+
 def main() -> int:
     checks: List[Tuple[str, Callable[[], None]]] = [
         ("1. 全專案語法與 Import 完整性", test_1_syntax_and_imports),
@@ -3591,6 +3763,11 @@ def main() -> int:
         ("129. P48 fact_reasoner 60 秒 stat() 節流與 512 LRU 快取", test_129_p48_fact_reasoner_stat_throttle_and_lru),
         ("130. P48 斷點續跑批次 OCR 管線（Mock 端對端＋FTS5 寫入）", test_130_p48_batch_ocr_pipeline_mock_and_graceful_fallback),
         ("131. P48 六法未 OCR 櫃與開發者總管批次 OCR UI 接線", test_131_p48_ui_batch_ocr_wiring),
+        ("132. P49 Track 1 精煉實務洞察 (>=5,000/零不受理誤標違憲/釋813日期)", test_132_p49_track1_refined_judgment_insights),
+        ("133. P49 Track 2 筆記 OCR FTS 7詞命中、1:1索引與96項清單", test_133_p49_track2_ocr_fts_and_manifest),
+        ("134. P49 Track 3 評分模板2,870筆、涉民法修正與紅筆表", test_134_p49_track3_rubrics_intl_private_law_and_mode_eval),
+        ("135. P49 Track 4 SFT/DPO/GRPO部署(>10,000/100% grounded/零洩漏)", test_135_p49_track4_datasets_deployed_and_zero_overlap),
+        ("136. P49 Track 5 體系樹500筆、MCP 13工具、API與SSD鏡像>=512MB", test_136_p49_track5_systree_mcp13_api_and_ssd_mirror),
     ]
 
     print("=" * 74)

@@ -5,7 +5,7 @@ lawexam_mcp_server.py
 標準 Model Context Protocol (MCP) JSON-RPC 2.0 Stdio Server，供 Claude Desktop、Cursor、
 Antigravity、Gemini CLI 與外部 LLM 直接調用台灣司律備考與百萬判解引擎。
 
-暴露 7 項核心工具：
+暴露 13 項核心工具：
 1. `search_judgments` — 綜合檢索裁判、判例、憲判釋字與標註判決（附具參考價值標記）
 2. `get_judgment_fulltext` — 依案號或 `case_id` 取得裁判官方要旨與全文摘要
 3. `verify_citation` — 確定性查核輸入文字中所有法條條號與裁判字號是否存在（防幻覺攔截）
@@ -42,7 +42,10 @@ with contextlib.redirect_stdout(sys.stderr):
     )
     from engines.query_service import (
         analyze_case_bundle,
+        get_distilled_rubrics_for_statute,
+        get_refined_judgment_insight,
         get_statute_detail_bundle,
+        get_statute_system_tree,
         mutate_case_bundle,
         search_issues_and_judgments_bundle,
     )
@@ -66,13 +69,19 @@ def tool_search_judgments(
     lim = max(1, min(int(limit or 15), 50))
     engine = get_unified_corpus_engine()
     hits = engine.search_all(query=query, category=category, court_filter=court_filter, limit=lim)
-    # 額外疊加官方案件具參考價值標記
+    # 額外疊加官方案件具參考價值標記與 Track 1 精煉洞察
     fts_hits = search_issues_and_judgments_bundle(query, limit=min(10, lim))
+    labeled_matches = fts_hits.get("judgments", [])[:10]
+    for lm in labeled_matches:
+        if isinstance(lm, dict):
+            ins = get_refined_judgment_insight(jid=str(lm.get("jid") or ""), case_no=str(lm.get("case_id") or lm.get("case_no") or ""))
+            if ins:
+                lm["refined_insight"] = ins
     return {
         "query": query,
         "count": len(hits),
         "results": hits,
-        "labeled_matches": fts_hits.get("judgments", [])[:10],
+        "labeled_matches": labeled_matches,
     }
 
 
@@ -181,15 +190,23 @@ def tool_get_judgment_fulltext(case_id: str, max_chars: int = 4000) -> Dict[str,
                     )
             finally:
                 cc.close()
+    insight = get_refined_judgment_insight(jid=q, case_no=str(out.get("case_no") or q))
+    if insight:
+        out["refined_insight"] = insight
     return out
 
 
 def tool_verify_citation(text: str) -> Dict[str, Any]:
     """確定性驗證法條與判決字號是否真實存在於智慧六法與本地資料庫，攔截 AI 幻覺引用。"""
+    from engines.statute_registry import get_statute_registry, mask_case_numbers, normalize_article_no as _norm_art_no
+
     src = str(text or "")
+    reg = get_statute_registry()
     statutes = extract_related_statutes(src, limit=30)
     verified_statutes: List[Dict[str, Any]] = []
     missing_statutes: List[str] = []
+    seen_statutes: set[str] = set()
+    valid_law_art_pairs: List[tuple[str, str]] = []
 
     try:
         from six_codes_engine import get_article_content
@@ -197,18 +214,60 @@ def tool_verify_citation(text: str) -> Dict[str, Any]:
         get_article_content = None
 
     for st in statutes:
+        if st in seen_statutes:
+            continue
+        seen_statutes.add(st)
         m = re.match(r"^(.+?)第([0-9]+(?:-[0-9]+)?)條$", st)
         exists = False
         snippet = ""
-        if m and get_article_content:
-            art_txt = get_article_content(m.group(1), m.group(2))
+        if m:
+            lw, ano = m.group(1), m.group(2)
+            art_txt = get_article_content(lw, ano) if get_article_content else ""
+            if not (art_txt and len(str(art_txt).strip()) > 3):
+                art_txt = reg.get_article_text(lw, ano)
             if art_txt and len(str(art_txt).strip()) > 3:
                 exists = True
                 snippet = str(art_txt).strip()[:160]
+                valid_law_art_pairs.append((lw, ano))
         if exists:
             verified_statutes.append({"statute": st, "verified": True, "snippet": snippet})
         else:
             missing_statutes.append(st)
+
+    # 額外掃描原始正則命中的疑似法條引用（如「假法典第99999條」、「民法第99999條」），
+    # 避免被 extract_related_statutes 靜默過濾後誤判 groundedness_ratio = 1.0。
+    raw_stat_re = re.compile(
+        r"([\u4e00-\u9fff]{1,20}?(?:法典|法|條例|規則|通則|細則|辦法|標準|憲法|增修條文))"
+        r"[》」』]?\s*第\s*([0-9０-９一二三四五六七八九十百千〇零]+(?:\s*[-之]\s*[0-9０-９一二三四五六七八九十]+)?)\s*條"
+    )
+    masked_src = mask_case_numbers(src)
+    lead_strip_re = re.compile(r"^(?:依據|依照|違反|適用|準用|關於|參照|依|按|查|惟|若|如|倘|系爭|上開|前開|前述|及|與|或|並|至|就|對|於|為|係|經|因|由|向|自)+")
+    for rm in raw_stat_re.finditer(masked_src):
+        raw_law = rm.group(1).strip()
+        ano = _norm_art_no(rm.group(2))
+        if not raw_law or not ano:
+            continue
+        resolved = reg.resolve_and_validate_canonical(f"{raw_law}第{ano}條", for_display=True)
+        if resolved:
+            if resolved not in seen_statutes:
+                seen_statutes.add(resolved)
+                m2 = re.match(r"^(.+?)第([0-9]+(?:-[0-9]+)?)條$", resolved)
+                if m2:
+                    lw2, ano2 = m2.group(1), m2.group(2)
+                    art_txt = (get_article_content(lw2, ano2) if get_article_content else "") or reg.get_article_text(lw2, ano2)
+                    if art_txt and len(str(art_txt).strip()) > 3:
+                        verified_statutes.append({"statute": resolved, "verified": True, "snippet": str(art_txt).strip()[:160]})
+                        valid_law_art_pairs.append((lw2, ano2))
+                    else:
+                        missing_statutes.append(resolved)
+            continue
+        clean_law = lead_strip_re.sub("", raw_law) or raw_law
+        if any((raw_law.endswith(vl) or clean_law.endswith(vl)) and va == ano for vl, va in valid_law_art_pairs):
+            continue
+        cand_key = f"{clean_law}第{ano}條"
+        if cand_key not in seen_statutes:
+            seen_statutes.add(cand_key)
+            missing_statutes.append(cand_key)
 
     case_pats = re.findall(
         r"(?:最高法院|最高行政法院|憲法法庭|臺灣高等法院[^\s]{0,6}|司法院)?\s*(?:\d{2,3}\s*年度?[^\d\s字第]{1,8}字\s*第\s*\d{1,6}\s*號|\d{2,3}\s*年憲[判裁]字第\s*\d+\s*號|釋字第\s*\d+\s*號)",
@@ -309,10 +368,54 @@ def tool_search_user_notes(query: str, subject_filter: str = "", limit: int = 10
 
 
 def tool_get_statute_scoring_standards(law_name: str, article_no: str, limit: int = 8) -> Dict[str, Any]:
-    """P47 查詢指定法條之歷屆評分標準給分關鍵字與學說實務對照。"""
+    """P49 查詢指定法條之歷屆評分標準給分關鍵字、學說實務對照與結構化 `distilled_rubrics`。"""
     from engines.feedback_flywheel import get_scoring_standards_for_statute
-    rows = get_scoring_standards_for_statute(law_name, article_no, limit=max(1, min(int(limit or 8), 30)))
-    return {"law_name": law_name, "article_no": article_no, "count": len(rows), "standards": rows}
+    lim = max(1, min(int(limit or 8), 30))
+    rows = get_scoring_standards_for_statute(law_name, article_no, limit=lim)
+    raw_rubrics = get_distilled_rubrics_for_statute(law_name, article_no, limit=lim)
+    distilled_rubrics = [
+        {
+            "rubric_id": rb.get("rubric_id", ""),
+            "exam_year_subject": rb.get("exam_year_subject", ""),
+            "question_no": rb.get("question_no", ""),
+            "issue_spotting_hook": rb.get("issue_spotting_hook", ""),
+            "must_hit_keywords": rb.get("must_hit_keywords", []),
+            "common_pitfalls": rb.get("common_pitfalls", []),
+            "majority_and_minority_views": rb.get("majority_and_minority_views", {}),
+            "key_subsumption_facts": rb.get("key_subsumption_facts", []),
+            "source_backend": rb.get("source_backend", ""),
+            "grounded_ok": bool(rb.get("grounded_ok")),
+        }
+        for rb in raw_rubrics
+    ]
+    return {
+        "law_name": law_name,
+        "article_no": article_no,
+        "count": len(rows),
+        "standards": rows,
+        "distilled_count": len(distilled_rubrics),
+        "distilled_rubrics": distilled_rubrics,
+    }
+
+
+def tool_get_statute_system_tree(law_name: str, article_no: str) -> Dict[str, Any]:
+    """P49 查詢指定法條之請求權體系樹、跨法典連結與實務演變時間軸（Track 5）。"""
+    tree = get_statute_system_tree(law_name, article_no)
+    if not tree:
+        return {
+            "found": False,
+            "law_name": law_name,
+            "article_no": article_no,
+            "requirement_tree": {},
+            "evolution_timeline": [],
+            "cross_code_links": [],
+        }
+    req_tree = tree.get("requirement_tree") if isinstance(tree.get("requirement_tree"), dict) else {}
+    return {
+        "found": True,
+        **tree,
+        "cross_code_links": list(tree.get("cross_code_links") or req_tree.get("cross_code_links") or []),
+    }
 
 
 def tool_record_learning_feedback(
@@ -470,13 +573,25 @@ TOOL_REGISTRY: Dict[str, Dict[str, Any]] = {
     },
     "get_statute_scoring_standards": {
         "handler": tool_get_statute_scoring_standards,
-        "description": "Retrieve Taiwan Bar Exam scoring standard rubrics, keywords, and scholarly/practice notes for a statute article.",
+        "description": "Retrieve Taiwan Bar Exam scoring standard rubrics, keywords, scholarly/practice notes, and structured distilled_rubrics (issue_spotting_hook, must_hit_keywords, common_pitfalls, majority_and_minority_views) for a statute article.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "law_name": {"type": "string"},
                 "article_no": {"type": "string"},
                 "limit": {"type": "integer", "default": 8},
+            },
+            "required": ["law_name", "article_no"],
+        },
+    },
+    "get_statute_system_tree": {
+        "handler": tool_get_statute_system_tree,
+        "description": "Retrieve the statute requirement tree, cross-code links, and practice evolution timeline (Track 5) for a given Taiwan statute article.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "law_name": {"type": "string", "description": "Law name, e.g. '民法' or '刑法'."},
+                "article_no": {"type": "string", "description": "Article number, e.g. '184' or '23'."},
             },
             "required": ["law_name", "article_no"],
         },

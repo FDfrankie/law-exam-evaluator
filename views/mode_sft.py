@@ -9,6 +9,108 @@ import pandas as pd
 import streamlit as st
 logger = logging.getLogger(__name__)
 
+
+def _fast_count_jsonl(fp: Path) -> Optional[int]:
+    if not fp.exists() or not fp.is_file():
+        return None
+    try:
+        sz = fp.stat().st_size
+        if sz == 0:
+            return 0
+        if sz <= 50 * 1024 * 1024:
+            n = 0
+            last_b = b"\n"
+            with open(fp, "rb") as f:
+                while True:
+                    buf = f.read(4 * 1024 * 1024)
+                    if not buf:
+                        break
+                    n += buf.count(b"\n")
+                    last_b = buf[-1:]
+            return n + (0 if last_b == b"\n" else 1)
+        with open(fp, "rb") as f:
+            samp = f.read(2 * 1024 * 1024)
+        sl = samp.count(b"\n")
+        return int(round(sz * (sl / max(1, len(samp))))) if sl > 0 else 1
+    except Exception:
+        return None
+
+
+@st.cache_data(ttl=60, show_spinner=False)
+def _load_p49_console_stats(data_dir_str: str) -> Dict[str, Any]:
+    dd = Path(data_dir_str)
+    sft_cands = [dd / "law_exam_verified_sft.jsonl", dd / "training_data" / "law_exam_verified_sft.jsonl"]
+    sft_path = next((p for p in sft_cands if p.exists()), sft_cands[1])
+    dpo_path = dd / "dpo_preference_pairs.jsonl"
+    grpo_path = dd / "grpo_user_feedback.jsonl"
+    t4_summary_path = dd / "llm_enrichment" / "track4_datasets" / "summary.json"
+    t4_summary: Dict[str, Any] = {}
+    if t4_summary_path.exists():
+        try:
+            t4_summary = json.loads(t4_summary_path.read_text(encoding="utf-8"))
+        except Exception:
+            t4_summary = {}
+    return {
+        "sft_count": _fast_count_jsonl(sft_path),
+        "sft_rel": str(sft_path.relative_to(dd)) if sft_path.exists() and str(sft_path).startswith(str(dd)) else sft_path.name,
+        "dpo_count": _fast_count_jsonl(dpo_path),
+        "grpo_count": _fast_count_jsonl(grpo_path),
+        "t4_summary": t4_summary,
+        "t4_summary_exists": bool(t4_summary),
+    }
+
+
+def _render_p49_console_panel(data_dir_val: Any, is_dev: bool) -> None:
+    """P49 訓練集與精煉管線控制台（唯讀統計＋CLI 指引，絕不在頁面載入時執行重管線）。"""
+    dd_str = str(data_dir_val or (Path(__file__).resolve().parent.parent.parent / "data"))
+    stats = _load_p49_console_stats(dd_str)
+    t4 = stats.get("t4_summary") or {}
+    t4_ds = t4.get("datasets") or {}
+    sft_n = stats["sft_count"] if stats["sft_count"] is not None else (t4_ds.get("law_exam_verified_sft") or {}).get("rows")
+    dpo_n = stats["dpo_count"] if stats["dpo_count"] is not None else (t4_ds.get("dpo_preference_pairs") or {}).get("rows")
+    grpo_n = stats["grpo_count"] if stats["grpo_count"] is not None else (t4_ds.get("grpo_user_feedback") or {}).get("rows")
+    g_pct = (t4_ds.get("law_exam_verified_sft") or {}).get("grounded_pct")
+    ov_cnt = (t4_ds.get("law_exam_verified_sft") or {}).get("train_gold_overlap")
+
+    with st.container(border=True):
+        st.markdown("#### 🧪 P49 訓練集與精煉管線控制台")
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("Verified SFT", f"{sft_n:,} 筆" if isinstance(sft_n, int) else "尚未產出")
+        c2.metric("DPO 偏好對", f"{dpo_n:,} 筆" if isinstance(dpo_n, int) else "尚未產出")
+        c3.metric("GRPO 回饋集", f"{grpo_n:,} 筆" if isinstance(grpo_n, int) else "尚未產出")
+        c4.metric(
+            "品質閘門",
+            f"Grounded {g_pct:.0f}%" if isinstance(g_pct, (int, float)) else "待彙總",
+            f"Gold Overlap = {ov_cnt}" if ov_cnt is not None else None,
+        )
+        if stats.get("t4_summary_exists"):
+            _ex_sets = t4.get("eval_exclusion_sets") or {}
+            st.caption(
+                f"Track 4 合成總量：**{int(t4.get('total_examples') or 0):,}** 筆｜"
+                f"排除評測集：{int(_ex_sets.get('unique_eval_facts') or 0)} 題（Gold 100 / Blind 32 / Composite 40）｜"
+                f"SFT 主檔：`{stats.get('sft_rel')}`"
+            )
+        if is_dev:
+            if st.toggle("📋 檢視 Track 1–5 離線精煉管線 CLI 指令（不自動執行）", value=False, key="tgl_sft_p49_cli"):
+                st.code(
+                    "\n".join([
+                        "# Track 1 — 高權威裁判精煉洞察",
+                        r"C:\Users\mis\miniconda3\python.exe -B -m engines.llm_judgment_refiner --api-max-items 0",
+                        "# Track 2 — 斷點續跑批次 OCR / 跨庫整合",
+                        r"C:\Users\mis\miniconda3\python.exe -B -m engines.batch_ocr_pipeline",
+                        r"C:\Users\mis\miniconda3\python.exe -B -m engines.data_integrator",
+                        "# Track 3 — 司律評分標準蒸餾 (distilled_exam_rubrics)",
+                        r"C:\Users\mis\miniconda3\python.exe -B -m engines.rubric_distiller --backend auto --resume",
+                        "# Track 4 — 零幻覺 SFT / DPO / GRPO 訓練集合成",
+                        r"C:\Users\mis\miniconda3\python.exe -B -m engines.dataset_synthesizer",
+                        "# Track 5 — Top 500 請求權體系樹與演變時間軸（整合 Track 1）",
+                        r"C:\Users\mis\miniconda3\python.exe -B -m engines.statute_system_tree --top-k 500 --track1-path ..\data\llm_enrichment\track1_judgments\refined_judgment_insights.jsonl",
+                    ]),
+                    language="powershell",
+                )
+        else:
+            st.caption("🔒 開發者離線管線 CLI 指令已保護，請於側邊欄解鎖開發者模式後檢視。")
+
 def render(ctx: Dict[str, Any]) -> None:
     app_mode = ctx.get("app_mode", "")
     DATA_DIR = ctx.get("DATA_DIR")
@@ -305,6 +407,8 @@ def render(ctx: Dict[str, Any]) -> None:
 
         st.write("")
         st.divider()
+        _render_p49_console_panel(DATA_DIR, is_developer())
+        st.write("")
 
 
         # 百萬筆 SFT 資料庫與微調管線（摺疊收納至底部）

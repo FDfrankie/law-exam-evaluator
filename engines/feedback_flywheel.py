@@ -586,11 +586,14 @@ def get_flywheel_metrics(db_path: Optional[Path] = None) -> Dict[str, Any]:
     def _count_jsonl(fp: Path) -> int:
         if not fp.exists():
             return 0
-        return sum(1 for ln in fp.read_text(encoding="utf-8").splitlines() if ln.strip())
+        with open(fp, "r", encoding="utf-8") as f:
+            return sum(1 for ln in f if ln.strip())
 
     metrics["dpo_pairs"] = _count_jsonl(data_root / "dpo_preference_pairs.jsonl")
     metrics["grpo_feedback_rows"] = _count_jsonl(data_root / "grpo_user_feedback.jsonl")
-    metrics["sft_verified_rows"] = _count_jsonl(data_root / "training_data" / "law_exam_verified_sft.jsonl")
+    sft_primary = data_root / "law_exam_verified_sft.jsonl"
+    sft_fallback = data_root / "training_data" / "law_exam_verified_sft.jsonl"
+    metrics["sft_verified_rows"] = _count_jsonl(sft_primary if sft_primary.exists() else sft_fallback)
     metrics["user_regression_cases"] = _count_jsonl(data_root / "user_regression_bench.jsonl")
     unocr_p = data_root / "unocr_media_manifest.json"
     if unocr_p.exists():
@@ -680,37 +683,46 @@ def export_flywheel_datasets(db_path: Optional[Path] = None) -> Dict[str, Any]:
         finally:
             conn.close()
 
-    def _write_jsonl(fp: Path, items: List[Dict[str, Any]]) -> None:
+    def _append_unique_jsonl(fp: Path, items: List[Dict[str, Any]], key_fields: Tuple[str, ...]) -> int:
+        """保留既有 P49 Track 4 / corpus_seed 資料列，僅增量去重附加新回饋列，避免一鍵匯出誤蓋 3,000+ 筆資料。"""
         fp.parent.mkdir(parents=True, exist_ok=True)
-        with open(fp, "w", encoding="utf-8") as f:
-            for it in items:
-                f.write(json.dumps(it, ensure_ascii=False) + "\n")
-
-    _write_jsonl(data_root / "dpo_preference_pairs.jsonl", dpo_rows)
-    _write_jsonl(data_root / "grpo_user_feedback.jsonl", grpo_fb_rows)
-    if sft_rows:
-        sft_p = data_root / "training_data" / "law_exam_verified_sft.jsonl"
-        existing_insts: Set[str] = set()
-        if sft_p.exists():
-            for ln in sft_p.read_text(encoding="utf-8").splitlines():
-                if ln.strip():
+        existing_keys: Set[Tuple[str, ...]] = set()
+        if fp.exists():
+            with open(fp, "r", encoding="utf-8") as rf:
+                for ln in rf:
+                    if not ln.strip():
+                        continue
                     try:
-                        existing_insts.add(str(json.loads(ln).get("instruction") or ""))
+                        obj = json.loads(ln)
+                        existing_keys.add(tuple(str(obj.get(k) or "") for k in key_fields))
                     except Exception:
                         pass
-        with open(sft_p, "a", encoding="utf-8") as f:
-            for sr in sft_rows:
-                if sr["instruction"] not in existing_insts:
-                    f.write(json.dumps(sr, ensure_ascii=False) + "\n")
-                    existing_insts.add(sr["instruction"])
+        added = 0
+        with open(fp, "a", encoding="utf-8") as wf:
+            for it in items:
+                k = tuple(str(it.get(kf) or "") for kf in key_fields)
+                if k in existing_keys:
+                    continue
+                wf.write(json.dumps(it, ensure_ascii=False) + "\n")
+                existing_keys.add(k)
+                added += 1
+        return added
+
+    dpo_added = _append_unique_jsonl(data_root / "dpo_preference_pairs.jsonl", dpo_rows, ("prompt", "chosen"))
+    grpo_added = _append_unique_jsonl(data_root / "grpo_user_feedback.jsonl", grpo_fb_rows, ("fact",))
+    sft_added = 0
+    if sft_rows:
+        sft_primary = data_root / "law_exam_verified_sft.jsonl"
+        sft_p = sft_primary if sft_primary.exists() else (data_root / "training_data" / "law_exam_verified_sft.jsonl")
+        sft_added = _append_unique_jsonl(sft_p, sft_rows, ("instruction",))
 
     # 檢核 train_gold_overlap == 0
     overlap = sum(1 for r in grpo_fb_rows if str(r.get("fact") or "").strip() in gold_facts)
     return {
         "status": "ok",
-        "dpo_pairs_written": len(dpo_rows),
-        "grpo_feedback_written": len(grpo_fb_rows),
-        "sft_new_written": len(sft_rows),
+        "dpo_pairs_written": dpo_added,
+        "grpo_feedback_written": grpo_added,
+        "sft_new_written": sft_added,
         "train_gold_overlap": overlap,
     }
 

@@ -118,6 +118,10 @@ class HybridFactIssueEngine:
         self._statute_inverted: Dict[str, List[int]] = {}
         # 預計算每個 doc 的標題+概念 2-gram set，加速 Evidence Span 對齊
         self._doc_title_grams: List[set] = []
+        # P49 Exploration 2: Track 5 (statute_system_trees) & Track 3 (distilled_exam_rubrics) 快取
+        self._systree_neighbors: Dict[str, List[str]] = {}
+        self._rubric_kw_docs: Dict[str, List[int]] = {}
+        self._enrichment_loaded: bool = False
 
     def _load_corpus(self) -> List[Dict[str, Any]]:
         docs: List[Dict[str, Any]] = []
@@ -345,7 +349,80 @@ class HybridFactIssueEngine:
                     self._verified_statute_cache[st] = True
 
         self._reload_kg_neighbors_if_needed()
+        self._load_p49_cross_track_caches()
         self._built = True
+
+    def _load_p49_cross_track_caches(self) -> None:
+        """P49 Exploration 2：一次性自 SSD RO mirror 載入 Track 5 高權重競合鄰居與 Track 3 必中關鍵字倒排（零 DriveFS 抖動）。"""
+        if self._enrichment_loaded:
+            return
+        self._enrichment_loaded = True
+        try:
+            import json as _json
+            from crawler_reference_judgments import get_statute_issue_db_path
+            p = get_statute_issue_db_path()
+            if not p.exists():
+                return
+            conn = open_sqlite_ro(p, timeout=10.0, use_ssd_mirror=True)
+            try:
+                tbls = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+                reg = get_statute_registry()
+                if "statute_system_trees" in tbls:
+                    for sk, rt_json in conn.execute(
+                        "SELECT statute_key, requirement_tree_json FROM statute_system_trees"
+                    ).fetchall():
+                        try:
+                            rt = _json.loads(rt_json or "{}")
+                        except ValueError:
+                            continue
+                        nbs: List[str] = []
+                        for item in (rt.get("concurrence_and_related") or []):
+                            if not isinstance(item, dict):
+                                continue
+                            w = float(item.get("weight") or 0.0)
+                            dst = str(item.get("statute_key") or "").strip()
+                            if w >= 4.0 and dst and dst != sk and reg.is_valid_canonical_statute(dst):
+                                if dst not in nbs:
+                                    nbs.append(dst)
+                            if len(nbs) >= 2:
+                                break
+                        if nbs:
+                            self._systree_neighbors[str(sk)] = nbs
+                if "distilled_exam_rubrics" in tbls:
+                    kw_stat_counts: Dict[str, Counter] = {}
+                    kw_df: Counter = Counter()
+                    for kws_j, sts_j in conn.execute(
+                        "SELECT must_hit_keywords_json, statute_refs_json FROM distilled_exam_rubrics"
+                    ).fetchall():
+                        try:
+                            kws = _json.loads(kws_j or "[]")
+                            sts = _json.loads(sts_j or "[]")
+                        except ValueError:
+                            continue
+                        valid_sts = [str(s) for s in sts if isinstance(s, str) and s in self._statute_inverted]
+                        if not valid_sts:
+                            continue
+                        for kw in set(str(k).strip() for k in kws if isinstance(k, str)):
+                            if not (3 <= len(kw) <= 10):
+                                continue
+                            kw_df[kw] += 1
+                            sc = kw_stat_counts.setdefault(kw, Counter())
+                            for vs in valid_sts[:4]:
+                                sc[vs] += 1
+                    for kw, df in kw_df.items():
+                        if df > 18:
+                            continue
+                        doc_votes: Counter = Counter()
+                        for st_k, cnt in kw_stat_counts[kw].most_common(3):
+                            for di in self._statute_inverted.get(st_k, ()):
+                                doc_votes[di] += cnt
+                        top_docs = [di for di, _ in doc_votes.most_common(3)]
+                        if top_docs:
+                            self._rubric_kw_docs[kw] = top_docs
+            finally:
+                conn.close()
+        except Exception as _exc:
+            logger.debug("p49 cross-track cache load skipped: %s", _exc)
 
     def _fast_rrf_score(
         self,
@@ -386,6 +463,11 @@ class HybridFactIssueEngine:
         for st_hit in local_stats:
             for i_d in self._statute_inverted.get(st_hit, ()):
                 tag_scores[i_d] += 2.5
+        if self._rubric_kw_docs:
+            for kw, d_list in self._rubric_kw_docs.items():
+                if kw in raw_text:
+                    for i_d in d_list:
+                        tag_scores[i_d] += 0.8
 
         rb = _ranks_fast(bm25_scores)
         rv = _ranks_fast(vec_scores)
@@ -574,6 +656,9 @@ class HybridFactIssueEngine:
                         if c_item not in kg_claims:
                             kg_claims.append(c_item)
             for dst in self._kg_neighbors_cache.get(d["statutes"][0] if d["statutes"] else "", [])[:3]:
+                if dst not in kg_statutes:
+                    kg_statutes.append(dst)
+            for dst in self._systree_neighbors.get(d["statutes"][0] if d["statutes"] else "", [])[:2]:
                 if dst not in kg_statutes:
                     kg_statutes.append(dst)
 

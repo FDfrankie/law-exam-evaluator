@@ -14,8 +14,14 @@ LawExamData v5.0 全棧單一權威查詢契約（Typed Repository Facade）。
 
 from __future__ import annotations
 
+import json
 import logging
-from typing import Any, Dict, List, Optional, TypedDict
+import re
+import sqlite3
+import threading
+import time
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Set, Tuple, TypedDict
 
 from engines.evolution_engine import get_statute_evolution_report
 from engines.fact_reasoner import (
@@ -28,8 +34,422 @@ from engines.judgment_classifier import (
     search_fused_issues_and_judgments,
 )
 from engines.statute_registry import extract_grounded_statutes, get_statute_registry, normalize_article_no, normalize_canonical_law
+from engines.storage_manager import open_sqlite_ro
 
 logger = logging.getLogger(__name__)
+
+# ---------------------------------------------------------------------------
+# P49 LLM Enrichment Read-Only Cache Layer (60s stat TTL for DriveFS safety)
+# ---------------------------------------------------------------------------
+_ENRICH_CACHE_LOCK = threading.Lock()
+_ENRICH_DB_STATE: Dict[str, Dict[str, Any]] = {}
+_ENRICH_VALUE_CACHE: Dict[Tuple[Any, ...], Any] = {}
+_ENRICH_STAT_TTL_SEC = 60.0
+_ENRICH_VALUE_CACHE_MAX = 2048
+_ENRICH_TABLES = (
+    "refined_judgment_insights",
+    "distilled_exam_rubrics",
+    "statute_system_trees",
+)
+
+
+def _default_index_db_path() -> Path:
+    from crawler_reference_judgments import get_statute_issue_db_path
+    return Path(get_statute_issue_db_path())
+
+
+def _safe_json_loads(raw: Any, default: Any) -> Any:
+    if raw is None:
+        return default
+    if isinstance(raw, (list, dict)):
+        return raw
+    s = str(raw).strip()
+    if not s:
+        return default
+    try:
+        val = json.loads(s)
+        return val if isinstance(val, type(default)) else default
+    except (ValueError, TypeError):
+        return default
+
+
+def _normalize_statute_keys(law_name: str, article_no: str) -> Tuple[str, str, str, List[str]]:
+    disp_lw = normalize_canonical_law(law_name, for_display=True)
+    off_lw = normalize_canonical_law(law_name, for_display=False)
+    ano = normalize_article_no(article_no)
+    canons: List[str] = []
+    if disp_lw and ano:
+        canons.append(f"{disp_lw}第{ano}條")
+    if off_lw and ano and f"{off_lw}第{ano}條" not in canons:
+        canons.append(f"{off_lw}第{ano}條")
+    return disp_lw, off_lw, ano, canons
+
+
+def _get_enrichment_db_meta(db_path: Optional[Path] = None) -> Tuple[Path, Tuple[bool, int, int], Dict[str, Set[str]]]:
+    """回傳 `(path, file_sig, {table_name: set(columns)})`；預設資料庫每 60 秒才 `stat()` 一次避免 DriveFS 抖動。"""
+    is_default = db_path is None
+    p = _default_index_db_path() if is_default else Path(db_path)
+    key = str(p)
+    now = time.monotonic()
+
+    with _ENRICH_CACHE_LOCK:
+        cached = _ENRICH_DB_STATE.get(key)
+        if cached and is_default and (now - cached["stat_ts"]) < _ENRICH_STAT_TTL_SEC:
+            return p, cached["sig"], cached["tables"]
+
+    try:
+        if p.exists():
+            st = p.stat()
+            sig: Tuple[bool, int, int] = (True, int(st.st_size), int(st.st_mtime_ns))
+        else:
+            sig = (False, 0, 0)
+    except OSError:
+        sig = (False, 0, 0)
+
+    with _ENRICH_CACHE_LOCK:
+        cached = _ENRICH_DB_STATE.get(key)
+        if cached and cached["sig"] == sig:
+            cached["stat_ts"] = now
+            return p, sig, cached["tables"]
+
+    tables_map: Dict[str, Set[str]] = {}
+    if sig[0]:
+        conn: Optional[sqlite3.Connection] = None
+        try:
+            conn = open_sqlite_ro(p, timeout=15.0, use_ssd_mirror=is_default)
+            existing = {
+                r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+            }
+            for tbl in _ENRICH_TABLES:
+                if tbl in existing:
+                    cols = {str(r[1]) for r in conn.execute(f"PRAGMA table_info({tbl})").fetchall()}
+                    tables_map[tbl] = cols
+        except Exception as exc:
+            logger.debug("enrichment table probe skipped (%s): %s", p, exc)
+            tables_map = {}
+        finally:
+            if conn is not None:
+                conn.close()
+
+    with _ENRICH_CACHE_LOCK:
+        if len(_ENRICH_VALUE_CACHE) > _ENRICH_VALUE_CACHE_MAX or (cached and cached["sig"] != sig):
+            # 僅清除該路徑之舊值快取，確保 DB 更新後立即反映
+            stale_keys = [k for k in _ENRICH_VALUE_CACHE if len(k) >= 2 and k[1] == key]
+            for sk in stale_keys:
+                _ENRICH_VALUE_CACHE.pop(sk, None)
+        _ENRICH_DB_STATE[key] = {"stat_ts": now, "sig": sig, "tables": tables_map}
+    return p, sig, tables_map
+
+
+def _cache_get(ck: Tuple[Any, ...]) -> Tuple[bool, Any]:
+    with _ENRICH_CACHE_LOCK:
+        if ck in _ENRICH_VALUE_CACHE:
+            return True, _ENRICH_VALUE_CACHE[ck]
+    return False, None
+
+
+def _cache_set(ck: Tuple[Any, ...], val: Any) -> Any:
+    with _ENRICH_CACHE_LOCK:
+        if len(_ENRICH_VALUE_CACHE) >= _ENRICH_VALUE_CACHE_MAX:
+            _ENRICH_VALUE_CACHE.clear()
+        _ENRICH_VALUE_CACHE[ck] = val
+    return val
+
+
+def _row_to_refined_insight(row: sqlite3.Row) -> Dict[str, Any]:
+    d = dict(row)
+    statute_refs = _safe_json_loads(d.get("statute_refs_json"), [])
+    if not statute_refs and isinstance(d.get("statute_refs"), list):
+        statute_refs = d["statute_refs"]
+    legal_test_elements = _safe_json_loads(d.get("legal_test_elements_json"), [])
+    if not legal_test_elements and isinstance(d.get("legal_test_elements"), list):
+        legal_test_elements = d["legal_test_elements"]
+    out: Dict[str, Any] = {
+        "jid": str(d.get("jid") or ""),
+        "case_no": str(d.get("case_no") or ""),
+        "court": str(d.get("court") or ""),
+        "case_date": str(d.get("case_date") or ""),
+        "tier": int(d.get("tier") or 0),
+        "authority_score": float(d.get("authority_score") or 0.0),
+        "statute_refs": statute_refs,
+        "core_issue_one_liner": str(d.get("core_issue_one_liner") or ""),
+        "stance_cluster_refined": str(d.get("stance_cluster_refined") or ""),
+        "legal_test_elements": legal_test_elements,
+        "opposing_or_superseded_view": str(d.get("opposing_or_superseded_view") or ""),
+        "exam_application_template": str(d.get("exam_application_template") or ""),
+        "source_backend": str(d.get("source_backend") or ""),
+        "grounded_ok": bool(d.get("grounded_ok")),
+    }
+    if "norm_key" in d and d["norm_key"]:
+        out["norm_key"] = str(d["norm_key"])
+    if "issue_ids_json" in d:
+        out["issue_ids"] = _safe_json_loads(d.get("issue_ids_json"), [])
+    return out
+
+
+def _row_to_distilled_rubric(row: sqlite3.Row) -> Dict[str, Any]:
+    d = dict(row)
+    out: Dict[str, Any] = {
+        "rubric_id": str(d.get("rubric_id") or ""),
+        "source_id": str(d.get("source_id") or ""),
+        "source_file": str(d.get("source_file") or ""),
+        "statute_refs": _safe_json_loads(d.get("statute_refs_json"), []),
+        "exam_year_subject": str(d.get("exam_year_subject") or ""),
+        "question_no": str(d.get("question_no") or ""),
+        "issue_spotting_hook": str(d.get("issue_spotting_hook") or ""),
+        "majority_and_minority_views": _safe_json_loads(d.get("majority_and_minority_views_json"), {}),
+        "key_subsumption_facts": _safe_json_loads(d.get("key_subsumption_facts_json"), []),
+        "must_hit_keywords": _safe_json_loads(d.get("must_hit_keywords_json"), []),
+        "common_pitfalls": _safe_json_loads(d.get("common_pitfalls_json"), []),
+        "source_backend": str(d.get("source_backend") or ""),
+        "grounded_ok": bool(d.get("grounded_ok")),
+    }
+    for opt_k in ("case_no", "subject", "domain", "topic", "precedent_reference"):
+        if opt_k in d and d[opt_k]:
+            out[opt_k] = str(d[opt_k])
+    return out
+
+
+def _row_to_system_tree(row: sqlite3.Row) -> Dict[str, Any]:
+    d = dict(row)
+    req_tree = _safe_json_loads(d.get("requirement_tree_json"), {})
+    out: Dict[str, Any] = {
+        "statute_key": str(d.get("statute_key") or ""),
+        "law_name": str(d.get("law_name") or ""),
+        "article_no": str(d.get("article_no") or ""),
+        "subject": str(d.get("subject") or ""),
+        "frequency_score": float(d.get("frequency_score") or 0.0),
+        "signal_breakdown": _safe_json_loads(d.get("signal_breakdown_json"), {}),
+        "article_excerpt": str(d.get("article_excerpt") or ""),
+        "requirement_tree": req_tree,
+        "cross_code_links": list(req_tree.get("cross_code_links") or []) if isinstance(req_tree, dict) else [],
+        "evolution_timeline": _safe_json_loads(d.get("evolution_timeline_json"), []),
+        "grounded_ok": bool(d.get("grounded_ok")),
+        "source_backend": str(d.get("source_backend") or ""),
+    }
+    if "rank" in d and d["rank"] is not None:
+        out["rank"] = int(d["rank"])
+    if "official_law_name" in d and d["official_law_name"]:
+        out["official_law_name"] = str(d["official_law_name"])
+    return out
+
+
+def get_refined_judgment_insight(
+    jid: str = "",
+    case_no: str = "",
+    *,
+    db_path: Optional[Path] = None,
+) -> Optional[Dict[str, Any]]:
+    """查詢單一裁判之 Track 1 精煉洞察；表不存在或查無資料時安全回傳 `None`。"""
+    j = str(jid or "").strip()
+    cno = str(case_no or "").strip()
+    if not j and not cno:
+        return None
+    p, sig, tables_map = _get_enrichment_db_meta(db_path)
+    cols = tables_map.get("refined_judgment_insights")
+    if not cols:
+        return None
+
+    ck = ("refined_one", str(p), sig, j, cno)
+    hit, val = _cache_get(ck)
+    if hit:
+        return val
+
+    order_clause = "ORDER BY tier ASC, authority_score DESC" if {"tier", "authority_score"}.issubset(cols) else ""
+    conn = open_sqlite_ro(p, timeout=15.0, use_ssd_mirror=(db_path is None))
+    try:
+        row = None
+        if j and "jid" in cols:
+            row = conn.execute(
+                f"SELECT * FROM refined_judgment_insights WHERE jid = ? {order_clause} LIMIT 1",
+                (j,),
+            ).fetchone()
+        if row is None and cno and "case_no" in cols:
+            row = conn.execute(
+                f"SELECT * FROM refined_judgment_insights WHERE case_no = ? {order_clause} LIMIT 1",
+                (cno,),
+            ).fetchone()
+        if row is None and (j or cno) and "norm_key" in cols:
+            try:
+                from crawler_reference_judgments import normalize_case_key
+                nk = normalize_case_key(cno or j)
+            except Exception:
+                nk = ""
+            if nk:
+                row = conn.execute(
+                    f"SELECT * FROM refined_judgment_insights WHERE norm_key = ? {order_clause} LIMIT 1",
+                    (nk,),
+                ).fetchone()
+        if row is None:
+            probe = cno or j
+            compact_probe = re.sub(r"\s+", "", probe)
+            if len(compact_probe) >= 4:
+                like_pat = f"%{probe}%"
+                row = conn.execute(
+                    f"SELECT * FROM refined_judgment_insights WHERE case_no LIKE ? OR jid LIKE ? {order_clause} LIMIT 1",
+                    (like_pat, like_pat),
+                ).fetchone()
+        res = _row_to_refined_insight(row) if row is not None else None
+        return _cache_set(ck, res)
+    except Exception as exc:
+        logger.debug("get_refined_judgment_insight skipped: %s", exc)
+        return None
+    finally:
+        conn.close()
+
+
+def get_refined_insights_for_statute(
+    law_name: str,
+    article_no: str,
+    limit: int = 8,
+    *,
+    db_path: Optional[Path] = None,
+) -> List[Dict[str, Any]]:
+    """查詢指定法條關聯之 Track 1 精煉實務洞察清單（依權威階級與分數排序）。"""
+    disp_lw, off_lw, ano, canons = _normalize_statute_keys(law_name, article_no)
+    if not canons:
+        return []
+    lim = max(1, min(int(limit or 8), 50))
+    p, sig, tables_map = _get_enrichment_db_meta(db_path)
+    cols = tables_map.get("refined_judgment_insights")
+    if not cols or "statute_refs_json" not in cols:
+        return []
+
+    ck = ("refined_stat", str(p), sig, disp_lw, off_lw, ano, lim)
+    hit, val = _cache_get(ck)
+    if hit:
+        return val
+
+    where_parts = ["statute_refs_json LIKE ?" for _ in canons]
+    params: List[Any] = [f'%"{c}"%' for c in canons]
+    order_parts = []
+    if "tier" in cols:
+        order_parts.append("tier ASC")
+    if "authority_score" in cols:
+        order_parts.append("authority_score DESC")
+    if "case_date" in cols:
+        order_parts.append("case_date DESC")
+    order_sql = ("ORDER BY " + ", ".join(order_parts)) if order_parts else ""
+    params.append(lim)
+
+    conn = open_sqlite_ro(p, timeout=15.0, use_ssd_mirror=(db_path is None))
+    try:
+        rows = conn.execute(
+            f"SELECT * FROM refined_judgment_insights WHERE {' OR '.join(where_parts)} {order_sql} LIMIT ?",
+            params,
+        ).fetchall()
+        res = [_row_to_refined_insight(r) for r in rows]
+        return _cache_set(ck, res)
+    except Exception as exc:
+        logger.debug("get_refined_insights_for_statute skipped: %s", exc)
+        return []
+    finally:
+        conn.close()
+
+
+def get_distilled_rubrics_for_statute(
+    law_name: str,
+    article_no: str,
+    limit: int = 6,
+    *,
+    db_path: Optional[Path] = None,
+) -> List[Dict[str, Any]]:
+    """查詢指定法條關聯之 Track 3 司律必考給分點與扣分雷區（優先 `native_llm` 精粹）。"""
+    disp_lw, off_lw, ano, canons = _normalize_statute_keys(law_name, article_no)
+    if not canons:
+        return []
+    lim = max(1, min(int(limit or 6), 50))
+    p, sig, tables_map = _get_enrichment_db_meta(db_path)
+    cols = tables_map.get("distilled_exam_rubrics")
+    if not cols or "statute_refs_json" not in cols:
+        return []
+
+    ck = ("rubrics_stat", str(p), sig, disp_lw, off_lw, ano, lim)
+    hit, val = _cache_get(ck)
+    if hit:
+        return val
+
+    where_parts = ["statute_refs_json LIKE ?" for _ in canons]
+    params: List[Any] = [f'%"{c}"%' for c in canons]
+    order_sql = (
+        "ORDER BY CASE WHEN source_backend = 'native_llm' THEN 0 ELSE 1 END, rubric_id ASC"
+        if "source_backend" in cols and "rubric_id" in cols
+        else ""
+    )
+    params.append(lim)
+
+    conn = open_sqlite_ro(p, timeout=15.0, use_ssd_mirror=(db_path is None))
+    try:
+        rows = conn.execute(
+            f"SELECT * FROM distilled_exam_rubrics WHERE {' OR '.join(where_parts)} {order_sql} LIMIT ?",
+            params,
+        ).fetchall()
+        res = [_row_to_distilled_rubric(r) for r in rows]
+        return _cache_set(ck, res)
+    except Exception as exc:
+        logger.debug("get_distilled_rubrics_for_statute skipped: %s", exc)
+        return []
+    finally:
+        conn.close()
+
+
+def get_statute_system_tree(
+    law_name: str,
+    article_no: str,
+    *,
+    db_path: Optional[Path] = None,
+) -> Optional[Dict[str, Any]]:
+    """查詢指定法條之 Track 5 請求權體系樹、跨法典連結與實務演變時間軸；無資料時回傳 `None`。"""
+    disp_lw, off_lw, ano, canons = _normalize_statute_keys(law_name, article_no)
+    if not canons:
+        return None
+    p, sig, tables_map = _get_enrichment_db_meta(db_path)
+    cols = tables_map.get("statute_system_trees")
+    if not cols:
+        return None
+
+    ck = ("systree_stat", str(p), sig, disp_lw, off_lw, ano)
+    hit, val = _cache_get(ck)
+    if hit:
+        return val
+
+    conn = open_sqlite_ro(p, timeout=15.0, use_ssd_mirror=(db_path is None))
+    try:
+        row = conn.execute(
+            """
+            SELECT * FROM statute_system_trees
+            WHERE statute_key IN (?, ?) OR (law_name IN (?, ?) AND article_no = ?)
+            LIMIT 1
+            """,
+            (canons[0], canons[-1], disp_lw, off_lw, ano),
+        ).fetchone()
+        res = _row_to_system_tree(row) if row is not None else None
+        return _cache_set(ck, res)
+    except Exception as exc:
+        logger.debug("get_statute_system_tree skipped: %s", exc)
+        return None
+    finally:
+        conn.close()
+
+
+def _attach_refined_insights_to_issues(issues: List[Dict[str, Any]]) -> None:
+    """僅於 `refined_judgment_insights` 存在時，將精煉洞察附掛於各立場代表判決上。"""
+    _p, _sig, tables_map = _get_enrichment_db_meta(None)
+    if "refined_judgment_insights" not in tables_map:
+        return
+    for iss in issues:
+        for sg in iss.get("stance_groups") or []:
+            for rep_key in ("reference_rep", "earliest_rep", "latest_rep"):
+                rp = sg.get(rep_key)
+                if not isinstance(rp, dict):
+                    continue
+                cid = str(rp.get("case_id") or rp.get("case_no") or "").strip()
+                jid = str(rp.get("jid") or "").strip()
+                if not cid and not jid:
+                    continue
+                insight = get_refined_judgment_insight(jid=jid, case_no=cid)
+                if insight:
+                    rp["refined_insight"] = insight
 
 
 class StatuteDetailBundle(TypedDict, total=False):
@@ -46,6 +466,9 @@ class StatuteDetailBundle(TypedDict, total=False):
     total_judgments: int
     evolution_timeline: Dict[str, Any]
     is_valid_statute: bool
+    refined_insights: List[Dict[str, Any]]
+    distilled_rubrics: List[Dict[str, Any]]
+    system_tree: Optional[Dict[str, Any]]
 
 
 class SearchBundle(TypedDict):
@@ -107,12 +530,18 @@ def get_statute_detail_bundle(
         max_issues=max_issues,
         per_issue_limit=per_issue_limit,
     )
+    issues_list = fused.get("issues", [])
+    try:
+        _attach_refined_insights_to_issues(issues_list)
+    except Exception as exc:
+        logger.debug("attach refined insights skipped: %s", exc)
+
     bundle: StatuteDetailBundle = {
         "law_name": disp_lw,
         "article_no": ano,
         "canonical_statute": canon,
         "article_text": article_text,
-        "issues": fused.get("issues", []),
+        "issues": issues_list,
         "user_notes": fused.get("user_notes", []),
         "notes_total_count": int(fused.get("notes_total_count") or len(fused.get("user_notes") or [])),
         "exam_links": fused.get("exam_links", []),
@@ -121,6 +550,21 @@ def get_statute_detail_bundle(
         "total_judgments": int(fused.get("total_judgments") or 0),
         "is_valid_statute": is_valid,
     }
+    try:
+        bundle["refined_insights"] = get_refined_insights_for_statute(disp_lw, ano, limit=8)
+    except Exception as exc:
+        logger.debug("refined_insights skipped: %s", exc)
+        bundle["refined_insights"] = []
+    try:
+        bundle["distilled_rubrics"] = get_distilled_rubrics_for_statute(disp_lw, ano, limit=6)
+    except Exception as exc:
+        logger.debug("distilled_rubrics skipped: %s", exc)
+        bundle["distilled_rubrics"] = []
+    try:
+        bundle["system_tree"] = get_statute_system_tree(disp_lw, ano)
+    except Exception as exc:
+        logger.debug("system_tree skipped: %s", exc)
+        bundle["system_tree"] = None
     if include_evolution:
         try:
             bundle["evolution_timeline"] = get_statute_evolution_report(disp_lw, ano)

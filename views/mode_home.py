@@ -9,6 +9,44 @@ import pandas as pd
 import streamlit as st
 logger = logging.getLogger(__name__)
 
+
+@st.cache_data(ttl=120, show_spinner=False)
+def _cached_due_weak_issues_home(limit: int = 5):
+    try:
+        from engines.fact_reasoner import get_due_weak_issues
+        return list(get_due_weak_issues(limit=limit) or [])
+    except Exception as exc:
+        logger.debug("due weak issues skipped: %s", exc)
+        return []
+
+
+@st.cache_data(ttl=120, show_spinner=False)
+def _cached_blind_spot_radar_home(limit: int = 8, only_note_gap: bool = False):
+    try:
+        from legal_kg_builder import get_blind_spot_radar
+        return list(get_blind_spot_radar(limit=limit, only_note_gap=only_note_gap) or [])
+    except Exception as exc:
+        logger.debug("blind spot radar skipped: %s", exc)
+        return []
+
+
+@st.cache_data(ttl=120, show_spinner=False)
+def _cached_subject_accuracy_home(_fn_id: str, _fn):
+    try:
+        return dict(_fn() or {}) if callable(_fn) else {}
+    except Exception as exc:
+        logger.debug("subject accuracy stats skipped: %s", exc)
+        return {}
+
+
+@st.cache_data(ttl=120, show_spinner=False)
+def _cached_db_note_meta_count_home() -> Optional[int]:
+    try:
+        import distill_samsung_notes as _dsn_wb
+        return len(_dsn_wb.get_existing_db_note_meta())
+    except Exception:
+        return None
+
 def render(ctx: Dict[str, Any]) -> None:
     MODE_ANS = ctx.get("MODE_ANS")
     MODE_BANK = ctx.get("MODE_BANK")
@@ -88,7 +126,8 @@ def render(ctx: Dict[str, Any]) -> None:
         wb_c1, wb_c2, wb_c3 = st.columns(3)
         with wb_c1:
             try:
-                _acc_stats = get_subject_accuracy_stats() or {}
+                _acc_fn_id = f"{getattr(get_subject_accuracy_stats, '__module__', '')}.{getattr(get_subject_accuracy_stats, '__qualname__', '')}"
+                _acc_stats = _cached_subject_accuracy_home(_acc_fn_id, get_subject_accuracy_stats)
                 _wrong_total = int(_acc_stats.get("total_unmastered", 0) or 0)
                 st.metric("待複習錯題", f"{_wrong_total} 題")
             except Exception:
@@ -121,33 +160,20 @@ def render(ctx: Dict[str, Any]) -> None:
                 navigate_to(MODE_TEXTBOOK)
         with wb_c3:
             if is_developer():
-                try:
-                    import distill_samsung_notes as _dsn_wb
-                    _wb_meta = _dsn_wb.get_existing_db_note_meta()
-                    st.metric("個人筆記庫", f"{len(_wb_meta)} 份")
-                except Exception:
-                    st.metric("個人筆記庫", "—")
+                _wb_meta_cnt = _cached_db_note_meta_count_home()
+                st.metric("個人筆記庫", f"{_wb_meta_cnt} 份" if _wb_meta_cnt is not None else "—")
             else:
                 st.metric("實務裁判收錄", f"{_jud_cnt:,} 筆")
             if st.button("⚖️ 查閱智慧六法", key="btn_wb_six", width="stretch"):
                 navigate_to(MODE_SIX_CODES)
         with st.expander("🎯 考點盲區熱力雷達（高頻考點 × 實務變動 × 筆記缺口）", expanded=False):
-            try:
-                from engines.fact_reasoner import get_due_weak_issues
-                _due_items = get_due_weak_issues(limit=5) or []
-            except Exception:
-                _due_items = []
+            _due_items = _cached_due_weak_issues_home(5)
             if _due_items:
                 st.markdown("**🔥 待複習個人弱點爭點（SM-2 遺忘曲線）：**")
                 for _di in _due_items:
                     st.caption(f"• `{_di.get('subject', '')}` **{_di.get('title', _di.get('issue_id'))}**（錯 `{_di.get('misses', 0)}` 次｜難度 `{_di.get('ease_factor', 2.5)}`）")
                 st.divider()
-            try:
-                from legal_kg_builder import get_blind_spot_radar
-                _radar_rows = get_blind_spot_radar(limit=8, only_note_gap=False)
-            except Exception as _rad_exc:
-                _radar_rows = []
-                logger.debug("blind spot radar skipped: %s", _rad_exc)
+            _radar_rows = _cached_blind_spot_radar_home(8, False)
             if not _radar_rows:
                 st.caption("尚未建置四維知識圖譜盲區分數（可執行 `python legal_kg_builder.py --build` 生成）。")
             else:
@@ -326,9 +352,7 @@ def render(ctx: Dict[str, Any]) -> None:
                             if st.button(f"🚀 前往【{card_title[2:]}】", key=f"btn_home_nav_{row_i}_{col_i}", width="stretch"):
                                 navigate_to(target_m)
         try:
-            from fact_issue_engine import get_due_weak_issues
-
-            weak_due = get_due_weak_issues(limit=8)
+            weak_due = _cached_due_weak_issues_home(8)
             if weak_due:
                 with st.expander(f"📅 SM-2 遺忘曲線：今日到期／薄弱爭點複習 ({len(weak_due)} 項)", expanded=False):
                     for _wi, _wd in enumerate(weak_due):

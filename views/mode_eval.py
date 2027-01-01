@@ -9,6 +9,250 @@ import pandas as pd
 import streamlit as st
 logger = logging.getLogger(__name__)
 
+_EVAL_STATUTE_RE = re.compile(
+    r"(中華民國憲法增修條文|中華民國憲法|憲法訴訟法|憲法|民法|刑法|民事訴訟法|刑事訴訟法|"
+    r"行政程序法|行政訴訟法|訴願法|行政執行法|行政罰法|國家賠償法|公司法|證券交易法|"
+    r"保險法|票據法|強制執行法|土地法|消費者保護法|勞動基準法|著作權法|商標法|專利法|"
+    r"涉外民事法律適用法)"
+    r"\s*第?\s*([\d一二三四五六七八九十百千]+(?:\s*(?:之|-)\s*[\d一二三四五六七八九十百千]+)?)\s*條"
+)
+
+
+def _detect_statute_pairs(text: str, limit: int = 6) -> List[tuple]:
+    """從題目與考生作答文字中偵測實存法條 `(canonical, law_name, article_no)`。"""
+    src = str(text or "").strip()
+    if not src:
+        return []
+    pairs: List[tuple] = []
+    seen = set()
+    try:
+        from engines.statute_registry import extract_grounded_statutes, normalize_article_no, normalize_canonical_law
+        for canon in extract_grounded_statutes(src, limit=limit, for_display=True):
+            if "第" in canon and canon.endswith("條"):
+                lw, rest = canon.split("第", 1)
+                ano = normalize_article_no(rest[:-1])
+                dlw = normalize_canonical_law(lw, for_display=True)
+                key = (dlw, ano)
+                if dlw and ano and key not in seen:
+                    seen.add(key)
+                    pairs.append((f"{dlw}第{ano}條", dlw, ano))
+    except Exception as exc:
+        logger.debug("extract_grounded_statutes fallback: %s", exc)
+    if not pairs:
+        try:
+            from engines.statute_registry import normalize_article_no, normalize_canonical_law
+        except Exception:
+            normalize_article_no = lambda s: str(s).replace("之", "-").strip()
+            normalize_canonical_law = lambda s, for_display=True: str(s).strip()
+        for m in _EVAL_STATUTE_RE.finditer(src):
+            dlw = normalize_canonical_law(m.group(1), for_display=True)
+            ano = normalize_article_no(m.group(2))
+            key = (dlw, ano)
+            if dlw and ano and key not in seen:
+                seen.add(key)
+                pairs.append((f"{dlw}第{ano}條", dlw, ano))
+            if len(pairs) >= limit:
+                break
+    return pairs[:limit]
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def _cached_distilled_rubrics_eval(_lw: str, _an: str, _lim: int = 3):
+    from engines.query_service import get_distilled_rubrics_for_statute
+    return get_distilled_rubrics_for_statute(_lw, _an, limit=_lim)
+
+
+def _norm_eval_txt(s: str) -> str:
+    return re.sub(r"[\s，。、；：「」『』（）()【】\[\],.;:!?！？\-_]+", "", str(s or "")).lower()
+
+
+def _pitfall_triggered(norm_student: str, pitfall_text: str) -> bool:
+    """檢查學生作答是否觸及常見扣分雷區（比對引號內誤區關鍵詞，避免泛詞誤報）。"""
+    if not norm_student or not pitfall_text:
+        return False
+    quoted = re.findall(r"[「『]([^」』]{2,14})[」』]", pitfall_text)
+    if quoted:
+        return any(_norm_eval_txt(q) and _norm_eval_txt(q) in norm_student for q in quoted)
+    return False
+
+
+def _evaluate_rubric_checklist(question_text: str, student_text: str) -> Dict[str, Any]:
+    """依據題幹與作答偵測法條，比對 Track 3 `distilled_exam_rubrics` 產出紅筆逐點給分表。"""
+    combined = f"{question_text or ''}\n{student_text or ''}"
+    statutes = _detect_statute_pairs(combined, limit=5)
+    norm_stu = _norm_eval_txt(student_text)
+    entries: List[Dict[str, Any]] = []
+    seen_rid = set()
+    kw_hits = 0
+    kw_total = 0
+    pitfall_alerts = 0
+    missed_issues: List[Dict[str, Any]] = []
+
+    for canon, lw, ano in statutes:
+        try:
+            rbs = _cached_distilled_rubrics_eval(lw, ano, 2)
+        except Exception as exc:
+            logger.debug("distilled rubrics eval lookup skipped: %s", exc)
+            rbs = []
+        for rb in rbs:
+            rid = str(rb.get("rubric_id") or "")
+            if rid and rid in seen_rid:
+                continue
+            if rid:
+                seen_rid.add(rid)
+            kws = [str(k).strip() for k in (rb.get("must_hit_keywords") or []) if str(k).strip()]
+            kw_rows = []
+            missed_kws = []
+            for k in kws[:10]:
+                hit = bool(norm_stu and _norm_eval_txt(k) in norm_stu)
+                kw_total += 1
+                if hit:
+                    kw_hits += 1
+                else:
+                    missed_kws.append(k)
+                kw_rows.append({"keyword": k, "hit": hit})
+            pitfalls = [str(pf).strip() for pf in (rb.get("common_pitfalls") or []) if str(pf).strip()]
+            pf_rows = []
+            for pf in pitfalls[:5]:
+                triggered = _pitfall_triggered(norm_stu, pf)
+                if triggered:
+                    pitfall_alerts += 1
+                pf_rows.append({"pitfall": pf, "triggered": triggered})
+            entries.append({
+                "statute": canon,
+                "rubric_id": rid,
+                "title": str(rb.get("exam_year_subject") or rb.get("topic") or canon),
+                "issue_spotting_hook": str(rb.get("issue_spotting_hook") or ""),
+                "keywords": kw_rows,
+                "pitfalls": pf_rows,
+                "source_backend": str(rb.get("source_backend") or ""),
+            })
+            if missed_kws:
+                missed_issues.append({
+                    "issue_id": f"rubric::{canon}::{rid or ano}",
+                    "subject": str(rb.get("subject") or rb.get("domain") or "綜合"),
+                    "title": f"{canon}｜漏寫：{'、'.join(missed_kws[:4])}",
+                })
+    return {
+        "statutes": [s[0] for s in statutes],
+        "entries": entries,
+        "kw_hits": kw_hits,
+        "kw_total": kw_total,
+        "pitfall_alerts": pitfall_alerts,
+        "missed_issues": missed_issues,
+    }
+
+
+def _record_missed_rubric_mastery(checklist: Dict[str, Any]) -> int:
+    """僅於使用者主動送出評閱時寫入 `issue_mastery`（timeout=15, journal_mode=DELETE, 零 sidecar）。"""
+    missed = list(checklist.get("missed_issues") or [])
+    if not missed:
+        return 0
+    conn = None
+    recorded = 0
+    try:
+        from crawler_reference_judgments import get_statute_issue_db_path
+        from engines.storage_manager import open_sqlite_rw
+        db_p = Path(get_statute_issue_db_path())
+        if not db_p.exists():
+            return 0
+        now_ts = int(time.time())
+        conn = open_sqlite_rw(db_p, timeout=15.0, force_delete_journal=True)
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS issue_mastery (
+                issue_id TEXT PRIMARY KEY,
+                subject TEXT,
+                title TEXT,
+                reps INTEGER DEFAULT 0,
+                interval_days REAL DEFAULT 1.0,
+                ease_factor REAL DEFAULT 2.5,
+                hits INTEGER DEFAULT 0,
+                misses INTEGER DEFAULT 0,
+                last_review_ts INTEGER,
+                next_review_ts INTEGER
+            )
+            """
+        )
+        for item in missed[:6]:
+            iid = str(item.get("issue_id") or "").strip()
+            if not iid:
+                continue
+            subj = str(item.get("subject") or "綜合")[:40]
+            title = str(item.get("title") or iid)[:120]
+            row = conn.execute(
+                "SELECT ease_factor, hits, misses FROM issue_mastery WHERE issue_id = ?",
+                (iid,),
+            ).fetchone()
+            if row:
+                ef = max(1.3, round(float(row[0] or 2.5) - 0.14, 3))
+                hits = int(row[1] or 0)
+                misses = int(row[2] or 0) + 1
+            else:
+                ef = 2.36
+                hits = 0
+                misses = 1
+            next_ts = now_ts + 86400
+            conn.execute(
+                """
+                INSERT INTO issue_mastery (issue_id, subject, title, reps, interval_days, ease_factor, hits, misses, last_review_ts, next_review_ts)
+                VALUES (?, ?, ?, 0, 1.0, ?, ?, ?, ?, ?)
+                ON CONFLICT(issue_id) DO UPDATE SET
+                    subject=excluded.subject, title=excluded.title,
+                    reps=0, interval_days=1.0, ease_factor=excluded.ease_factor,
+                    misses=excluded.misses, last_review_ts=excluded.last_review_ts,
+                    next_review_ts=excluded.next_review_ts
+                """,
+                (iid, subj, title, ef, hits, misses, now_ts, next_ts),
+            )
+            recorded += 1
+        conn.commit()
+    except Exception as exc:
+        logger.debug("record missed rubric mastery skipped: %s", exc)
+    finally:
+        if conn is not None:
+            conn.close()
+    return recorded
+
+
+def _render_red_pen_rubric_table(checklist: Dict[str, Any]) -> None:
+    """渲染「閱卷委員紅筆逐點給分表」（零巢狀 expander，純 read-only 顯示）。"""
+    statutes = list(checklist.get("statutes") or [])
+    entries = list(checklist.get("entries") or [])
+    with st.container(border=True):
+        st.markdown("#### 🖊️ 閱卷委員紅筆逐點給分表（自動偵測法條 × Track 3 必考給分標準）")
+        if statutes:
+            st.caption("偵測到之相關法條：" + "、".join(f"`{s}`" for s in statutes))
+        if not entries:
+            st.caption("目前題目／作答所涉及法條尚無對應 `distilled_exam_rubrics` 結構化評分表（待離線 Track 3 入庫後自動顯示）。")
+            return
+        kw_hits = int(checklist.get("kw_hits") or 0)
+        kw_total = int(checklist.get("kw_total") or 0)
+        pf_alerts = int(checklist.get("pitfall_alerts") or 0)
+        pct = f"{(kw_hits * 100.0 / kw_total):.0f}%" if kw_total else "—"
+        c1, c2, c3 = st.columns(3)
+        c1.metric("必踩關鍵字命中率", f"{kw_hits}/{kw_total} ({pct})")
+        c2.metric("扣分雷區觸發", f"{pf_alerts} 項")
+        c3.metric("比對評分組數", f"{len(entries)} 組")
+        for ei, ent in enumerate(entries):
+            st.markdown(f"**{ei + 1}. 【{ent['statute']}】{ent['title']}**")
+            if ent.get("issue_spotting_hook"):
+                st.info(f"🪝 **審題觸發線索：** {ent['issue_spotting_hook']}")
+            if ent.get("keywords"):
+                kw_df = pd.DataFrame([
+                    {"判定": ("✅ 命中" if r["hit"] else "❌ 遺漏"), "必踩給分關鍵字": r["keyword"]}
+                    for r in ent["keywords"]
+                ])
+                st.dataframe(kw_df, width="stretch", hide_index=True)
+            if ent.get("pitfalls"):
+                pf_df = pd.DataFrame([
+                    {"警示": ("⚠️ 踩雷警示" if r["triggered"] else "🟢 未觸發"), "常見扣分雷區": r["pitfall"]}
+                    for r in ent["pitfalls"]
+                ])
+                st.dataframe(pf_df, width="stretch", hide_index=True)
+            if ei < len(entries) - 1:
+                st.divider()
+
 def render(ctx: Dict[str, Any]) -> None:
     app_mode = ctx.get("app_mode", "")
     Image = ctx.get("Image")
@@ -287,6 +531,16 @@ def render(ctx: Dict[str, Any]) -> None:
                         )
                         st.session_state["last_eval_result"] = result
                         st.session_state["last_eval_question"] = question_text
+                        # 主動送出評閱時比對 Track 3 評分標準並將漏寫關鍵字寫入 issue_mastery（絕不在被動載入時寫入）
+                        try:
+                            _stu_ans_txt = str(result.get("transcription") or combined_text or "")
+                            _rb_chk = _evaluate_rubric_checklist(question_text, _stu_ans_txt)
+                            st.session_state["last_eval_rubric_checklist"] = _rb_chk
+                            _rec_cnt = _record_missed_rubric_mastery(_rb_chk)
+                            if _rec_cnt > 0:
+                                st.toast(f"已將 {_rec_cnt} 項漏寫必考給分點排入 SM-2 弱點複習清單")
+                        except Exception as _e_rb:
+                            logger.debug("rubric mastery loop skipped: %s", _e_rb)
                         pass  # editorial UI: no balloons
                         st.success("評閱完成！診斷報告已即時同步至 Google Drive！")
 
@@ -362,6 +616,14 @@ def render(ctx: Dict[str, Any]) -> None:
                     st.write(f"- {item}")
             st.subheader("🔍 手寫謄錄作答內容")
             st.text_area("考生試卷文字排版還原：", value=result.get("transcription", ""), height=150, key="txt_eval_transcription_view")
+            # Track 3 閱卷委員紅筆逐點給分表（零巢狀 expander、純 read-only）
+            try:
+                _cur_rb_chk = st.session_state.get("last_eval_rubric_checklist")
+                if not isinstance(_cur_rb_chk, dict):
+                    _cur_rb_chk = _evaluate_rubric_checklist(eval_q_text, str(result.get("transcription") or ""))
+                _render_red_pen_rubric_table(_cur_rb_chk)
+            except Exception as _rb_ui_exc:
+                logger.debug("red pen rubric UI skipped: %s", _rb_ui_exc)
             try:
                 from views.eval_post_tools import render_eval_post_tools_panel
                 render_eval_post_tools_panel(

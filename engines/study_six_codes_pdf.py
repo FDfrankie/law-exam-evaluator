@@ -483,6 +483,70 @@ def export_study_six_codes_pdf_bytes(
                 sc_r_disp = sc_r if is_full else sc_r[:200]
                 writer.draw_text_block(f"▪ {sc_t}：{sc_r_disp}" if sc_t else sc_r_disp, fontsize=6.9, leading=9.6, color=_COL_TEXT, indent=4.0)
 
+        # 【近十年司律必考給分點與扣分雷區】（Track 3 distilled_exam_rubrics）
+        distilled_rubrics = list(bundle.get("distilled_rubrics") or [])
+        if distilled_rubrics:
+            writer.draw_section_heading("【近十年司律必考給分點與扣分雷區】", color=_COL_ACCENT_WARN)
+            for rb in distilled_rubrics[: (3 if is_full else 2)]:
+                hdr = "｜".join(p for p in (str(rb.get("exam_year_subject") or "").strip(), str(rb.get("topic") or "").strip()) if p)
+                if hdr:
+                    writer.draw_text_block(f"▸ {hdr}", fontsize=7.0, leading=9.8, color=_COL_NAVY, bold=True, indent=3.0)
+                hook = re.sub(r"\s+", " ", str(rb.get("issue_spotting_hook") or "")).strip()
+                if hook:
+                    hook_d = hook if is_full else hook[:140]
+                    writer.draw_text_block(f"開標偵測：{hook_d}", fontsize=6.8, leading=9.5, color=_COL_TEXT, indent=6.0)
+                kws = [str(k).strip() for k in (rb.get("must_hit_keywords") or []) if str(k).strip()]
+                if kws:
+                    writer.draw_text_block(f"必踩關鍵字：{'、'.join(kws[:8])}", fontsize=6.7, leading=9.3, color=_COL_NAVY, indent=6.0)
+                pitfalls = [re.sub(r"\s+", " ", str(pf)).strip() for pf in (rb.get("common_pitfalls") or []) if str(pf).strip()]
+                for pf in pitfalls[: (3 if is_full else 2)]:
+                    pf_d = pf if is_full else pf[:110]
+                    writer.draw_text_block(f"✗ 扣分雷區：{pf_d}", fontsize=6.7, leading=9.3, color=_COL_ACCENT_WARN, indent=6.0)
+
+        # 【請求權體系與實務演變時間軸】（Track 5 statute_system_trees）
+        sys_tree = bundle.get("system_tree")
+        if isinstance(sys_tree, dict) and (sys_tree.get("requirement_tree") or sys_tree.get("evolution_timeline")):
+            writer.draw_section_heading("【請求權體系與實務演變時間軸】", color=_COL_NAVY)
+            req_tree = sys_tree.get("requirement_tree") if isinstance(sys_tree.get("requirement_tree"), dict) else {}
+            prim_nodes = list(req_tree.get("primary_claim_or_rule") or [])
+            if prim_nodes:
+                prim_txt = "；".join(
+                    f"{str(n.get('node') or '').strip()}（{str(n.get('basis') or '').strip()}）" if isinstance(n, dict) else str(n)
+                    for n in prim_nodes[: (4 if is_full else 2)]
+                    if n
+                )
+                if prim_txt:
+                    writer.draw_text_block(f"要件：{prim_txt}", fontsize=6.8, leading=9.4, color=_COL_TEXT, indent=4.0)
+            def_nodes = list(req_tree.get("defenses_and_exceptions") or [])
+            if def_nodes:
+                def_txt = "；".join(
+                    f"{str(n.get('node') or '').strip()}（{str(n.get('basis') or '').strip()}）" if isinstance(n, dict) else str(n)
+                    for n in def_nodes[: (3 if is_full else 2)]
+                    if n
+                )
+                if def_txt:
+                    writer.draw_text_block(f"抗辯：{def_txt}", fontsize=6.7, leading=9.3, color=_COL_MUTED, indent=4.0)
+            cross_links = list(sys_tree.get("cross_code_links") or req_tree.get("cross_code_links") or [])
+            if cross_links:
+                cl_txt = "、".join(
+                    str(c.get("target_statute_key") or "") if isinstance(c, dict) else str(c)
+                    for c in cross_links[:6]
+                    if c
+                )
+                if cl_txt:
+                    writer.draw_text_block(f"跨法典連動：{cl_txt}", fontsize=6.7, leading=9.2, color=_COL_NAVY, indent=4.0)
+            evo_items = list(sys_tree.get("evolution_timeline") or [])
+            for ev in evo_items[: (5 if is_full else 3)]:
+                if not isinstance(ev, dict):
+                    continue
+                dt = str(ev.get("date") or "").strip()
+                sc = format_short_citation(str(ev.get("case_no") or "")) or str(ev.get("case_no") or "")[:18]
+                stg = str(ev.get("stage") or "").strip()
+                alert_mark = " ⚠已變更" if ev.get("is_superseded_alert") else ""
+                ev_line = f"→ [{dt}] {sc}（{stg}）{alert_mark}"
+                ev_col = _COL_ACCENT_WARN if ev.get("is_superseded_alert") else _COL_TEXT
+                writer.draw_text_block(ev_line, fontsize=6.6, leading=9.0, color=ev_col, indent=4.0)
+
         # ▲ 學說爭點與個人筆記（完整精讀版解除 [:180] 硬截斷！）
         issues = bundle.get("issues") or []
         user_notes = (bundle.get("user_notes") or [])[: (max_notes_per_art if is_full else 3)] if include_notes else []
@@ -502,7 +566,8 @@ def export_study_six_codes_pdf_bytes(
 
         # * 實務見解（依立場分群 + 簡稱字號 + 完整精讀版不硬砍 [:110]）
         has_practice = any(bool(iss.get("stance_groups")) for iss in issues)
-        if has_practice:
+        refined_list = list(bundle.get("refined_insights") or [])
+        if has_practice or refined_list:
             writer.draw_section_heading("* 實務見解")
             for iss in issues[:max_issues_per_art]:
                 for sg in (iss.get("stance_groups") or [])[:3]:
@@ -523,14 +588,36 @@ def export_study_six_codes_pdf_bytes(
                         short_cit = format_short_citation(str(rp.get("case_id") or ""))
                         stitle = str(rp.get("short_title") or "").strip()
                         sup_r = str(rp.get("superseded_ref") or "").strip()
-                        full_q = str(rp.get("llm_summary") or rp.get("holding_quote") or stitle or "").strip()
+                        ri = rp.get("refined_insight") if isinstance(rp.get("refined_insight"), dict) else None
+                        full_q = str(
+                            (ri.get("core_issue_one_liner") if ri else "")
+                            or rp.get("llm_summary")
+                            or rp.get("holding_quote")
+                            or stitle
+                            or ""
+                        ).strip()
                         qtxt = full_q if is_full else (stitle or full_q[:110])
                         if qtxt and not qtxt.startswith("（") and len(qtxt) <= 44:
                             qtxt = f"（{qtxt}）"
                         badge = "★ " if int(rp.get("is_reference_worthy") or 0) else "· "
-                        writer.draw_text_block(f"{badge}{short_cit}：{qtxt}", fontsize=6.9, leading=9.6, color=_COL_TEXT, indent=7.0)
+                        ri_stance = f"〔{ri.get('stance_cluster_refined')}〕" if (ri and ri.get("stance_cluster_refined")) else ""
+                        writer.draw_text_block(f"{badge}{short_cit}{ri_stance}：{qtxt}", fontsize=6.9, leading=9.6, color=_COL_TEXT, indent=7.0)
+                        if ri and ri.get("exam_application_template"):
+                            tmpl = re.sub(r"\s+", " ", str(ri["exam_application_template"])).strip()
+                            writer.draw_text_block(f"↳ 答題模板：{tmpl if is_full else tmpl[:120]}", fontsize=6.6, leading=9.1, color=_COL_NAVY, indent=11.0)
                         if sup_r:
                             writer.draw_text_block(f"⚠ {sup_r}", fontsize=6.6, leading=9.0, color=_COL_ACCENT_WARN, indent=11.0)
+            if refined_list:
+                writer.draw_text_block("〔精煉實務核心爭點與答題模板〕", fontsize=6.9, leading=9.6, color=_COL_NAVY, bold=True, indent=3.0)
+                for ri in refined_list[: (3 if is_full else 2)]:
+                    cit = format_short_citation(str(ri.get("case_no") or ri.get("jid") or ""))
+                    st_lbl = str(ri.get("stance_cluster_refined") or "").strip()
+                    one_liner = re.sub(r"\s+", " ", str(ri.get("core_issue_one_liner") or "")).strip()
+                    ol_d = one_liner if is_full else one_liner[:110]
+                    writer.draw_text_block(f"✦ {cit}〔{st_lbl}〕：{ol_d}", fontsize=6.8, leading=9.4, color=_COL_TEXT, indent=6.0)
+                    tmpl = re.sub(r"\s+", " ", str(ri.get("exam_application_template") or "")).strip()
+                    if tmpl:
+                        writer.draw_text_block(f"↳ 模板：{tmpl if is_full else tmpl[:120]}", fontsize=6.6, leading=9.0, color=_COL_MUTED, indent=10.0)
 
         # 【參考資料】
         refs: List[str] = []

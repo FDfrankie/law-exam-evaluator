@@ -83,7 +83,7 @@ def find_sidecars(db_paths: Iterable[str | Path]) -> List[str]:
 _RO_MIRROR_LOCK = None
 
 
-def resolve_fast_ro_path(db_path: str | Path, *, max_mirror_mb: int = 160) -> Path:
+def resolve_fast_ro_path(db_path: str | Path, *, max_mirror_mb: int = 512) -> Path:
     """
     對位於雲端 DriveFS 且體積 <= `max_mirror_mb` 之唯讀 SQLite 資料庫，
     依 `(size, mtime_ns)` 一次性鏡像至本地 `%TEMP%` SSD，消除 DriveFS 隨機 I/O（提速 100x–1000x）。
