@@ -41,6 +41,15 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from config import DATA_DIR
+from engines.common_utils import (
+    _probe_local_models as _cu_probe_local_models,
+    _tcp_port_open as _cu_tcp_port_open,
+    atomic_write_json as _cu_atomic_write_json,
+    atomic_write_jsonl as _cu_atomic_write_jsonl,
+    atomic_write_text as _cu_atomic_write_text,
+    detect_available_backend as _cu_detect_available_backend,
+    load_jsonl,
+)
 from engines.statute_registry import (
     CANON_STATUTE_STRICT_RE,
     extract_grounded_statutes,
@@ -88,36 +97,15 @@ class BackendInfo:
         }
 
 
-def _tcp_port_open(host: str, port: int, timeout: float = 0.25) -> bool:
-    try:
-        with socket.create_connection((host, port), timeout=timeout):
-            return True
-    except OSError:
-        return False
+_tcp_port_open = _cu_tcp_port_open
 
 
 def _probe_openai_models(base_url: str, timeout: float = 0.8) -> List[str]:
-    url = base_url.rstrip("/") + "/models"
-    req = urllib.request.Request(url, method="GET")
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            data = json.loads(resp.read().decode("utf-8", errors="ignore"))
-        models = data.get("data") or []
-        return [str(m.get("id") or "") for m in models if m.get("id")]
-    except Exception:
-        return []
+    return _cu_probe_local_models(base_url, "openai", timeout)
 
 
 def _probe_ollama_models(base_url: str, timeout: float = 0.8) -> List[str]:
-    url = base_url.rstrip("/") + "/api/tags"
-    req = urllib.request.Request(url, method="GET")
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            data = json.loads(resp.read().decode("utf-8", errors="ignore"))
-        models = data.get("models") or []
-        return [str(m.get("name") or "") for m in models if m.get("name")]
-    except Exception:
-        return []
+    return _cu_probe_local_models(base_url, "ollama", timeout)
 
 
 def detect_available_backend(
@@ -127,75 +115,93 @@ def detect_available_backend(
     native_results_path: Optional[Path] = None,
 ) -> BackendInfo:
     """
-    依序自動偵測 3-Tier LLM 後端：
-    1. Tier 1 (`api_llm`): GEMINI_API_KEY / OPENAI_API_KEY / ANTHROPIC_API_KEY，
+    依序自動偵測 3-Tier LLM 後端（委派 `engines.common_utils.detect_available_backend`）：
+    1. Tier 1 (`api_llm`): GEMINI_API_KEY / GOOGLE_API_KEY / OPENAI_API_KEY / ANTHROPIC_API_KEY，
        或明確設定之 OLLAMA_HOST / LMSTUDIO_URL / VLLM_URL（`probe_local=True` 時才主動探測預設本機 port）。
     2. Tier 2 (`native_llm`): 若提供 `native_results_path` 且存在有效精煉結果檔，標記為 native_llm。
     3. Tier 3 (`grounded_nlp`): 確定性規則＋嚴格法條驗證備援。
     """
     pref = (prefer_provider or "").strip().lower()
 
-    def _match(name: str) -> bool:
-        return not pref or pref == name
-
-    # --- Tier 1a: Cloud API keys ---
-    if _match("gemini"):
-        key = os.getenv("GEMINI_API_KEY", "").strip() or os.getenv("GOOGLE_API_KEY", "").strip()
-        if not key:
-            try:
-                from config import get_gemini_api_key
-                key = get_gemini_api_key()
-            except Exception:
-                key = ""
+    if not pref:
+        det = _cu_detect_available_backend(probe_local=probe_local)
+        if det.get("available"):
+            return BackendInfo(
+                tier=int(det.get("tier") or 1),
+                source_backend=str(det.get("source_backend") or "api_llm"),
+                provider=str(det.get("provider") or ""),
+                model=str(det.get("model") or ""),
+                endpoint=str(det.get("endpoint") or ""),
+            )
+        # 補檢查 Streamlit secrets / BYOK 金鑰
+        try:
+            from config import get_gemini_api_key
+            key = get_gemini_api_key()
+        except Exception:
+            key = ""
         if key:
             model = os.getenv("GEMINI_MODEL", "").strip() or "gemini-2.5-flash"
             return BackendInfo(tier=1, source_backend="api_llm", provider="gemini", model=model)
+    else:
+        def _match(name: str) -> bool:
+            return pref == name
 
-    if _match("openai"):
-        key = os.getenv("OPENAI_API_KEY", "").strip()
-        if key:
-            model = os.getenv("OPENAI_MODEL", "").strip() or "gpt-4o-mini"
-            endpoint = os.getenv("OPENAI_BASE_URL", "").strip() or "https://api.openai.com/v1"
-            return BackendInfo(tier=1, source_backend="api_llm", provider="openai", model=model, endpoint=endpoint)
+        # --- Tier 1a: Cloud API keys ---
+        if _match("gemini"):
+            key = os.getenv("GEMINI_API_KEY", "").strip() or os.getenv("GOOGLE_API_KEY", "").strip()
+            if not key:
+                try:
+                    from config import get_gemini_api_key
+                    key = get_gemini_api_key()
+                except Exception:
+                    key = ""
+            if key:
+                model = os.getenv("GEMINI_MODEL", "").strip() or "gemini-2.5-flash"
+                return BackendInfo(tier=1, source_backend="api_llm", provider="gemini", model=model)
 
-    if _match("anthropic"):
-        key = os.getenv("ANTHROPIC_API_KEY", "").strip()
-        if key:
-            model = os.getenv("ANTHROPIC_MODEL", "").strip() or "claude-3-5-sonnet-latest"
-            endpoint = os.getenv("ANTHROPIC_BASE_URL", "").strip() or "https://api.anthropic.com/v1/messages"
-            return BackendInfo(tier=1, source_backend="api_llm", provider="anthropic", model=model, endpoint=endpoint)
+        if _match("openai"):
+            key = os.getenv("OPENAI_API_KEY", "").strip()
+            if key:
+                model = os.getenv("OPENAI_MODEL", "").strip() or "gpt-4o-mini"
+                endpoint = os.getenv("OPENAI_BASE_URL", "").strip() or "https://api.openai.com/v1"
+                return BackendInfo(tier=1, source_backend="api_llm", provider="openai", model=model, endpoint=endpoint)
 
-    # --- Tier 1b: Local LLM servers ---
-    ollama_env = os.getenv("OLLAMA_HOST", "").strip()
-    if _match("ollama") and (ollama_env or probe_local):
-        ep = ollama_env or "http://127.0.0.1:11434"
-        if not ep.startswith("http"):
-            ep = "http://" + ep
-        parsed = urllib.parse.urlparse(ep)
-        host = parsed.hostname or "127.0.0.1"
-        port = parsed.port or 11434
-        if _tcp_port_open(host, port):
-            models = _probe_ollama_models(ep)
-            model = os.getenv("OLLAMA_MODEL", "").strip() or (models[0] if models else "qwen2.5:14b")
-            return BackendInfo(tier=1, source_backend="api_llm", provider="ollama", model=model, endpoint=ep)
+        if _match("anthropic"):
+            key = os.getenv("ANTHROPIC_API_KEY", "").strip()
+            if key:
+                model = os.getenv("ANTHROPIC_MODEL", "").strip() or "claude-3-5-sonnet-latest"
+                endpoint = os.getenv("ANTHROPIC_BASE_URL", "").strip() or "https://api.anthropic.com/v1/messages"
+                return BackendInfo(tier=1, source_backend="api_llm", provider="anthropic", model=model, endpoint=endpoint)
 
-    lm_env = os.getenv("LMSTUDIO_URL", "").strip() or os.getenv("LM_STUDIO_URL", "").strip()
-    if _match("lmstudio") and (lm_env or probe_local):
-        ep = lm_env or "http://127.0.0.1:1234/v1"
-        parsed = urllib.parse.urlparse(ep)
-        if _tcp_port_open(parsed.hostname or "127.0.0.1", parsed.port or 1234):
-            models = _probe_openai_models(ep)
-            model = os.getenv("LMSTUDIO_MODEL", "").strip() or (models[0] if models else "local-model")
-            return BackendInfo(tier=1, source_backend="api_llm", provider="lmstudio", model=model, endpoint=ep)
+        # --- Tier 1b: Local LLM servers ---
+        ollama_env = os.getenv("OLLAMA_HOST", "").strip()
+        if _match("ollama") and (ollama_env or probe_local):
+            ep = ollama_env or "http://127.0.0.1:11434"
+            if not ep.startswith("http"):
+                ep = "http://" + ep
+            parsed = urllib.parse.urlparse(ep)
+            if _tcp_port_open(parsed.hostname or "127.0.0.1", parsed.port or 11434):
+                models = _probe_ollama_models(ep)
+                model = os.getenv("OLLAMA_MODEL", "").strip() or (models[0] if models else "qwen2.5:14b")
+                return BackendInfo(tier=1, source_backend="api_llm", provider="ollama", model=model, endpoint=ep)
 
-    vllm_env = os.getenv("VLLM_URL", "").strip()
-    if _match("vllm") and (vllm_env or probe_local):
-        ep = vllm_env or "http://127.0.0.1:8000/v1"
-        parsed = urllib.parse.urlparse(ep)
-        if _tcp_port_open(parsed.hostname or "127.0.0.1", parsed.port or 8000):
-            models = _probe_openai_models(ep)
-            model = os.getenv("VLLM_MODEL", "").strip() or (models[0] if models else "default")
-            return BackendInfo(tier=1, source_backend="api_llm", provider="vllm", model=model, endpoint=ep)
+        lm_env = os.getenv("LMSTUDIO_URL", "").strip() or os.getenv("LM_STUDIO_URL", "").strip()
+        if _match("lmstudio") and (lm_env or probe_local):
+            ep = lm_env or "http://127.0.0.1:1234/v1"
+            parsed = urllib.parse.urlparse(ep)
+            if _tcp_port_open(parsed.hostname or "127.0.0.1", parsed.port or 1234):
+                models = _probe_openai_models(ep)
+                model = os.getenv("LMSTUDIO_MODEL", "").strip() or (models[0] if models else "local-model")
+                return BackendInfo(tier=1, source_backend="api_llm", provider="lmstudio", model=model, endpoint=ep)
+
+        vllm_env = os.getenv("VLLM_URL", "").strip() or os.getenv("VLLM_BASE_URL", "").strip()
+        if _match("vllm") and (vllm_env or probe_local):
+            ep = vllm_env or "http://127.0.0.1:8000/v1"
+            parsed = urllib.parse.urlparse(ep)
+            if _tcp_port_open(parsed.hostname or "127.0.0.1", parsed.port or 8000):
+                models = _probe_openai_models(ep)
+                model = os.getenv("VLLM_MODEL", "").strip() or (models[0] if models else "default")
+                return BackendInfo(tier=1, source_backend="api_llm", provider="vllm", model=model, endpoint=ep)
 
     # --- Tier 2: Native LLM checkpoint enrichment ---
     if native_results_path is not None and Path(native_results_path).exists():
@@ -481,70 +487,27 @@ def extract_json_payload(raw_text: str) -> Optional[Any]:
 # 原子檔案 I/O（DriveFS 安全）與 Tier 2 Native LLM 批次匯出 / 匯入
 # ==============================================================================
 def atomic_write_text(path: Path | str, text: str, *, encoding: str = "utf-8") -> None:
-    """原子寫入文字檔：先寫入同目錄暫存檔再 `os.replace`，防止 DriveFS 半寫損壞。"""
-    target = Path(path)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=str(target.parent))
-    try:
-        with os.fdopen(fd, "w", encoding=encoding, newline="\n") as f:
-            f.write(text)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp_name, str(target))
-    except Exception:
-        if os.path.exists(tmp_name):
-            try:
-                os.unlink(tmp_name)
-            except OSError:
-                pass
-        raise
+    """原子寫入文字檔（委派 `engines.common_utils.atomic_write_text`）。"""
+    _cu_atomic_write_text(path, text, encoding=encoding)
 
 
 def atomic_write_json(path: Path | str, obj: Any, *, indent: int = 2) -> None:
-    atomic_write_text(path, json.dumps(obj, ensure_ascii=False, indent=indent) + "\n")
+    """原子寫入 JSON 檔（委派 `engines.common_utils.atomic_write_json`）。"""
+    _cu_atomic_write_json(path, obj, indent=indent)
 
 
 def atomic_write_jsonl(path: Path | str, records: Iterable[Dict[str, Any]]) -> int:
-    """原子寫入 JSONL 檔並回傳筆數。"""
-    target = Path(path)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=str(target.parent))
+    """原子串流寫入 JSONL 檔並回傳筆數（委派 `engines.common_utils.atomic_write_jsonl`）。"""
     count = 0
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
-            for rec in records:
-                f.write(json.dumps(rec, ensure_ascii=False) + "\n")
-                count += 1
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp_name, str(target))
-        return count
-    except Exception:
-        if os.path.exists(tmp_name):
-            try:
-                os.unlink(tmp_name)
-            except OSError:
-                pass
-        raise
 
+    def _counted() -> Iterable[Dict[str, Any]]:
+        nonlocal count
+        for rec in records:
+            count += 1
+            yield rec
 
-def load_jsonl(path: Path | str) -> List[Dict[str, Any]]:
-    p = Path(path)
-    if not p.exists():
-        return []
-    out: List[Dict[str, Any]] = []
-    with open(p, "r", encoding="utf-8") as f:
-        for line in f:
-            s = line.strip()
-            if not s:
-                continue
-            try:
-                obj = json.loads(s)
-                if isinstance(obj, dict):
-                    out.append(obj)
-            except json.JSONDecodeError as exc:
-                logger.warning("Skipping malformed JSONL line in %s: %s", p.name, exc)
-    return out
+    _cu_atomic_write_jsonl(path, _counted())
+    return count
 
 
 def load_checkpoint(checkpoint_path: Path | str) -> Dict[str, Any]:

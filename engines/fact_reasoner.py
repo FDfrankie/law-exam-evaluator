@@ -122,6 +122,11 @@ class HybridFactIssueEngine:
         self._systree_neighbors: Dict[str, List[str]] = {}
         self._rubric_kw_docs: Dict[str, List[int]] = {}
         self._enrichment_loaded: bool = False
+        # P50 Exploration: 預計算索引消除熱路徑重掃與 DriveFS p.exists() 抖動
+        self._doc_id_to_idx: Dict[str, int] = {}
+        self._doc_kg_overlays: List[Tuple[List[str], List[str], List[str]]] = []
+        self._rerank_last_fetch_ts: float = 0.0
+        self._rerank_cached_map: Dict[str, List[Tuple[str, float]]] = {}
 
     def _load_corpus(self) -> List[Dict[str, Any]]:
         docs: List[Dict[str, Any]] = []
@@ -347,6 +352,29 @@ class HybridFactIssueEngine:
                     self._verified_statute_cache[st] = reg.is_valid_statute(m_st.group(1), m_st.group(2))
                 else:
                     self._verified_statute_cache[st] = True
+
+        # 預計算 doc_id -> idx 與每筆 doc 的 KG 靜態覆蓋清單（P50 消除每次查詢內層掃描 LEGAL_ISSUE_KG）
+        self._doc_id_to_idx = {str(d["id"]): i for i, d in enumerate(self.docs)}
+        self._doc_kg_overlays = []
+        for d in self.docs:
+            ov_s: List[str] = []
+            ov_p: List[str] = []
+            ov_c: List[str] = []
+            d_title = d["title"]
+            d_summ = d["summary"]
+            d_conc = d["concept"]
+            for kg_key, kg_val in LEGAL_ISSUE_KG.items():
+                if kg_key in d_title or kg_key in d_summ or kg_key == d_conc:
+                    for s_item in kg_val["statutes"]:
+                        if s_item not in ov_s:
+                            ov_s.append(s_item)
+                    for p_item in kg_val["precedents"]:
+                        if p_item not in ov_p:
+                            ov_p.append(p_item)
+                    for c_item in kg_val["claim_order"]:
+                        if c_item not in ov_c:
+                            ov_c.append(c_item)
+            self._doc_kg_overlays.append((ov_s, ov_p, ov_c))
 
         self._reload_kg_neighbors_if_needed()
         self._load_p49_cross_track_caches()
@@ -605,12 +633,21 @@ class HybridFactIssueEngine:
             for c_idx, cl_txt in enumerate(sub_clauses)
         ]
 
-        # P46 Loop A 即時線上重排權重（Online Reranker，無回饋時零開銷）
+        # P46/P50 Loop A 即時線上重排權重（直讀 _WEIGHT_CACHE 避開 DriveFS p.exists() 31ms 抖動，invalidate 時立即穿透重讀）
         try:
-            from engines.feedback_flywheel import get_retrieval_weight_deltas_map
-            _wd_map = get_retrieval_weight_deltas_map()
+            import engines.feedback_flywheel as _fw
+            _now_r = time.monotonic()
+            _fw_ts = float(_fw._WEIGHT_CACHE.get("ts") or 0.0)
+            if _fw_ts > 0.0 and (_now_r - _fw_ts) < _fw._CACHE_TTL_SEC:
+                _wd_map = _fw._WEIGHT_CACHE["data"]
+            elif self._rerank_last_fetch_ts > 0.0 and (_now_r - self._rerank_last_fetch_ts) < 30.0 and _fw_ts > 0.0:
+                _wd_map = self._rerank_cached_map
+            else:
+                _wd_map = _fw.get_retrieval_weight_deltas_map()
+                self._rerank_cached_map = _wd_map
+                self._rerank_last_fetch_ts = _now_r
             if _wd_map:
-                _id_to_idx = {str(d["id"]): i for i, d in enumerate(self.docs)}
+                _id_to_idx = self._doc_id_to_idx
                 _delta_acc: Dict[int, float] = {}
                 for _tok, _pairs in _wd_map.items():
                     if _tok and _tok in fact_text:
@@ -644,17 +681,16 @@ class HybridFactIssueEngine:
             kg_statutes = list(d["statutes"])
             kg_precedents = list(d["precedents"])
             kg_claims = list(d["claim_order"])
-            for kg_key, kg_val in LEGAL_ISSUE_KG.items():
-                if kg_key in d["title"] or kg_key in d["summary"] or kg_key == d["concept"]:
-                    for s_item in kg_val["statutes"]:
-                        if s_item not in kg_statutes:
-                            kg_statutes.append(s_item)
-                    for p_item in kg_val["precedents"]:
-                        if p_item not in kg_precedents:
-                            kg_precedents.append(p_item)
-                    for c_item in kg_val["claim_order"]:
-                        if c_item not in kg_claims:
-                            kg_claims.append(c_item)
+            ov_s, ov_p, ov_c = self._doc_kg_overlays[idx]
+            for s_item in ov_s:
+                if s_item not in kg_statutes:
+                    kg_statutes.append(s_item)
+            for p_item in ov_p:
+                if p_item not in kg_precedents:
+                    kg_precedents.append(p_item)
+            for c_item in ov_c:
+                if c_item not in kg_claims:
+                    kg_claims.append(c_item)
             for dst in self._kg_neighbors_cache.get(d["statutes"][0] if d["statutes"] else "", [])[:3]:
                 if dst not in kg_statutes:
                     kg_statutes.append(dst)

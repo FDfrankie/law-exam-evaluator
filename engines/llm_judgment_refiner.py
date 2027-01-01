@@ -41,6 +41,7 @@ if str(CODE_DIR) not in sys.path:
     sys.path.insert(0, str(CODE_DIR))
 
 from config import DATA_DIR
+from engines.common_utils import is_procedural_dismissal
 from engines.llm_backend import (
     BackendInfo,
     atomic_write_json,
@@ -162,20 +163,7 @@ def _infer_court_from_case_no(case_no: str, court: str = "") -> str:
 
 
 def _is_procedural_dismissal(case_no: str, holding: str, text: str = "") -> bool:
-    cn = str(case_no or "")
-    h_compact = re.sub(r"\s+", "", str(holding or ""))[:200]
-    t_compact = re.sub(r"\s+", "", str(text or ""))[:260]
-    if _PROC_DISMISS_CASE_RE.search(cn):
-        if _PROC_DISMISS_HEAD_RE.search(h_compact) or _PROC_DISMISS_HEAD_RE.search(t_compact):
-            return True
-        # 憲裁字絕大多數為程序不受理裁定；僅在明確出現實質暫時處分法理時另議
-        if not any(k in f"{holding} {text[:800]}" for k in ("暫時處分准予", "應暫時停止適用", "急迫必要性之法理")):
-            return True
-    if "憲判" not in cn and "釋字" not in cn and _PROC_DISMISS_HEAD_RE.search(h_compact):
-        return True
-    if h_compact in ("本件不受理。", "本件不受理", "聲請不受理。", "聲請不受理"):
-        return True
-    return False
+    return is_procedural_dismissal(case_no=case_no, text=text, holding=holding)
 
 
 def _is_constitutional_merits_case(case_no: str, court: str, is_proc_dismiss: bool) -> bool:

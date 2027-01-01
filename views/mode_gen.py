@@ -9,6 +9,16 @@ import pandas as pd
 import streamlit as st
 logger = logging.getLogger(__name__)
 
+
+@st.cache_data(ttl=300, show_spinner=False)
+def _cached_taxonomy_call_gen(_tag: str, _fn_id: str, _fn, _args: tuple):
+    try:
+        return _fn(*_args) if callable(_fn) else []
+    except Exception as exc:
+        logger.debug("taxonomy call %s skipped: %s", _tag, exc)
+        return []
+
+
 def render(ctx: Dict[str, Any]) -> None:
     CORE_EXAM_SUBJECTS = ctx.get("CORE_EXAM_SUBJECTS")
     LawExamGenerator = ctx.get("LawExamGenerator")
@@ -80,7 +90,7 @@ def render(ctx: Dict[str, Any]) -> None:
         col_sub1, col_sub2 = st.columns([1, 1])
         with col_sub1:
             st.markdown("##### 🏛️ 第一步：選擇考試學門與法典科目")
-            avail_domains = get_available_domains()
+            avail_domains = _cached_taxonomy_call_gen("domains", getattr(get_available_domains, "__qualname__", "d"), get_available_domains, ())
             if not avail_domains:
                 avail_domains = [
                     "民事財產與身分法",
@@ -97,7 +107,7 @@ def render(ctx: Dict[str, Any]) -> None:
                 avail_domains,
                 key="sel_exam_domain_filter"
             )
-            statutes_in_domain = get_statutes_by_domain(domain_choice)
+            statutes_in_domain = _cached_taxonomy_call_gen("statutes", getattr(get_statutes_by_domain, "__qualname__", "s"), get_statutes_by_domain, (domain_choice,))
             if not statutes_in_domain:
                 statutes_in_domain = ["民法", "刑法", "行政法", "民事訴訟法", "刑事訴訟法", "公司法", "智慧財產權法"]
             statute_options = statutes_in_domain + ["其他自訂科目"]
@@ -111,7 +121,7 @@ def render(ctx: Dict[str, Any]) -> None:
 
         with col_sub2:
             st.markdown("##### 🎯 第二步：設定編章節與核心考點爭點")
-            raw_chapters = get_chapters(domain_choice, subject)
+            raw_chapters = _cached_taxonomy_call_gen("chapters", getattr(get_chapters, "__qualname__", "c"), get_chapters, (domain_choice, subject))
             if not raw_chapters:
                 raw_chapters = get_taxonomy_chapters_for_subject(subject)
 
@@ -123,7 +133,7 @@ def render(ctx: Dict[str, Any]) -> None:
             is_all_ch = "全編章" in chapter_choice
             raw_sections = []
             if not is_all_ch:
-                raw_sections = get_sections(domain_choice, subject, chapter_choice)
+                raw_sections = _cached_taxonomy_call_gen("sections", getattr(get_sections, "__qualname__", "sec"), get_sections, (domain_choice, subject, chapter_choice))
 
 
             if raw_sections and len(raw_sections) > 1:
@@ -134,14 +144,15 @@ def render(ctx: Dict[str, Any]) -> None:
 
 
             # 抓取該節/章之具體千級考點爭點清單
+            _iss_id = getattr(get_issues, "__qualname__", "iss")
             if is_all_ch:
-                cur_issues = get_issues(domain_choice, subject, "")
+                cur_issues = list(_cached_taxonomy_call_gen("issues", _iss_id, get_issues, (domain_choice, subject, "")) or [])
                 if not cur_issues and raw_chapters:
                     for ch in raw_chapters[:3]:
-                        cur_issues.extend(get_issues(domain_choice, subject, ch))
+                        cur_issues.extend(list(_cached_taxonomy_call_gen("issues", _iss_id, get_issues, (domain_choice, subject, ch)) or []))
             else:
                 sec_param = "" if "全部" in section_choice else section_choice
-                cur_issues = get_issues(domain_choice, subject, chapter_choice, sec_param)
+                cur_issues = list(_cached_taxonomy_call_gen("issues", _iss_id, get_issues, (domain_choice, subject, chapter_choice, sec_param)) or [])
 
 
             if not cur_issues:
@@ -302,14 +313,18 @@ def render(ctx: Dict[str, Any]) -> None:
         st.markdown("#### 📚 放入我的個人筆記 / 爭點講義（支援手寫 PDF 與圖片）")
 
 
-        # 預先讀取雲端筆記清單，確保標籤與計數精確（經 @st.cache_data 快取）
-        try:
-            from ingest_user_notes_to_sft import read_note_text, sync_all_drive_notes_to_samsung_notes
-            drive_notes = load_all_drive_notes()
-        except Exception:
-            drive_notes = []
-        drive_tab_label = "📂 Google Drive 個人筆記庫 (🔒 開發者專用)" if not is_developer() else (
-            f"📂 從 Google Drive 個人筆記庫挑選 (免上傳，全庫收錄 {len(drive_notes)} 份筆記)" if drive_notes else "📂 從 Google Drive 個人筆記庫挑選 (免上傳)"
+        # 僅於開發者模式且使用者主動開啟開關時才掃描 Google Drive 筆記清單，消除首屏 DriveFS 阻塞
+        _is_dev_gen = is_developer()
+        _load_drive_notes_now = _is_dev_gen and bool(st.session_state.get("tgl_gen_load_drive_notes", False))
+        drive_notes = []
+        if _load_drive_notes_now:
+            try:
+                from ingest_user_notes_to_sft import read_note_text, sync_all_drive_notes_to_samsung_notes
+                drive_notes = load_all_drive_notes()
+            except Exception:
+                drive_notes = []
+        drive_tab_label = "📂 Google Drive 個人筆記庫 (🔒 開發者專用)" if not _is_dev_gen else (
+            f"📂 從 Google Drive 個人筆記庫挑選 ({len(drive_notes)} 份)" if _load_drive_notes_now else "📂 從 Google Drive 個人筆記庫挑選 (按需載入)"
         )
         note_tab_drive, note_tab_upload, note_tab_text, note_tab_cw = st.tabs([
             drive_tab_label,
@@ -319,8 +334,10 @@ def render(ctx: Dict[str, Any]) -> None:
         ])
         notes_from_drive = ""
         with note_tab_drive:
-            if not is_developer():
+            if not _is_dev_gen:
                 st.warning("🔒 【個人雲端筆記庫已受保護】基於著作權與個人隱私保護，個人法學手寫筆記與體系教材僅限開發者本人授權調閱與命題。一般訪客請切換至【📄 手動上傳新筆記】或【✍️ 直接貼上/編輯筆記文字】進行體驗，或於左側邊欄輸入開發者金鑰解鎖。")
+            elif not st.toggle("📂 掃描並載入 Google Drive 個人筆記庫（按需載入，加速首屏）", value=False, key="tgl_gen_load_drive_notes"):
+                st.caption("為加速模擬命題首屏載入，雲端筆記清單採按需掃描；開啟上方開關即可挑選。")
             else:
                 try:
                     if drive_notes:
@@ -582,7 +599,9 @@ def render(ctx: Dict[str, Any]) -> None:
         notes_from_coursework = ""
         with note_tab_cw:
             cw_index_path = Path(RAW_DATA_DIR) / "academic_coursework_index.json"
-            if cw_index_path.exists():
+            if not st.toggle("🎓 載入名師課輔講義索引（按需載入，加速首屏）", value=False, key="tgl_gen_load_cw_index"):
+                st.caption("為加速模擬命題首屏載入，講義索引採按需載入；開啟上方開關即可挑選。")
+            elif cw_index_path.exists():
                 try:
                     cw_list = get_cached_coursework_index(str(cw_index_path))
                     cw_sub_list = [c for c in cw_list if subject in c.get("subject", "") or c.get("subject", "") in subject]
@@ -732,68 +751,71 @@ def render(ctx: Dict[str, Any]) -> None:
 
 
             with stage1_tab_bank:
-                bank_mgr = get_mcq_bank_manager()
+                if st.toggle("📖 載入司律一試全科模擬題庫實戰面板（按需載入）", value=False, key="tgl_gen_load_s1_bank"):
+                    bank_mgr = get_mcq_bank_manager()
 
 
-                sel_bank_sub = st.selectbox(
-                    "📚 選擇模擬測驗考科（涵蓋司律一試全部專業科目）：",
-                    CORE_EXAM_SUBJECTS,
-                    index=0,
-                    key="sel_bank_exam_subject"
-                )
-                norm_sub = normalize_subject_key(sel_bank_sub)
+                    sel_bank_sub = st.selectbox(
+                        "📚 選擇模擬測驗考科（涵蓋司律一試全部專業科目）：",
+                        CORE_EXAM_SUBJECTS,
+                        index=0,
+                        key="sel_bank_exam_subject"
+                    )
+                    norm_sub = normalize_subject_key(sel_bank_sub)
 
 
-                if norm_sub == SUBJECT_ADMIN_LAW:
-                    st.markdown("#### 📖 司律一試行政法 300 題全真模擬題庫（精選範本試卷）")
-                    st.write("已完整解析收錄附件《司律一試行政法全真模擬題庫暨詳解（300題完整版）》，可自由指定抽考題數，包含標準答案速查表、逐題解析與實務裁判字號！")
+                    if norm_sub == SUBJECT_ADMIN_LAW:
+                        st.markdown("#### 📖 司律一試行政法 300 題全真模擬題庫（精選範本試卷）")
+                        st.write("已完整解析收錄附件《司律一試行政法全真模擬題庫暨詳解（300題完整版）》，可自由指定抽考題數，包含標準答案速查表、逐題解析與實務裁判字號！")
+                    else:
+                        st.markdown(f"#### 📖 司律一試【{norm_sub}】全真模擬題庫實戰（精選範本試卷）")
+                        st.write(f"已完整解析收錄《司律一試{norm_sub}全真模擬試題大庫》，支援自選篇章大類、考點分類專題與抽考題數，包含標準答案速查表、逐題解析與實務裁判字號！")
+
+
+                    c300_col1, c300_col2, c300_col3 = st.columns([1, 1, 1])
+                    with c300_col1:
+                        chapter_list = bank_mgr.get_chapters_for_subject(norm_sub)
+                        part_choice = st.selectbox(
+                            "選擇篇章大類：",
+                            chapter_list,
+                            key=f"sel_chapter_{norm_sub}"
+                        )
+                    with c300_col2:
+                        category_list = bank_mgr.get_categories_for_subject_and_chapter(norm_sub, part_choice)
+                        cat_300_choice = st.selectbox(
+                            "🎯 考點分類專題篩選：",
+                            category_list,
+                            key=f"sel_cat_{norm_sub}"
+                        )
+                    with c300_col3:
+                        count_300_choice = st.selectbox(
+                            "抽題題數：",
+                            ["5 題 (快速隨測)", "10 題 (標準測驗)", "20 題 (大模考)", "30 題 (全篇實戰)", "50 題 (高強度特訓)", "自訂題數"],
+                            key=f"count_300_select_{norm_sub}"
+                        )
+                        if count_300_choice == "自訂題數":
+                            take_count = st.number_input("請輸入抽取題數 (1~100 題)：", min_value=1, max_value=100, value=10, key=f"custom_300_count_{norm_sub}")
+                        else:
+                            take_count = int(count_300_choice.split(" ")[0])
+
+
+                    btn_label = "🚀 從 300 題庫抽取試題開始測驗" if norm_sub == SUBJECT_ADMIN_LAW else f"🚀 從【{norm_sub}】題庫抽取試題開始測驗"
+                    if st.button(btn_label, type="primary", width="stretch", key=f"btn_draw_{norm_sub}"):
+                        _clear_stage1_exam_answers()
+                        sampled_exam = bank_mgr.sample_exam_questions(
+                            subject=norm_sub,
+                            chapter=part_choice,
+                            category=cat_300_choice,
+                            count=take_count
+                        )
+                        if not sampled_exam.get("questions"):
+                            st.warning(f"目前【{norm_sub}】在所選條件下無足夠可用試題（可能已被下架待審或該分類尚無試題），請切換考點或透過『匯入考題 PDF』擴充題庫！")
+                        else:
+                            st.session_state["stage1_exam_data"] = sampled_exam
+                            st.success(f"已成功依【{part_choice[:10]}】與【{cat_300_choice}】抽取 {len(sampled_exam.get('questions', []))} 題，請於下方開始作答！")
+                            st.rerun()
                 else:
-                    st.markdown(f"#### 📖 司律一試【{norm_sub}】全真模擬題庫實戰（精選範本試卷）")
-                    st.write(f"已完整解析收錄《司律一試{norm_sub}全真模擬試題大庫》，支援自選篇章大類、考點分類專題與抽考題數，包含標準答案速查表、逐題解析與實務裁判字號！")
-
-
-                c300_col1, c300_col2, c300_col3 = st.columns([1, 1, 1])
-                with c300_col1:
-                    chapter_list = bank_mgr.get_chapters_for_subject(norm_sub)
-                    part_choice = st.selectbox(
-                        "選擇篇章大類：",
-                        chapter_list,
-                        key=f"sel_chapter_{norm_sub}"
-                    )
-                with c300_col2:
-                    category_list = bank_mgr.get_categories_for_subject_and_chapter(norm_sub, part_choice)
-                    cat_300_choice = st.selectbox(
-                        "🎯 考點分類專題篩選：",
-                        category_list,
-                        key=f"sel_cat_{norm_sub}"
-                    )
-                with c300_col3:
-                    count_300_choice = st.selectbox(
-                        "抽題題數：",
-                        ["5 題 (快速隨測)", "10 題 (標準測驗)", "20 題 (大模考)", "30 題 (全篇實戰)", "50 題 (高強度特訓)", "自訂題數"],
-                        key=f"count_300_select_{norm_sub}"
-                    )
-                    if count_300_choice == "自訂題數":
-                        take_count = st.number_input("請輸入抽取題數 (1~100 題)：", min_value=1, max_value=100, value=10, key=f"custom_300_count_{norm_sub}")
-                    else:
-                        take_count = int(count_300_choice.split(" ")[0])
-
-
-                btn_label = "🚀 從 300 題庫抽取試題開始測驗" if norm_sub == SUBJECT_ADMIN_LAW else f"🚀 從【{norm_sub}】題庫抽取試題開始測驗"
-                if st.button(btn_label, type="primary", width="stretch", key=f"btn_draw_{norm_sub}"):
-                    _clear_stage1_exam_answers()
-                    sampled_exam = bank_mgr.sample_exam_questions(
-                        subject=norm_sub,
-                        chapter=part_choice,
-                        category=cat_300_choice,
-                        count=take_count
-                    )
-                    if not sampled_exam.get("questions"):
-                        st.warning(f"目前【{norm_sub}】在所選條件下無足夠可用試題（可能已被下架待審或該分類尚無試題），請切換考點或透過『匯入考題 PDF』擴充題庫！")
-                    else:
-                        st.session_state["stage1_exam_data"] = sampled_exam
-                        st.success(f"已成功依【{part_choice[:10]}】與【{cat_300_choice}】抽取 {len(sampled_exam.get('questions', []))} 題，請於下方開始作答！")
-                        st.rerun()
+                    st.caption("為加速模擬命題首屏載入，題庫抽題面板採按需載入；開啟上方開關即可開始刷題。")
 
 
             with stage1_tab_upload:
@@ -891,65 +913,71 @@ def render(ctx: Dict[str, Any]) -> None:
 
 
             with stage1_tab_reports:
-                st.markdown("#### 📋 司律一試試題疑義報錯、下架與 AI 審查紀錄")
-                st.write("貫徹【先撤下保護】原則：試題一經報錯立即移出抽考題池；附具體理由者，經 AI 權威審查判定修正或釋疑後重新上架！")
+                if st.toggle("📋 載入疑義報錯審查日誌（按需載入）", value=False, key="tgl_gen_load_s1_reports"):
+                    st.markdown("#### 📋 司律一試試題疑義報錯、下架與 AI 審查紀錄")
+                    st.write("貫徹【先撤下保護】原則：試題一經報錯立即移出抽考題池；附具體理由者，經 AI 權威審查判定修正或釋疑後重新上架！")
 
 
-                bank_mgr = get_mcq_bank_manager()
-                reports = bank_mgr.reports_log
+                    bank_mgr = get_mcq_bank_manager()
+                    reports = bank_mgr.reports_log
 
 
-                if not reports:
-                    st.info("目前尚無試題疑義報錯紀錄，題庫運作良好！")
+                    if not reports:
+                        st.info("目前尚無試題疑義報錯紀錄，題庫運作良好！")
+                    else:
+                        unique_reports = {}
+                        for k, v in reports.items():
+                            rep_id = v.get("id") or k
+                            unique_reports[rep_id] = v
+
+
+                        total_rep = len(unique_reports)
+                        under_rev = sum(1 for v in unique_reports.values() if v.get("status") == "under_review")
+                        corrected = sum(1 for v in unique_reports.values() if v.get("status") == "verified_corrected")
+                        kept = sum(1 for v in unique_reports.values() if v.get("status") == "verified_original")
+
+
+                        mcol1, mcol2, mcol3, mcol4 = st.columns(4)
+                        mcol1.metric("總疑義提報數", f"{total_rep} 筆")
+                        mcol2.metric("🚨 撤下待審保護中", f"{under_rev} 題", delta="已移出抽題池")
+                        mcol3.metric("✅ 審查確認修正", f"{corrected} 題", delta="題幹解答已更新")
+                        mcol4.metric("💡 理由釋疑完畢", f"{kept} 題", delta="增補詳解重新上架")
+
+
+                        st.divider()
+                        for rid, rdata in list(unique_reports.items())[::-1]:
+                            st_val = rdata.get("status", "under_review")
+                            if st_val == "under_review":
+                                status_badge = "🚨 【先撤下待審】（不在抽題池中）"
+                            elif st_val == "verified_corrected":
+                                status_badge = "✅ 【已審查修正重新上架】"
+                            else:
+                                status_badge = "💡 【原題合法・已增補釋疑重新上架】"
+
+
+                            with st.expander(f"{status_badge} [{rdata.get('subject', '法學')}] {rdata.get('original_question', '')[:35]}..."):
+                                st.markdown(f"**原試題題幹**：\n{rdata.get('original_question')}")
+                                st.markdown(f"**考生報錯理由**：\n:orange[{rdata.get('user_reason') or '（未附理由，題庫已先執行撤下保護）'}]")
+                                st.markdown(f"**報錯時間**：`{rdata.get('reported_at', '')}`")
+                                st.info(f"**AI 審查處理結論**：\n{rdata.get('review_note') or '尚未完成 AI 裁定'}")
+                                if rdata.get("corrected_answer"):
+                                    st.success(f"**修正後正確答案**：`({rdata.get('corrected_answer')})`")
                 else:
-                    unique_reports = {}
-                    for k, v in reports.items():
-                        rep_id = v.get("id") or k
-                        unique_reports[rep_id] = v
-
-
-                    total_rep = len(unique_reports)
-                    under_rev = sum(1 for v in unique_reports.values() if v.get("status") == "under_review")
-                    corrected = sum(1 for v in unique_reports.values() if v.get("status") == "verified_corrected")
-                    kept = sum(1 for v in unique_reports.values() if v.get("status") == "verified_original")
-
-
-                    mcol1, mcol2, mcol3, mcol4 = st.columns(4)
-                    mcol1.metric("總疑義提報數", f"{total_rep} 筆")
-                    mcol2.metric("🚨 撤下待審保護中", f"{under_rev} 題", delta="已移出抽題池")
-                    mcol3.metric("✅ 審查確認修正", f"{corrected} 題", delta="題幹解答已更新")
-                    mcol4.metric("💡 理由釋疑完畢", f"{kept} 題", delta="增補詳解重新上架")
-
-
-                    st.divider()
-                    for rid, rdata in list(unique_reports.items())[::-1]:
-                        st_val = rdata.get("status", "under_review")
-                        if st_val == "under_review":
-                            status_badge = "🚨 【先撤下待審】（不在抽題池中）"
-                        elif st_val == "verified_corrected":
-                            status_badge = "✅ 【已審查修正重新上架】"
-                        else:
-                            status_badge = "💡 【原題合法・已增補釋疑重新上架】"
-
-
-                        with st.expander(f"{status_badge} [{rdata.get('subject', '法學')}] {rdata.get('original_question', '')[:35]}..."):
-                            st.markdown(f"**原試題題幹**：\n{rdata.get('original_question')}")
-                            st.markdown(f"**考生報錯理由**：\n:orange[{rdata.get('user_reason') or '（未附理由，題庫已先執行撤下保護）'}]")
-                            st.markdown(f"**報錯時間**：`{rdata.get('reported_at', '')}`")
-                            st.info(f"**AI 審查處理結論**：\n{rdata.get('review_note') or '尚未完成 AI 裁定'}")
-                            if rdata.get("corrected_answer"):
-                                st.success(f"**修正後正確答案**：`({rdata.get('corrected_answer')})`")
+                    st.caption("切換上方開關以載入疑義報錯審查日誌。")
 
 
             with stage1_tab_wrong:
-                render_wrong_mcq_notebook_panel(
-                    mode_gen_name=MODE_GEN,
-                    key_prefix="m2_wnb",
-                    get_stats_fn=get_subject_accuracy_stats,
-                    get_wrongs_fn=get_wrong_mcqs,
-                    mark_mastered_fn=mark_wrong_mcq_mastered,
-                    export_csv_fn=export_wrong_mcqs_csv,
-                )
+                if st.toggle("📌 載入錯題複習特訓與弱點分析（按需載入）", value=False, key="tgl_gen_load_s1_wrong"):
+                    render_wrong_mcq_notebook_panel(
+                        mode_gen_name=MODE_GEN,
+                        key_prefix="m2_wnb",
+                        get_stats_fn=get_subject_accuracy_stats,
+                        get_wrongs_fn=get_wrong_mcqs,
+                        mark_mastered_fn=mark_wrong_mcq_mastered,
+                        export_csv_fn=export_wrong_mcqs_csv,
+                    )
+                else:
+                    st.caption("切換上方開關以載入錯題複習特訓與弱點分析面板。")
 
             # 若 session 中有一試試題，展示作答、速查表與詳解
             if st.session_state.get("stage1_exam_data"):

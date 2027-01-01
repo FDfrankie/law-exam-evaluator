@@ -423,15 +423,18 @@ def build_track2_ocr_outputs(
     manifest_path: Optional[Path] = None,
     vision_results_path: Optional[Path] = None,
     out_dir: Optional[Path] = None,
+    merge_resource_scanned_checkpoint_path: Optional[Path] = None,
     cleanup_temp_png: bool = False,
 ) -> Dict[str, Any]:
     """
-    整合 `unocr_media_manifest.json`（96 項）與 Tier 2 原生多模態視覺結果 `vision_ocr_results.jsonl`：
-    - 依 SHA-256 自動跨目錄去重（同內容不同檔名共享真實轉錄，絕不重複辨識或假造）。
+    整合 `unocr_media_manifest.json`（96 項）與可選之 `resource_scan_checkpoint.json`（167 項純掃描 PDF）
+    以及 Tier 2 原生多模態視覺結果 `vision_ocr_results.jsonl`：
+    - 依 SHA-256 自動跨目錄去重（保留 `source_dir`: `"SamsungNotes"` vs `"資源"`）。
+    - 支援 `ocr_done`、`partial_ocr`（誠實記錄已轉錄頁數 `pages_transcribed` vs 總頁數 `pages`）與 `pending_ocr`。
     - 每筆法條引用均通過 `statute_registry` 100% Strict Groundedness 驗證。
     - 產出至 `data/llm_enrichment/track2_ocr/`：
       `ocr_results.jsonl`、`ocr_chunks.jsonl`、`updated_unocr_manifest.json`。
-    - **絕不直接改動** `statute_issue_index.db` 或 `samsung_notes_cache.json`。
+    - **絕不直接改動** `statute_issue_index.db`、`data/unocr_media_manifest.json` 或 `samsung_notes_cache.json`。
     """
     data_root = Path(DATA_DIR)
     man_p = Path(manifest_path) if manifest_path else (data_root / "unocr_media_manifest.json")
@@ -455,6 +458,36 @@ def build_track2_ocr_outputs(
             "groundedness_pct": 100.0,
         }
     items: List[Dict[str, Any]] = list(manifest.get("items") or [])
+
+    # Optionally merge 資源/ pure-scanned PDFs from resource_scan_checkpoint.json (deduped by SHA-256)
+    merged_resource_added = 0
+    merged_resource_deduped = 0
+    if merge_resource_scanned_checkpoint_path is not None:
+        ck_p = Path(merge_resource_scanned_checkpoint_path)
+        ck_obj, ck_err = _load_json_dict_safe(ck_p)
+        if ck_obj is not None:
+            known_shas: Set[str] = {str(x.get("sha256") or "").strip() for x in items if x.get("sha256")}
+            known_paths: Set[str] = {str(x.get("path") or "").strip().lower() for x in items if x.get("path")}
+            for res_it in ck_obj.get("scanned_pdf_no_text_items") or []:
+                if not isinstance(res_it, dict):
+                    continue
+                r_sha = str(res_it.get("sha256") or "").strip()
+                r_path = str(res_it.get("path") or "").strip()
+                if (r_sha and r_sha in known_shas) or (r_path and r_path.lower() in known_paths):
+                    merged_resource_deduped += 1
+                    continue
+                new_entry = dict(res_it)
+                new_entry["source_dir"] = "資源"
+                new_entry.setdefault("kind", "scanned_pdf")
+                new_entry.setdefault("ocr_status", "pending_ocr")
+                items.append(new_entry)
+                if r_sha:
+                    known_shas.add(r_sha)
+                if r_path:
+                    known_paths.add(r_path.lower())
+                merged_resource_added += 1
+        else:
+            logger.warning("Could not merge resource checkpoint %s (%s)", ck_p, ck_err)
 
     # Load Tier 2 vision results keyed by sha256 and filename (skip corrupt lines safely)
     by_sha: Dict[str, Dict[str, Any]] = {}
@@ -506,6 +539,7 @@ def build_track2_ocr_outputs(
             except OSError:
                 sha = ""
         subj = _infer_subject_fallback(fname, str(fp), str(it.get("subject") or "綜合"))
+        src_dir = str(it.get("source_dir") or ("資源" if "資源" in str(fp) else "SamsungNotes"))
 
         vis = by_sha.get(sha) if sha else None
         if vis is None:
@@ -515,20 +549,29 @@ def build_track2_ocr_outputs(
             md_txt = str(vis.get("markdown_text") or "").strip()
             backend = str(vis.get("ocr_backend") or "native_vision")
             pages_tx = int(vis.get("pages_transcribed") or (1 if kind == "image" else 1))
-            extra_refs = vis.get("statute_refs") if isinstance(vis.get("statute_refs"), list) else []
-            statute_refs = _validate_statute_refs(md_txt, fname, subj, extra_refs=extra_refs, limit=24)
+            extra_refs_raw = vis.get("statute_refs") if isinstance(vis.get("statute_refs"), list) else (
+                vis.get("statute_refs_raw") if isinstance(vis.get("statute_refs_raw"), list) else []
+            )
+            statute_refs = _validate_statute_refs(md_txt, fname, subj, extra_refs=extra_refs_raw, limit=48)
             for sr in statute_refs:
                 total_refs += 1
                 if reg.is_valid_canonical_statute(sr):
                     grounded_refs += 1
             chunks = chunk_markdown_semantically(md_txt, fname, subj, id_prefix="ocr")
             all_chunks.extend(chunks)
-            status = "ocr_done"
-            kws = list(vis.get("keywords") or [])
+            vis_status = str(vis.get("ocr_status") or "").strip()
+            if vis_status in ("ocr_done", "partial_ocr"):
+                status = vis_status
+            elif pages > 0 and pages_tx < pages:
+                status = "partial_ocr"
+            else:
+                status = "ocr_done"
+            kws = list(vis.get("keywords") or vis.get("note_tags") or [])
             dup_of = str(vis.get("filename") or "") if str(vis.get("filename") or "") != fname else ""
             rec = {
                 "filename": fname,
                 "path": str(fp),
+                "source_dir": src_dir,
                 "sha256": sha,
                 "subject": subj,
                 "kind": kind,
@@ -544,6 +587,7 @@ def build_track2_ocr_outputs(
             }
             upd = dict(it)
             upd["sha256"] = sha
+            upd["source_dir"] = src_dir
             upd["subject"] = subj
             upd["ocr_status"] = status
             upd["ocr_backend"] = backend
@@ -558,6 +602,7 @@ def build_track2_ocr_outputs(
             rec = {
                 "filename": fname,
                 "path": str(fp),
+                "source_dir": src_dir,
                 "sha256": sha,
                 "subject": subj,
                 "kind": kind,
@@ -573,6 +618,7 @@ def build_track2_ocr_outputs(
             }
             upd = dict(it)
             upd["sha256"] = sha
+            upd["source_dir"] = src_dir
             upd["subject"] = subj
             upd["ocr_status"] = status
             upd["ocr_backend"] = backend
@@ -598,8 +644,15 @@ def build_track2_ocr_outputs(
         "scanned_dirs": manifest.get("scanned_dirs") or [],
         "count": len(updated_items),
         "ocr_done_count": counts_status.get("ocr_done", 0),
+        "partial_ocr_count": counts_status.get("partial_ocr", 0),
         "pending_count": counts_status.get("pending_ocr", 0),
+        "merged_resource_added": merged_resource_added,
+        "merged_resource_deduped": merged_resource_deduped,
         "backend_breakdown": counts_backend,
+        "source_dir_breakdown": {
+            sd: sum(1 for x in updated_items if x.get("source_dir") == sd)
+            for sd in sorted({str(x.get("source_dir") or "") for x in updated_items})
+        },
         "items": updated_items,
     }
     upd_man_p = t2_dir / "updated_unocr_manifest.json"
@@ -612,8 +665,12 @@ def build_track2_ocr_outputs(
     return {
         "total_items": len(ocr_records),
         "ocr_done": counts_status.get("ocr_done", 0),
+        "partial_ocr": counts_status.get("partial_ocr", 0),
         "pending_ocr": counts_status.get("pending_ocr", 0),
+        "merged_resource_added": merged_resource_added,
+        "merged_resource_deduped": merged_resource_deduped,
         "backend_breakdown": counts_backend,
+        "source_dir_breakdown": upd_man["source_dir_breakdown"],
         "ocr_chunks_total": len(all_chunks),
         "statute_refs_total": total_refs,
         "statute_refs_grounded": grounded_refs,

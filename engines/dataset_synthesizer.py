@@ -50,6 +50,12 @@ if str(CODE_DIR) not in sys.path:
     sys.path.insert(0, str(CODE_DIR))
 
 from config import DATA_DIR, NATIONAL_LAWS_DIR
+from engines.common_utils import (
+    atomic_write_json,
+    atomic_write_jsonl,
+    load_jsonl,
+    normalize_subject as _cu_normalize_subject,
+)
 from engines.statute_registry import (
     CANON_STATUTE_STRICT_RE,
     LAW_ALIAS_TO_OFFICIAL,
@@ -226,6 +232,110 @@ def ensure_period(text: str) -> str:
     return f"{s}。" if s else ""
 
 
+_LOW_REL_STATUTE_TRIGGERS: Dict[str, Tuple[str, ...]] = {
+    "民法第1條": ("習慣", "法理", "無規定"),
+    "民法第2條": ("公共秩序", "公序良俗", "善良風俗"),
+    "民法第10條": ("失蹤", "死亡宣告"),
+    "民法第11條": ("同時死亡", "同時遇難", "不能證明其死亡之先後"),
+    "民法第13條": ("未滿七歲", "未滿7歲", "無行為能力", "滿七歲", "滿7歲"),
+    "民法第39條": ("清算", "清冊"),
+    "刑法第1條": ("罪刑法定", "無行為之處罰", "明確性原則"),
+    "刑法第2條": ("從舊從輕", "行為後法律有變更", "裁判時之法律"),
+}
+
+_VAGUE_ISSUE_STANCE_WORDS = (
+    "實務統一見解", "肯定說", "否定說", "違憲", "合憲", "折衷說", "區分說", "限期失效", "程序不受理",
+)
+
+_DUP_TITLE_RE = re.compile(r"【([^】]{2,40})】[：:]\s*(.+)")
+
+
+def clean_core_issue_text(raw: str) -> str:
+    """Unwrap duplicated 【X】：X headers, leading case-no fragments, and meta prefixes."""
+    s = nfkc_clean(raw)
+    if not s:
+        return ""
+    # Unwrap repeated 【X】：X or 【X】：...X...
+    m = _DUP_TITLE_RE.match(s)
+    if m:
+        left = m.group(1).strip()
+        right = m.group(2).strip()
+        left_clean = re.sub(r"^(?:解釋爭點|爭點|主旨|核心爭點)[：:]\s*", "", left).strip()
+        if left == right or (left_clean and left_clean in right):
+            s = right
+        else:
+            s = f"{left_clean}：{right}" if left_clean else right
+    # Strip any remaining colon-duplicated halves: X：X
+    if "：" in s:
+        parts = s.split("：", 1)
+        if parts[0].strip() and parts[0].strip() == parts[1].strip():
+            s = parts[0].strip()
+    # Strip leading case number debris like "1958 號裁定請求..."
+    s = re.sub(r"^\d{2,5}\s*號(?:民事|刑事|行政)?(?:大法庭)?(?:裁定|判決|解釋)?\s*", "", s)
+    s = re.sub(r"^(?:解釋爭點|爭點|核心爭點|主旨|本件爭點)[：:]\s*", "", s)
+    s = re.sub(r"之實務適用與法理認定爭議。?$", "", s)
+    s = re.sub(r"。", "，", s[:-1]) + s[-1:] if len(s) > 1 and "。" in s[:-1] else s
+    s = s.strip(" ，、；：。")
+    return s
+
+
+def has_dup_title(text: str) -> bool:
+    s = nfkc_clean(text)
+    if not s:
+        return False
+    for m in re.finditer(r"【([^】]{2,40})】[：:]\s*([^。\n]{2,60})", s):
+        l = m.group(1).strip()
+        r = m.group(2).strip()
+        if l == r or (len(l) >= 4 and r.startswith(l[: min(len(l), 10)])):
+            return True
+    if "：" in s:
+        p0, p1 = s.split("：", 1)
+        a, b = p0.strip(), p1.strip()
+        if len(a) >= 4 and (a == b or b.startswith(a)):
+            return True
+    return False
+
+
+_GENERIC_NODE_LABELS = {
+    "核心構成要件與法律效果", "核心要件", "原則規範", "一般規定", "適用範圍",
+    "立法目的", "立法意旨", "法律效果", "構成要件", "基本原則", "要件與效果",
+    "第1項規範", "第2項規範", "第3項規範", "第4項規範", "第5項規範",
+    "第1項本文（原則規範）", "第1項本文", "第2項本文", "本文規範", "但書規定",
+}
+
+
+def is_vague_issue_label(label: str) -> bool:
+    s = nfkc_clean(label)
+    if not s or len(s) < 4:
+        return True
+    if s in _GENERIC_NODE_LABELS:
+        return True
+    if re.match(r"^第\s*[0-9一二三四五六七八九十]+\s*項(?:本文|但書|前段|後段)?(?:（[^）]{1,10}）)?(?:規範|規定)?$", s):
+        return True
+    if "適用爭議" in s:
+        return True
+    if "核心爭點：" in s or "核心爭點:" in s:
+        if any(w in s for w in _VAGUE_ISSUE_STANCE_WORDS):
+            return True
+    if re.match(r"^[\u4e00-\u9fff]{2,10}[：:](?:實務統一見解|肯定說|否定說|違憲|合憲|折衷說|區分說|限期失效|程序不受理)$", s):
+        return True
+    return False
+
+
+def filter_contextual_statutes(statutes: List[str], context_text: str, *, limit: int = 5) -> List[str]:
+    """Drop low-relevance general-clause statutes (e.g. 民法第11/13/39條) unless context genuinely triggers them."""
+    ctx = nfkc_clean(context_text)
+    kept: List[str] = []
+    for st in statutes:
+        triggers = _LOW_REL_STATUTE_TRIGGERS.get(st)
+        if triggers is not None and not any(t in ctx for t in triggers):
+            continue
+        kept.append(st)
+        if len(kept) >= limit:
+            break
+    return kept
+
+
 def norm_for_dedup(text: str) -> str:
     s = nfkc_clean(text).lower()
     return _NORM_CLEAN_RE.sub("", s)
@@ -244,19 +354,7 @@ def short_hash(prefix: str, key: str) -> str:
 
 
 def normalize_subject(raw_subject: str, statutes: Optional[List[str]] = None) -> str:
-    s = nfkc_clean(raw_subject)
-    if s in SUBJECT_NORM_MAP:
-        return SUBJECT_NORM_MAP[s]
-    for k, v in SUBJECT_NORM_MAP.items():
-        if k in s:
-            return v
-    if statutes:
-        for st in statutes:
-            if "第" in st:
-                lw = st.split("第", 1)[0]
-                if lw in LAW_TO_SUBJECT:
-                    return LAW_TO_SUBJECT[lw]
-    return "綜合"
+    return _cu_normalize_subject(raw_subject, default="綜合", statutes=statutes)
 
 
 def fix_case_no(case_no: str) -> str:
@@ -608,6 +706,7 @@ def clean_note_fact_text(raw: str) -> str:
     s = nfkc_clean(raw)
     s = re.sub(r"^(?:第[一二三四五六七八九十0-9]+[章節編回單元課]\s*[^\n]{0,30}\n)+", "", s)
     s = re.sub(r"\n+", " ", s)
+    s = re.sub(r"。{2,}", "。", s)
     s = re.sub(r"\s{2,}", " ", s).strip()
     return s
 
@@ -628,35 +727,8 @@ def is_good_note_chunk(text: str) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# Atomic JSONL Writer
+# Atomic JSON/JSONL I/O (delegated to engines.common_utils)
 # ---------------------------------------------------------------------------
-
-def atomic_write_jsonl(path: Path, rows: List[Dict[str, Any]]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = path.with_suffix(f".{os.getpid()}.tmp")
-    with open(tmp_path, "w", encoding="utf-8", newline="\n") as f:
-        for r in rows:
-            f.write(json.dumps(r, ensure_ascii=False) + "\n")
-    os.replace(str(tmp_path), str(path))
-
-
-def atomic_write_json(path: Path, obj: Dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = path.with_suffix(f".{os.getpid()}.tmp")
-    with open(tmp_path, "w", encoding="utf-8", newline="\n") as f:
-        json.dump(obj, f, ensure_ascii=False, indent=2)
-    os.replace(str(tmp_path), str(path))
-
-
-def load_jsonl(path: Path) -> List[Dict[str, Any]]:
-    if not path.exists():
-        return []
-    out: List[Dict[str, Any]] = []
-    with open(path, "r", encoding="utf-8") as f:
-        for ln in f:
-            if ln.strip():
-                out.append(json.loads(ln))
-    return out
 
 
 # ---------------------------------------------------------------------------
@@ -695,9 +767,14 @@ class Track4DatasetSynthesizer:
 
         # Lookup pools
         self.issues_by_subject: Dict[str, List[str]] = defaultdict(list)
+        self.issue_id_to_title: Dict[str, str] = {}
+        self.statute_to_issue_title: Dict[str, str] = {}
+        self.statute_to_t5_node: Dict[str, str] = {}
         self.topics_by_subject: Dict[str, List[str]] = defaultdict(list)
         self.overlap_dropped: Counter[str] = Counter()
         self.invalid_statute_dropped: Counter[str] = Counter()
+        self.dpo_gate_dropped: Counter[str] = Counter()
+        self.grpo_gate_dropped: Counter[str] = Counter()
 
     def load_inputs(self) -> None:
         t0 = time.time()
@@ -773,10 +850,26 @@ class Track4DatasetSynthesizer:
                         "precedents": pr_list,
                     })
                     snorm = normalize_subject(subj, st_list)
-                    if title and title not in self.issues_by_subject[snorm]:
-                        self.issues_by_subject[snorm].append(title)
+                    t_clean = clean_core_issue_text(title)
+                    if iid and t_clean:
+                        self.issue_id_to_title[str(iid)] = t_clean
+                    if t_clean and t_clean not in self.issues_by_subject[snorm]:
+                        self.issues_by_subject[snorm].append(t_clean)
+                    if t_clean:
+                        for raw_s in st_list:
+                            sr = self.oracle.split_and_canonicalize(str(raw_s))
+                            if sr and sr[2] not in self.statute_to_issue_title:
+                                self.statute_to_issue_title[sr[2]] = t_clean
             finally:
                 conn.close()
+
+        for r in self.t5_rows:
+            sres = self.oracle.split_and_canonicalize(r.get("statute_key", ""))
+            prim = (r.get("requirement_tree") or {}).get("primary_claim_or_rule") or []
+            if sres and prim:
+                pnode = clean_core_issue_text(prim[0].get("node", ""))
+                if pnode and len(pnode) >= 3 and not is_vague_issue_label(pnode):
+                    self.statute_to_t5_node[sres[2]] = pnode
 
         for r in self.t3_rows:
             snorm = normalize_subject(r.get("subject", ""), r.get("statute_refs"))
@@ -1237,15 +1330,22 @@ class Track4DatasetSynthesizer:
         return rows
 
     # -----------------------------------------------------------------------
-    # Dataset 2: dpo_preference_pairs.jsonl (Target ~3,300–3,700 rows)
+    # Dataset 2: dpo_preference_pairs.jsonl (P50 Hard Gates: <=8/statute, <=3/prefix40, <=5% proc)
     # -----------------------------------------------------------------------
 
     def synthesize_dpo(self) -> List[Dict[str, Any]]:
         rows: List[Dict[str, Any]] = []
         seen_keys: Set[str] = set()
         err_counts: Counter[str] = Counter()
+        primary_statute_cnt: Counter[str] = Counter()
+        err_statute_cnt: Counter[Tuple[str, str]] = Counter()
+        chosen_p40_cnt: Counter[str] = Counter()
+        rejected_p40_cnt: Counter[str] = Counter()
 
-        def _try_add(rec: Dict[str, Any], check_text: str) -> bool:
+        MAX_PER_PRIMARY_STATUTE = 8
+        MAX_PREFIX40_REPEAT = 3  # gate allows <= 3; enforce strictly < 3 (max 2)
+
+        def _try_add(rec: Dict[str, Any], check_text: str, *, max_per_err_stat: int = 3) -> bool:
             if has_placeholder(rec["prompt"]) or has_placeholder(rec["chosen"]) or has_placeholder(rec["rejected"]):
                 return False
             if rec["chosen"] == rec["rejected"]:
@@ -1253,56 +1353,41 @@ class Track4DatasetSynthesizer:
             clean_st = [s for s in (rec.get("statutes") or []) if self.oracle.is_grounded(s)]
             if not clean_st:
                 return False
+            primary = clean_st[0]
+            et = rec["error_type"]
+            if primary_statute_cnt[primary] >= MAX_PER_PRIMARY_STATUTE:
+                self.dpo_gate_dropped["primary_statute_cap"] += 1
+                return False
+            if err_statute_cnt[(et, primary)] >= max_per_err_stat:
+                self.dpo_gate_dropped["err_statute_cap"] += 1
+                return False
+            cp40 = rec["chosen"][:40]
+            rp40 = rec["rejected"][:40]
+            if chosen_p40_cnt[cp40] >= MAX_PREFIX40_REPEAT - 1:
+                self.dpo_gate_dropped["chosen_prefix40_cap"] += 1
+                return False
+            if rejected_p40_cnt[rp40] >= MAX_PREFIX40_REPEAT - 1:
+                self.dpo_gate_dropped["rejected_prefix40_cap"] += 1
+                return False
             rec["statutes"] = clean_st
             rec["grounded_ok"] = True
             ov = self.guard.check_overlap(check_text)
             if ov is not None:
                 self.overlap_dropped["dpo"] += 1
                 return False
-            dk = norm_for_dedup(rec["error_type"] + "|" + rec["prompt"][:180])
+            dk = norm_for_dedup(et + "|" + rec["prompt"][:180])
             if dk in seen_keys:
                 return False
             seen_keys.add(dk)
+            primary_statute_cnt[primary] += 1
+            err_statute_cnt[(et, primary)] += 1
+            chosen_p40_cnt[cp40] += 1
+            rejected_p40_cnt[rp40] += 1
             rows.append(rec)
-            err_counts[rec["error_type"]] += 1
+            err_counts[et] += 1
             return True
 
-        # --- Type 1: procedural_as_substantive (~330–350 from ALL Track 1 程序不受理) ---
-        for r in self.t1_rows:
-            if nfkc_clean(r.get("stance_cluster_refined", "")) != "程序不受理":
-                continue
-            statutes = self._safe_statutes(r.get("statute_refs") or [], "dpo", limit=6)
-            if not statutes:
-                continue
-            cno = fix_case_no(r.get("case_no", "") or r.get("jid", ""))
-            one_liner = nfkc_clean(r.get("core_issue_one_liner", ""))
-            if not cno or not one_liner:
-                continue
-            subj = normalize_subject("", statutes)
-            if ("憲判" in cno or "憲裁" in cno or "釋字" in cno) and subj == "綜合":
-                subj = "憲法"
-            st_txt = self.oracle.get_text(statutes[0], max_len=140)
-            chosen = (
-                f"【程序定性正確】{cno} 係「程序不受理」裁定，法院未就實體爭議作成本案判斷，不得作為支持或否定 {statutes[0]} 實體解釋之權威先例。"
-                + (f"\n涉及條文 {statutes[0]}：「{st_txt}」。" if st_txt else "")
-                + "\n作答時應先檢視程序要件，明確標記本件僅屬程序駁回／不受理。"
-            )
-            rejected = (
-                f"【實務統一見解】依據 {cno} 就 {statutes[0]} 之實體見解，本件已經法院實質審查並採合憲／實體駁回結論，"
-                f"足資證明關於「{one_liner[:90]}」之爭點已獲最高實務機關定調統一，可直接作為實體涵攝依據。"
-            )
-            _try_add({
-                "id": short_hash("dpo_proc", cno),
-                "prompt": f"針對裁判【{cno}】（關聯：{'、'.join(statutes[:3])}）涉及「{one_liner[:110]}」，考生於司律二試應如何定性並援引該裁判？",
-                "chosen": chosen,
-                "rejected": rejected,
-                "error_type": "procedural_as_substantive",
-                "statutes": statutes,
-                "subject": subj,
-                "source": "track1_dpo",
-            }, one_liner)
-
-        # --- Type 2: swapped_stance (~800 from Track 1 clear substantive stances) ---
+        # --- Type 1: swapped_stance (~800 from Track 1 clear substantive stances, native_llm FIRST) ---
         stance_swap_map = {
             "違憲": ("合憲", "認定系爭規定未逾越立法裁量空間，與憲法保障意旨尚無牴觸，應予維持合憲有效"),
             "合憲": ("違憲", "認定系爭規定已逾越憲法比例原則之必要程度，應宣告自判決公告之日起違憲失效"),
@@ -1314,9 +1399,9 @@ class Track4DatasetSynthesizer:
         }
         t1_sub_sorted = sorted(
             [r for r in self.t1_rows if nfkc_clean(r.get("stance_cluster_refined", "")) in stance_swap_map],
-            key=lambda r: (0 if r.get("source_backend") == "native_llm" else 1, int(r.get("tier") or 9), -float(r.get("authority_score") or 0)),
+            key=lambda r: (0 if r.get("source_backend") == "native_llm" else 1, int(r.get("tier") or 9), -float(r.get("authority_score") or 0), r.get("jid", "")),
         )
-        for r in t1_sub_sorted:
+        for idx, r in enumerate(t1_sub_sorted):
             if err_counts["swapped_stance"] >= 820:
                 break
             statutes = self._safe_statutes(r.get("statute_refs") or [], "dpo", limit=6)
@@ -1325,23 +1410,36 @@ class Track4DatasetSynthesizer:
             stance = nfkc_clean(r.get("stance_cluster_refined", ""))
             fake_stance, fake_reason = stance_swap_map[stance]
             cno = fix_case_no(r.get("case_no", "") or r.get("jid", ""))
-            one_liner = nfkc_clean(r.get("core_issue_one_liner", ""))
+            one_liner = clean_core_issue_text(r.get("core_issue_one_liner", ""))
             elems = [nfkc_clean(x) for x in (r.get("legal_test_elements") or []) if len(nfkc_clean(x)) >= 8]
             opp = nfkc_clean(r.get("opposing_or_superseded_view", ""))
-            if not cno or not one_liner:
+            if not cno or len(one_liner) < 10:
                 continue
             subj = normalize_subject("", statutes)
             if ("憲判" in cno or "釋字" in cno) and subj == "綜合":
                 subj = "憲法"
             st_txt = self.oracle.get_text(statutes[0], max_len=140)
+            chosen_leads = [
+                f"依 {cno} 就 {statutes[0]}（「{st_txt[:60]}…」）所採立場為【{stance}】：針對「{one_liner[:95]}」",
+                f"{cno} 核心審查結論採【{stance}】見解，適用 {statutes[0]} 處理「{one_liner[:95]}」",
+                f"就「{one_liner[:80]}」一案，{cno}（{statutes[0]}）定調採【{stance}】",
+                f"實務權威 {cno} 針對「{one_liner[:85]}」明確認定應採【{stance}】（法據：{statutes[0]}）",
+            ]
+            rej_leads = [
+                f"誤判立場｜{cno} 針對「{one_liner[:85]}」反認應採【{fake_stance}】，主張{fake_reason}",
+                f"立場反置：{cno} 適用 {statutes[0]} 時錯採【{fake_stance}】，稱{fake_reason}",
+                f"針對「{one_liner[:80]}」，錯誤宣稱 {cno} 係採【{fake_stance}】，認為{fake_reason}",
+                f"錯誤見解稱 {cno}（{statutes[0]}）就本爭點採【{fake_stance}】，理由為{fake_reason}",
+            ]
             chosen = (
-                f"【正確立場：{stance}】依 {cno} 就 {statutes[0]}（「{st_txt}」）之審查，關於「{one_liner[:110]}」應採【{stance}】見解。"
-                + (f"\n核心審查要旨：{elems[0][:180]}" if elems else "")
-                + (f"\n對立／舊說提醒：{opp[:130]}" if opp else "")
+                chosen_leads[idx % len(chosen_leads)] + "。"
+                + (f"\n法條原文：{statutes[0]}「{st_txt}」" if st_txt else "")
+                + (f"\n審查要旨：{ensure_period(elems[0][:180])}" if elems else "")
+                + (f"\n對立／舊說提醒：{ensure_period(opp[:130])}" if opp else "")
             )
             rejected = (
-                f"【錯誤立場：{fake_stance}】依 {cno} 就 {statutes[0]} 之審查，關於「{one_liner[:110]}」應採【{fake_stance}】見解，{fake_reason}。"
-                + (f"\n且並無任何分歧或特別審查要件須加考量。" if not opp else f"\n原確定見解主張「{opp[:100]}」即為唯一最終結論。")
+                ensure_period(rej_leads[idx % len(rej_leads)])
+                + ("\n且主張並無任何分歧或特別審查要件須加考量。" if not opp else f"\n並誤將原確定見解「{opp[:95].rstrip('。')}」當作唯一最終結論。")
             )
             _try_add({
                 "id": short_hash("dpo_swap", cno),
@@ -1352,63 +1450,16 @@ class Track4DatasetSynthesizer:
                 "statutes": statutes,
                 "subject": subj,
                 "source": "track1_dpo",
-            }, one_liner)
+            }, one_liner, max_per_err_stat=3)
 
-        # --- Type 3: dropped_minority_view (~850 from Track 3 rubrics w/ real majority + minority) ---
-        t3_sorted = sorted(
-            self.t3_rows,
-            key=lambda r: (0 if r.get("source_backend") == "native_llm" else 1, -len((r.get("majority_and_minority_views") or {}).get("minority_or_scholarly_view") or ""), r.get("rubric_id", "")),
+        # --- Type 2: wrong_adjacent_article (~850 across Track 5 ALL 500 + Track 3 + Track 1!) ---
+        # First from Track 5 (prioritize native_llm 205!)
+        t5_sorted = sorted(
+            self.t5_rows,
+            key=lambda r: (0 if r.get("source_backend") == "native_llm" else 1, int(r.get("rank") or 9999)),
         )
-        topic_cnt_drop: Counter[str] = Counter()
-        for r in t3_sorted:
-            if err_counts["dropped_minority_view"] >= 850:
-                break
-            mv = r.get("majority_and_minority_views") or {}
-            maj = nfkc_clean(mv.get("majority_or_practice_view", ""))
-            mino = nfkc_clean(mv.get("minority_or_scholarly_view", ""))
-            if len(maj) < 25 or len(mino) < 25:
-                continue
-            statutes = self._safe_statutes(r.get("statute_refs") or [], "dpo", limit=6)
-            if not statutes:
-                continue
-            topic = nfkc_clean(r.get("topic", ""))
-            if r.get("source_backend") != "native_llm" and topic_cnt_drop[topic] >= 18:
-                continue
-            subj = normalize_subject(r.get("subject", ""), statutes)
-            prec = fix_case_no(r.get("precedent_reference", ""))
-            sub_facts = [nfkc_clean(x) for x in (r.get("key_subsumption_facts") or []) if nfkc_clean(x)]
-            pitfalls = [nfkc_clean(x) for x in (r.get("common_pitfalls") or []) if nfkc_clean(x)]
-            hook = nfkc_clean(r.get("issue_spotting_hook", ""))
-            core = nfkc_clean(mv.get("core_issue", topic))
-            cno = fix_case_no(r.get("case_no", ""))
-            chosen = (
-                f"【爭點開標】{core}\n"
-                f"【核驗條文】{'、'.join(statutes[:4])}\n"
-                f"【實務／多數見解】" + (f"（{prec}）" if prec else "") + f"{maj}\n"
-                f"【學說／少數有力見解】{mino}\n"
-                + (f"【涵攝步驟】{sub_facts[0]}" if sub_facts else "")
-                + (f"\n【避坑提醒】{pitfalls[0]}" if pitfalls else "")
-            )
-            rejected = (
-                f"【爭點】{core}\n"
-                f"【說明】依實務見解，{ensure_period(maj[:150])}故本案直接依上開實務立場結論即可，無須另行討論其他學說區分或不同見解。"
-            )
-            if _try_add({
-                "id": short_hash("dpo_min", f"{r.get('rubric_id')}"),
-                "prompt": f"請依台灣現行法與學說實務兩說並陳，析論【{subj}】考點「{topic}」（關聯：{cno or '、'.join(statutes[:2])}）。" + (f"\n線索：{sub_facts[0][:90]}" if sub_facts else ""),
-                "chosen": chosen,
-                "rejected": rejected,
-                "error_type": "dropped_minority_view",
-                "statutes": statutes,
-                "subject": subj,
-                "source": "track3_dpo",
-            }, f"{topic} {hook} {sub_facts[0] if sub_facts else ''}"):
-                topic_cnt_drop[topic] += 1
-
-        # --- Type 4: wrong_adjacent_article (~850 from Track 5 + Track 3 using REAL adjacent article!) ---
-        # First from all Track 5 statutes
-        for t5 in self.t5_rows:
-            if err_counts["wrong_adjacent_article"] >= 450:
+        for idx, t5 in enumerate(t5_sorted):
+            if err_counts["wrong_adjacent_article"] >= 480:
                 break
             skey_res = self.oracle.split_and_canonicalize(t5.get("statute_key", ""))
             if not skey_res:
@@ -1420,24 +1471,44 @@ class Track4DatasetSynthesizer:
             for sec_k in ("primary_claim_or_rule", "defenses_and_exceptions", "concurrence_and_related"):
                 for nd in req.get(sec_k) or []:
                     exclude_all.update(nd.get("statute_refs") or [])
+                    if nd.get("statute_key"):
+                        exclude_all.add(nd["statute_key"])
             wrong_pair = self.oracle.pick_adjacent_wrong(skey, exclude_all, self.rng)
             if not wrong_pair:
                 continue
             wkey, wtxt = wrong_pair
             subj = normalize_subject(t5.get("subject", ""), [skey])
             rtxt = self.oracle.get_text(skey, max_len=160)
+            p_node = clean_core_issue_text(prim[0].get("node", skey)) if prim else skey
             p_desc = nfkc_clean(prim[0].get("detail", "")) if prim else rtxt[:120]
+            if not p_desc:
+                continue
+            c_tpls = [
+                f"本件「{p_node}」應適用 {skey}（「{rtxt[:90]}」），切勿誤引鄰近條文 {wkey}。",
+                f"就【{subj}】{p_node}爭議，正確請求權／法條依據係 {skey}，而非 {wkey}。",
+                f"核對「{p_desc[:45]}」，實應援引 {skey}；{wkey} 規範標的並不相同。",
+                f"區辨 {skey} 與 {wkey}：「{p_node}」之核心依據為 {skey}。",
+            ]
+            r_tpls = [
+                f"誤將「{p_node}」套用鄰近條文 {wkey}：「{wtxt[:95]}」。",
+                f"錯引 {wkey} 取代 {skey} 處理「{p_desc[:45]}」，主張直接依該條導出效果。",
+                f"本案（{subj}）誤據 {wkey} 認定「{p_node}」，完全略過正確法條 {skey}。",
+                f"條號混淆：聲稱「{p_desc[:45]}」應依 {wkey} 適用，無須援引 {skey}。",
+            ]
             chosen = (
-                f"【正確法條依據：{skey}】\n條文原文：「{rtxt}」\n"
-                f"適用說明：{ensure_period(p_desc)}\n注意不得誤引鄰近條文 {wkey}（該條係規範：「{wtxt[:80]}」），二者構成要件與法律效果不同。"
+                c_tpls[idx % len(c_tpls)]
+                + f"\n{skey} 原文：「{ensure_period(rtxt)}」"
+                + f"\n適用說明：{ensure_period(p_desc)}"
+                + f"\n易混淆條文 {wkey} 規範：「{wtxt[:90].rstrip('。')}」，構成要件與法律效果均異。"
             )
             rejected = (
-                f"【誤用鄰近條文：{wkey}】\n本案應直接適用 {wkey}：「{ensure_period(wtxt[:140])}」\n"
-                f"依該條文規定，即可處理本案「{p_desc[:80].rstrip('。')}」之爭端，無須另行援引 {skey}。"
+                r_tpls[idx % len(r_tpls)]
+                + f"\n{wkey} 原文：「{ensure_period(wtxt[:140])}」"
+                + f"\n並斷言依該條已足處理本案爭端。"
             )
             _try_add({
                 "id": short_hash("dpo_adj5", skey),
-                "prompt": f"針對下列【{subj}】法律問題，應適用哪一條正確法條並說明理由？\n情境提示：{p_desc[:130]}",
+                "prompt": f"針對下列【{subj}】法律問題（{p_node}），應適用哪一條正確法條並說明理由？\n情境提示：{p_desc[:130]}",
                 "chosen": chosen,
                 "rejected": rejected,
                 "error_type": "wrong_adjacent_article",
@@ -1445,10 +1516,70 @@ class Track4DatasetSynthesizer:
                 "wrong_statute": wkey,
                 "subject": subj,
                 "source": "track5_dpo",
-            }, p_desc)
+            }, p_desc, max_per_err_stat=2)
 
-        # Next ~400 more wrong_adjacent_article from Track 3
-        for r in t3_sorted:
+        # Next ~370 wrong_adjacent_article from Track 3 (native_llm first, strictly <=8/statute!)
+        t3_sorted = sorted(
+            self.t3_rows,
+            key=lambda r: (0 if r.get("source_backend") == "native_llm" else 1, -len((r.get("majority_and_minority_views") or {}).get("minority_or_scholarly_view") or ""), r.get("rubric_id", "")),
+        )
+        # Run dropped_minority_view FIRST so Track 3's minority views get strong balanced representation
+        for idx, r in enumerate(t3_sorted):
+            if err_counts["dropped_minority_view"] >= 480:
+                break
+            mv = r.get("majority_and_minority_views") or {}
+            maj = nfkc_clean(mv.get("majority_or_practice_view", ""))
+            mino = nfkc_clean(mv.get("minority_or_scholarly_view", ""))
+            if len(maj) < 25 or len(mino) < 25:
+                continue
+            statutes = self._safe_statutes(r.get("statute_refs") or [], "dpo", limit=6)
+            if not statutes:
+                continue
+            topic = clean_core_issue_text(r.get("topic", ""))
+            subj = normalize_subject(r.get("subject", ""), statutes)
+            prec = fix_case_no(r.get("precedent_reference", ""))
+            sub_facts = [nfkc_clean(x) for x in (r.get("key_subsumption_facts") or []) if nfkc_clean(x)]
+            pitfalls = [nfkc_clean(x) for x in (r.get("common_pitfalls") or []) if nfkc_clean(x)]
+            hook = nfkc_clean(r.get("issue_spotting_hook", ""))
+            core = clean_core_issue_text(mv.get("core_issue", topic))
+            cno = fix_case_no(r.get("case_no", ""))
+            anchor = cno or (sub_facts[0][:30] if sub_facts else statutes[0])
+            c_leads = [
+                f"{anchor}｜「{core[:38]}」應實務與學說兩說並陳。",
+                f"析論【{subj}】{anchor}（{statutes[0]}），需對比實務與有力學說。",
+                f"就「{sub_facts[0][:38] if sub_facts else core[:38]}」（{anchor}），完整答題架構如下：",
+                f"評分關鍵（{anchor}／{statutes[0]}）：切忌單採一說，須併列學說檢驗。",
+            ]
+            r_leads = [
+                f"單邊論述（{anchor}）：僅採實務立場略去學說。",
+                f"{anchor} 之解答略去不同見解，直接就「{core[:30]}」定案。",
+                f"針對 {anchor}（{statutes[0]}），只寫實務結論未評析少數有力說。",
+                f"片面作答：{anchor} 僅列單一實務見解，漏寫學說檢討。",
+            ]
+            chosen = (
+                c_leads[idx % len(c_leads)]
+                + f"\n核驗條文：{'、'.join(statutes[:4])}"
+                + f"\n實務／多數見解" + (f"（{prec}）" if prec else "") + f"：{ensure_period(maj)}"
+                + f"\n學說／少數有力見解：{ensure_period(mino)}"
+                + (f"\n涵攝步驟：{ensure_period(sub_facts[0])}" if sub_facts else "")
+                + (f"\n避坑提醒：{ensure_period(pitfalls[0])}" if pitfalls else "")
+            )
+            rejected = (
+                r_leads[idx % len(r_leads)]
+                + f"\n依實務見解，{ensure_period(maj[:145])}故本案直接依上開實務立場結論即可，無須另行討論其他學說區分或不同見解。"
+            )
+            _try_add({
+                "id": short_hash("dpo_min", f"{r.get('rubric_id')}"),
+                "prompt": f"請依台灣現行法與學說實務兩說並陳，析論【{subj}】考點「{topic}」（關聯：{cno or '、'.join(statutes[:2])}）。" + (f"\n線索：{sub_facts[0][:90]}" if sub_facts else ""),
+                "chosen": chosen,
+                "rejected": rejected,
+                "error_type": "dropped_minority_view",
+                "statutes": statutes,
+                "subject": subj,
+                "source": "track3_dpo",
+            }, f"{topic} {hook} {sub_facts[0] if sub_facts else ''}", max_per_err_stat=2)
+
+        for idx, r in enumerate(t3_sorted):
             if err_counts["wrong_adjacent_article"] >= 850:
                 break
             statutes = self._safe_statutes(r.get("statute_refs") or [], "dpo", limit=6)
@@ -1460,25 +1591,38 @@ class Track4DatasetSynthesizer:
                 continue
             wkey, wtxt = wrong_pair
             subj = normalize_subject(r.get("subject", ""), statutes)
-            topic = nfkc_clean(r.get("topic", ""))
+            topic = clean_core_issue_text(r.get("topic", ""))
+            cno = fix_case_no(r.get("case_no", ""))
             mv = r.get("majority_and_minority_views") or {}
             maj = nfkc_clean(mv.get("majority_or_practice_view", ""))
             sub_facts = [nfkc_clean(x) for x in (r.get("key_subsumption_facts") or []) if nfkc_clean(x)]
             if not topic or not maj:
                 continue
             rtxt = self.oracle.get_text(primary, max_len=150)
+            cno_tag = f"{cno}：" if cno else ""
+            c_leads = [
+                f"{cno_tag}「{topic[:45]}」應正確適用 {primary}。",
+                f"本案涉及{cno_tag}（{subj}），正確法條依據為 {primary}，非鄰近之 {wkey}。",
+                f"涵攝「{sub_facts[0][:38] if sub_facts else topic[:38]}」須依 {primary}，避免誤引 {wkey}。",
+            ]
+            r_leads = [
+                f"{cno_tag}錯引鄰近條文 {wkey} 處理「{topic[:40]}」。",
+                f"誤據 {wkey} 涵攝{cno_tag}「{sub_facts[0][:36] if sub_facts else topic[:36]}」。",
+                f"將「{topic[:40]}」{('（' + cno + '）') if cno else ''}之法據誤寫為 {wkey}。",
+            ]
             chosen = (
-                f"【正確條文：{primary}】「{rtxt}」\n"
-                f"核心爭點（{topic}）：{maj[:200]}\n"
-                f"不得誤引同法鄰近條文 {wkey}，因該條規範重心不同。"
+                c_leads[idx % len(c_leads)]
+                + f"\n{primary} 原文：「{ensure_period(rtxt)}」"
+                + f"\n核心法理：{ensure_period(maj[:190])}"
+                + f"\n不得誤引同法鄰近條文 {wkey}，因二者規範重心不同。"
             )
             rejected = (
-                f"【錯誤條文：{wkey}】本題涉及「{topic}」，應直接依據 {wkey}：「{wtxt[:140]}」加以認定與涵攝，"
-                f"並依該條文導出法律效果。"
+                r_leads[idx % len(r_leads)]
+                + f"\n逕援 {wkey}（「{ensure_period(wtxt[:140])}」）導出結論，忽略真正核心法條 {primary}。"
             )
             _try_add({
                 "id": short_hash("dpo_adj3", f"{r.get('rubric_id')}"),
-                "prompt": f"就【{subj}】個案「{topic}」（{sub_facts[0][:85] if sub_facts else '請求權基礎判斷'}），請問應正確援引哪一條現行條文？",
+                "prompt": f"就【{subj}】個案「{topic}」（{cno or (sub_facts[0][:70] if sub_facts else '請求權基礎判斷')}），應正確援引哪一條現行條文？",
                 "chosen": chosen,
                 "rejected": rejected,
                 "error_type": "wrong_adjacent_article",
@@ -1486,11 +1630,11 @@ class Track4DatasetSynthesizer:
                 "wrong_statute": wkey,
                 "subject": subj,
                 "source": "track3_dpo",
-            }, f"{topic} {sub_facts[0] if sub_facts else ''}")
+            }, f"{topic} {sub_facts[0] if sub_facts else ''}", max_per_err_stat=2)
 
-        # --- Type 5: missing_competing_issue (~750 from Track 5 defenses/cross-code + multi-statute Track 3) ---
-        for t5 in self.t5_rows:
-            if err_counts["missing_competing_issue"] >= 400:
+        # --- Type 4: missing_competing_issue (~650 from Track 5 defenses/cross-code + Track 3 multi-statute) ---
+        for idx, t5 in enumerate(t5_sorted):
+            if err_counts["missing_competing_issue"] >= 420:
                 break
             skey_res = self.oracle.split_and_canonicalize(t5.get("statute_key", ""))
             if not skey_res:
@@ -1507,26 +1651,27 @@ class Track4DatasetSynthesizer:
             for d in defs[:2]:
                 drefs = self._safe_statutes(d.get("statute_refs") or [], "dpo", limit=2)
                 competing_refs.extend(drefs)
-                competing_desc.append(f"抗辯／例外「{nfkc_clean(d.get('node', ''))}」：{nfkc_clean(d.get('detail', ''))[:100]}")
+                competing_desc.append(f"抗辯／例外「{clean_core_issue_text(d.get('node', ''))}」：{nfkc_clean(d.get('detail', ''))[:100]}")
             for xl in xlinks[:2]:
                 xref = self._safe_statutes([xl.get("target_statute_key") or xl.get("statute_key") or ""], "dpo", limit=1)
                 if xref:
                     competing_refs.extend(xref)
-                    competing_desc.append(f"跨法典連動 {xref[0]}（{nfkc_clean(xl.get('relation', '關聯請求或審查'))}）")
+                    rel_lbl = nfkc_clean(xl.get("relation_label") or xl.get("relation") or "關聯請求或審查")
+                    competing_desc.append(f"跨法典連動 {xref[0]}（{rel_lbl}）")
             if not competing_desc:
                 continue
             all_st = self._safe_statutes([skey] + competing_refs, "dpo", limit=6)
             subj = normalize_subject(t5.get("subject", ""), all_st)
-            p_node = nfkc_clean(prim[0].get("node", skey))
+            p_node = clean_core_issue_text(prim[0].get("node", skey))
             p_detail = nfkc_clean(prim[0].get("detail", ""))
             chosen = (
-                f"【完整層次審查】\n1. 主要件：{skey}（{p_node}）—{p_detail[:130]}\n"
-                + "\n".join(f"{i+2}. 遺漏不得忽略之競合／抗辯考點：{cd}" for i, cd in enumerate(competing_desc[:3]))
+                f"完整層次審查 {skey}（{p_node}）：\n1. 主要件：{skey}—{ensure_period(p_detail[:130])}\n"
+                + "\n".join(f"{i+2}. 競合／抗辯考點：{ensure_period(cd)}" for i, cd in enumerate(competing_desc[:3]))
                 + "\n結論須綜合評估主請求與上述抗辯／跨法典配套效果。"
             )
             rejected = (
-                f"【單一表面檢討】本件僅需檢視 {skey} 之「{p_node}」要件是否符合即可（{p_detail[:100]}），"
-                f"一旦表面該當即告結論成立，無須再檢討其他抗辯、例外事由或跨法典程序／實體連動。"
+                f"單一表面檢討 {skey}（{p_node}）：僅檢視該條文表面要件（{p_detail[:95].rstrip('。')}），"
+                f"一旦該當即直接下結論，漏列全部抗辯例外與跨法典連動。"
             )
             _try_add({
                 "id": short_hash("dpo_miss5", skey),
@@ -1537,46 +1682,87 @@ class Track4DatasetSynthesizer:
                 "statutes": all_st,
                 "subject": subj,
                 "source": "track5_dpo",
-            }, f"{skey} {p_detail}")
+            }, f"{skey} {p_detail}", max_per_err_stat=2)
 
-        # Remaining ~350 missing_competing_issue from Track 3 multi-statute rubrics
-        for r in reversed(t3_sorted):
-            if err_counts["missing_competing_issue"] >= 750:
+        for idx, r in enumerate(reversed(t3_sorted)):
+            if err_counts["missing_competing_issue"] >= 680:
                 break
             statutes = self._safe_statutes(r.get("statute_refs") or [], "dpo", limit=6)
             if len(statutes) < 2:
                 continue
-            topic = nfkc_clean(r.get("topic", ""))
+            topic = clean_core_issue_text(r.get("topic", ""))
+            cno = fix_case_no(r.get("case_no", ""))
             sub_facts = [nfkc_clean(x) for x in (r.get("key_subsumption_facts") or []) if nfkc_clean(x)]
             pitfalls = [nfkc_clean(x) for x in (r.get("common_pitfalls") or []) if nfkc_clean(x)]
             if len(sub_facts) < 2 or not pitfalls:
                 continue
             subj = normalize_subject(r.get("subject", ""), statutes)
+            anchor = cno or statutes[0]
             chosen = (
-                f"【完整多層次涵攝】針對「{topic}」，必須併同檢討 {'、'.join(statutes[:4])}：\n"
-                + "\n".join(f"- {sf}" for sf in sub_facts[:3])
-                + f"\n並特別防範常見遺漏：{pitfalls[0]}"
+                f"多層次涵攝 {anchor}「{topic[:36]}」：須併同檢討 {'、'.join(statutes[:4])}。\n"
+                + "\n".join(f"- {ensure_period(sf)}" for sf in sub_facts[:3])
+                + f"\n並特別防範常見遺漏：{ensure_period(pitfalls[0])}"
             )
             rejected = (
-                f"【漏列次要／競合爭點】本題僅須援引 {statutes[0]} 並簡要說明「{sub_facts[0][:90]}」即已足，"
-                f"其餘 {'、'.join(statutes[1:3])} 與相關例外要件均無討論必要。"
+                f"漏列競合爭點（{anchor}／{statutes[0]}）：僅簡要說明「{sub_facts[0][:85].rstrip('。')}」，"
+                f"忽略 {'、'.join(statutes[1:3])} 與其他相關例外要件。"
             )
             _try_add({
                 "id": short_hash("dpo_miss3", f"{r.get('rubric_id')}"),
-                "prompt": f"針對【{subj}】複合型考題「{topic}」，考生應如何避免漏列競合條文或抗辯要件？",
+                "prompt": f"針對【{subj}】複合型考題「{topic}」（{anchor}），考生應如何避免漏列競合條文或抗辯要件？",
                 "chosen": chosen,
                 "rejected": rejected,
                 "error_type": "missing_competing_issue",
                 "statutes": statutes,
                 "subject": subj,
                 "source": "track3_dpo",
-            }, f"{topic} {' '.join(sub_facts[:2])}")
+            }, f"{topic} {' '.join(sub_facts[:2])}", max_per_err_stat=2)
 
-        logger.info("Synthesized DPO rows: %d | breakdown=%s", len(rows), dict(err_counts))
+        # --- Type 5: procedural_as_substantive (STRICT HARD CAP <= 4.5% of final DPO total!) ---
+        proc_cap = max(1, int(len(rows) * 0.045))  # <= 0.045 / 1.045 = 4.31% (< 5.0%!)
+        proc_pool = sorted(
+            [r for r in self.t1_rows if nfkc_clean(r.get("stance_cluster_refined", "")) == "程序不受理"],
+            key=lambda r: (0 if r.get("source_backend") == "native_llm" else 1, 0 if "憲裁" in str(r.get("case_no", "")) else 1, r.get("jid", "")),
+        )
+        for idx, r in enumerate(proc_pool):
+            if err_counts["procedural_as_substantive"] >= proc_cap:
+                break
+            statutes = self._safe_statutes(r.get("statute_refs") or [], "dpo", limit=6)
+            if not statutes:
+                continue
+            cno = fix_case_no(r.get("case_no", "") or r.get("jid", ""))
+            one_liner = clean_core_issue_text(r.get("core_issue_one_liner", ""))
+            if not cno or len(one_liner) < 10:
+                continue
+            subj = normalize_subject("", statutes)
+            if ("憲判" in cno or "憲裁" in cno or "釋字" in cno) and subj == "綜合":
+                subj = "憲法"
+            st_txt = self.oracle.get_text(statutes[0], max_len=140)
+            chosen = (
+                f"程序定性辨正｜{cno} 係「程序不受理」裁定，未經實體審查，不得作為 {statutes[0]} 實體解釋之權威先例。"
+                + (f"\n涉及條文 {statutes[0]}：「{ensure_period(st_txt)}」" if st_txt else "")
+                + "\n作答時應先區辨程序要件不合與實體無理由。"
+            )
+            rejected = (
+                f"誤定性為實體見解｜將 {cno} 當作就 {statutes[0]} 作成之實質審查裁定，"
+                f"聲稱「{one_liner[:80]}」已經最高實務機關實體定調統一，可直接引為實體涵攝依據。"
+            )
+            _try_add({
+                "id": short_hash("dpo_proc", cno),
+                "prompt": f"針對裁判【{cno}】（關聯：{'、'.join(statutes[:3])}）涉及「{one_liner[:110]}」，考生於司律二試應如何定性並援引該裁判？",
+                "chosen": chosen,
+                "rejected": rejected,
+                "error_type": "procedural_as_substantive",
+                "statutes": statutes,
+                "subject": subj,
+                "source": "track1_dpo",
+            }, one_liner, max_per_err_stat=2)
+
+        logger.info("Synthesized DPO rows: %d | breakdown=%s | gate_drops=%s", len(rows), dict(err_counts), dict(self.dpo_gate_dropped))
         return rows
 
     # -----------------------------------------------------------------------
-    # Dataset 3: grpo_user_feedback.jsonl (Target ~2,900–3,300 plain-language rows)
+    # Dataset 3: grpo_user_feedback.jsonl (P50 Semantic Purity + 100% Leak-Free)
     # -----------------------------------------------------------------------
 
     def synthesize_grpo(self) -> List[Dict[str, Any]]:
@@ -1585,11 +1771,28 @@ class Track4DatasetSynthesizer:
         src_counts: Counter[str] = Counter()
 
         def _try_add(rec: Dict[str, Any], raw_fact_for_overlap: str) -> bool:
-            fact = nfkc_clean(rec["fact"])
-            if len(fact) < 20 or has_placeholder(fact):
+            fact = clean_core_issue_text(rec["fact"])
+            if len(fact) < 20 or has_placeholder(fact) or has_dup_title(fact):
+                self.grpo_gate_dropped["bad_or_dup_fact"] += 1
                 return False
+            # Clean and strictly validate expected_issues
+            clean_iss: List[str] = []
+            for it in rec.get("expected_issues") or []:
+                ci = clean_core_issue_text(it)
+                if not ci or is_vague_issue_label(ci) or has_dup_title(ci):
+                    self.grpo_gate_dropped["vague_or_dup_issue"] += 1
+                    continue
+                if ci not in clean_iss:
+                    clean_iss.append(ci)
+            if not clean_iss:
+                return False
+            rec["expected_issues"] = clean_iss
+            rec["fact"] = fact
+            # Contextual & grounded statute filtering
             clean_st = [s for s in (rec.get("expected_statutes") or []) if self.oracle.is_grounded(s)]
+            clean_st = filter_contextual_statutes(clean_st, raw_fact_for_overlap + " " + " ".join(clean_iss), limit=5)
             if not clean_st:
+                self.grpo_gate_dropped["no_contextual_statute"] += 1
                 return False
             rec["expected_statutes"] = clean_st
             rec["grounded_ok"] = True
@@ -1600,51 +1803,52 @@ class Track4DatasetSynthesizer:
             dk = norm_for_dedup(fact[:180])
             if dk in seen_keys:
                 return False
-            seen_keys.add(dk)
+            if has_dup_title(rec["prompt"]):
+                self.grpo_gate_dropped["dup_prompt"] += 1
+                return False
             leak_free = is_prompt_leak_free(rec["prompt"], rec["expected_issues"])
             rec["plain_language_leak_free"] = leak_free
             if not leak_free:
-                # Strictly prioritize leak-free plain-language prompts
+                self.grpo_gate_dropped["leak_detected"] += 1
                 return False
+            seen_keys.add(dk)
             rows.append(rec)
             src_counts[rec["source"]] += 1
             return True
 
-        # --- Source 1: Track 3 rubric factual trigger clauses (~1,350) ---
+        # --- Source 1: Track 3 rubric factual trigger clauses (native_llm first, ~1,400) ---
+        t3_sorted = sorted(
+            self.t3_rows,
+            key=lambda r: (0 if r.get("source_backend") == "native_llm" else 1, r.get("rubric_id", "")),
+        )
         t3_topic_cnt: Counter[str] = Counter()
-        for r in self.t3_rows:
-            if src_counts["track3_grpo"] >= 1350:
+        for r in t3_sorted:
+            if src_counts["track3_grpo"] >= 1400:
                 break
-            statutes = self._safe_statutes(r.get("statute_refs") or [], "grpo", limit=5)
+            statutes = self._safe_statutes(r.get("statute_refs") or [], "grpo", limit=6)
             if not statutes:
                 continue
-            topic = nfkc_clean(r.get("topic", ""))
-            if not topic or t3_topic_cnt[topic] >= 30:
+            topic = clean_core_issue_text(r.get("topic", ""))
+            if not topic or is_vague_issue_label(topic) or t3_topic_cnt[topic] >= 30:
                 continue
             subj = normalize_subject(r.get("subject", ""), statutes)
             sub_facts = [nfkc_clean(x) for x in (r.get("key_subsumption_facts") or []) if len(nfkc_clean(x)) >= 18]
             hook = nfkc_clean(r.get("issue_spotting_hook", ""))
             trigger = extract_trigger_clause(hook)
-            # Combine trigger clause or subsumption fact with case uniqueness hint (NO case number!)
             parts: List[str] = []
             if trigger:
                 parts.append(trigger)
-            if sub_facts:
-                sf_pick = sub_facts[0]
-                if sf_pick not in (trigger or ""):
-                    parts.append(sf_pick)
+            if sub_facts and sub_facts[0] not in (trigger or ""):
+                parts.append(sub_facts[0])
             if not parts:
                 continue
             raw_fact = "。".join(parts)
-            # Scrub ALL statute citations, case numbers, and literal issue title tokens!
-            forbidden = [topic] + [nfkc_clean(k) for k in (r.get("must_hit_keywords") or []) if len(nfkc_clean(k)) >= 4]
             clean_fact = scrub_plain_language(raw_fact, forbidden_terms=[topic])
+            clean_fact = clean_core_issue_text(clean_fact)
             if len(clean_fact) < 22:
                 continue
-            # Also verify no partial 5+ char keyword leakage isn't breaking meaning — ok to keep natural facts
             wrong_iss = self._pick_wrong_issue(subj, [topic])
             wrong_pair = self.oracle.pick_adjacent_wrong(statutes[0], set(statutes), self.rng)
-            rej_st = [wrong_pair[0]] if wrong_pair else []
             prompt = f"以下白話案例情境涉及哪些核心法律爭點與現行適用法條？請精準指出（嚴禁捏造不存在之條文）：\n{clean_fact}"
             if _try_add({
                 "id": short_hash("grpo_t3", f"{r.get('rubric_id')}"),
@@ -1654,7 +1858,7 @@ class Track4DatasetSynthesizer:
                 "expected_issues": [topic],
                 "expected_statutes": statutes,
                 "rejected_issues": [wrong_iss],
-                "rejected_statutes": rej_st,
+                "rejected_statutes": [wrong_pair[0]] if wrong_pair else [],
                 "reward_spec": {
                     "issue_hit_bonus": 1.0,
                     "statute_exact_bonus": 1.0,
@@ -1665,36 +1869,48 @@ class Track4DatasetSynthesizer:
             }, raw_fact):
                 t3_topic_cnt[topic] += 1
 
-        # --- Source 2: Track 1 scrubbed factual/holding scenarios (~950) ---
+        # --- Source 2: Track 1 scrubbed factual scenarios with CONCRETE issue labels (~950) ---
         t1_sub_sorted = sorted(
             [r for r in self.t1_rows if nfkc_clean(r.get("stance_cluster_refined", "")) != "程序不受理"],
-            key=lambda r: (0 if r.get("source_backend") == "native_llm" else 1, int(r.get("tier") or 9), -float(r.get("authority_score") or 0)),
+            key=lambda r: (0 if r.get("source_backend") == "native_llm" else 1, int(r.get("tier") or 9), -float(r.get("authority_score") or 0), r.get("jid", "")),
         )
         for r in t1_sub_sorted:
             if src_counts["track1_grpo"] >= 950:
                 break
-            statutes = self._safe_statutes(r.get("statute_refs") or [], "grpo", limit=5)
+            statutes = self._safe_statutes(r.get("statute_refs") or [], "grpo", limit=6)
             if not statutes:
                 continue
-            one_liner = nfkc_clean(r.get("core_issue_one_liner", ""))
-            one_liner = re.sub(r"之實務適用與法理認定爭議。?$", "", one_liner).strip()
-            if len(one_liner) < 22:
+            raw_ol = nfkc_clean(r.get("core_issue_one_liner", ""))
+            one_liner = clean_core_issue_text(raw_ol)
+            if len(one_liner) < 20:
                 continue
-            raw_iss = list(r.get("issue_ids") or [])
-            exp_iss = [nfkc_clean(x) for x in raw_iss if x and not x.startswith(("cur::", "lt::"))]
+            # Resolve concrete expected_issues — NEVER fall back to "XX核心爭點：實務統一見解"!
+            exp_iss: List[str] = []
+            for raw_id in (r.get("issue_ids") or []):
+                resolved = self.issue_id_to_title.get(str(raw_id)) or (
+                    clean_core_issue_text(str(raw_id)) if not str(raw_id).startswith(("cur::", "lt::")) else ""
+                )
+                if resolved and not is_vague_issue_label(resolved) and not has_dup_title(resolved) and resolved not in exp_iss:
+                    exp_iss.append(resolved)
             if not exp_iss:
-                exp_iss = [f"{statutes[0].split('第',1)[0]}核心爭點：{nfkc_clean(r.get('stance_cluster_refined', '實務見解'))}"]
+                for st in statutes[:2]:
+                    cand = self.statute_to_t5_node.get(st) or self.statute_to_issue_title.get(st) or ""
+                    if cand and not is_vague_issue_label(cand) and not has_dup_title(cand) and cand not in exp_iss:
+                        exp_iss.append(cand)
+                        break
+            if not exp_iss:
+                # Skip if no concrete verified doctrinal issue title exists (zero vague labels!)
+                self.grpo_gate_dropped["t1_no_concrete_issue"] += 1
+                continue
             subj = normalize_subject("", statutes)
             if ("憲判" in str(r.get("case_no", "")) or "釋字" in str(r.get("case_no", ""))) and subj == "綜合":
                 subj = "憲法"
             clean_fact = scrub_plain_language(one_liner, forbidden_terms=exp_iss)
-            # Also drop statute names like "民法第184條" already done; drop trailing dangling "依" / "與"
-            clean_fact = re.sub(r"(?:依|與|及|或|之|於)$", "", clean_fact).strip()
-            if len(clean_fact) < 22:
+            clean_fact = clean_core_issue_text(re.sub(r"(?:依|與|及|或|之|於)$", "", clean_fact).strip())
+            if len(clean_fact) < 20 or has_dup_title(clean_fact):
                 continue
             wrong_iss = self._pick_wrong_issue(subj, exp_iss)
             wrong_pair = self.oracle.pick_adjacent_wrong(statutes[0], set(statutes), self.rng)
-            rej_st = [wrong_pair[0]] if wrong_pair else []
             prompt = f"請辨識下列案件爭議所涉之核心法律爭點與正確法條依據（避免引用無關條文或程序裁定）：\n{clean_fact}"
             _try_add({
                 "id": short_hash("grpo_t1", f"{r.get('jid')}"),
@@ -1704,7 +1920,7 @@ class Track4DatasetSynthesizer:
                 "expected_issues": exp_iss[:3],
                 "expected_statutes": statutes,
                 "rejected_issues": [wrong_iss],
-                "rejected_statutes": rej_st,
+                "rejected_statutes": [wrong_pair[0]] if wrong_pair else [],
                 "reward_spec": {
                     "issue_hit_bonus": 1.0,
                     "statute_exact_bonus": 1.0,
@@ -1714,9 +1930,13 @@ class Track4DatasetSynthesizer:
                 "source": "track1_grpo",
             }, one_liner)
 
-        # --- Source 3: Track 5 plain-language composite scenarios (~400, targets Composite Blind 40!) ---
-        for idx, t5 in enumerate(self.t5_rows):
-            if src_counts["track5_grpo"] >= 400:
+        # --- Source 3: Track 5 plain-language composite scenarios (~450, 0% empty defense!) ---
+        t5_sorted = sorted(
+            self.t5_rows,
+            key=lambda r: (0 if r.get("source_backend") == "native_llm" else 1, int(r.get("rank") or 9999)),
+        )
+        for t5 in t5_sorted:
+            if src_counts["track5_grpo"] >= 450:
                 break
             skey_res = self.oracle.split_and_canonicalize(t5.get("statute_key", ""))
             if not skey_res:
@@ -1728,16 +1948,15 @@ class Track4DatasetSynthesizer:
             xlinks = req.get("cross_code_links") or []
             if not prim:
                 continue
-            p_node = nfkc_clean(prim[0].get("node", ""))
+            p_node = clean_core_issue_text(prim[0].get("node", ""))
             p_det = nfkc_clean(prim[0].get("detail", ""))
-            exp_issues = [p_node] if p_node else []
+            exp_issues = [p_node] if p_node and not is_vague_issue_label(p_node) else []
             exp_st = [skey]
             scenario_parts = [p_det]
-            # Combine with defense OR cross-code link for multi-issue Composite Blind reasoning
             if defs:
-                d_node = nfkc_clean(defs[0].get("node", ""))
+                d_node = clean_core_issue_text(defs[0].get("node", ""))
                 d_det = nfkc_clean(defs[0].get("detail", ""))
-                if d_node:
+                if d_node and not is_vague_issue_label(d_node) and d_node not in exp_issues:
                     exp_issues.append(d_node)
                 exp_st.extend(defs[0].get("statute_refs") or [])
                 if d_det:
@@ -1746,14 +1965,14 @@ class Track4DatasetSynthesizer:
                 t_st = self._safe_statutes([xlinks[0].get("target_statute_key") or xlinks[0].get("statute_key") or ""], "grpo", limit=1)
                 if t_st:
                     exp_st.append(t_st[0])
-                    rel = nfkc_clean(xlinks[0].get("relation", "併生程序或跨法典爭議"))
+                    rel = nfkc_clean(xlinks[0].get("relation_label") or "併生程序或跨法典爭議")
                     scenario_parts.append(f"同時案件並衍生{rel}之問題")
             exp_st = self._safe_statutes(exp_st, "grpo", limit=6)
             if not exp_st or not exp_issues:
                 continue
             subj = normalize_subject(t5.get("subject", ""), exp_st)
             raw_fact = "。".join(p for p in scenario_parts if p)
-            clean_fact = scrub_plain_language(raw_fact, forbidden_terms=exp_issues)
+            clean_fact = clean_core_issue_text(scrub_plain_language(raw_fact, forbidden_terms=exp_issues))
             if len(clean_fact) < 22:
                 continue
             wrong_iss = self._pick_wrong_issue(subj, exp_issues)
@@ -1778,31 +1997,36 @@ class Track4DatasetSynthesizer:
                 "source": "track5_grpo",
             }, raw_fact)
 
-        # --- Source 4: user_note_chunks hypothetical fact patterns (~500) ---
+        # --- Source 4: user_note_chunks hypotheticals ONLY when mapped to concrete issue (~450) ---
         narrative_markers = ("甲", "乙", "丙", "某日", "不慎", "擅自", "購買", "簽約", "發生", "受傷", "偷", "拒絕", "主張", "請求")
         for nc in self.note_chunks:
-            if src_counts["note_chunk_grpo"] >= 500:
+            if src_counts["note_chunk_grpo"] >= 450:
                 break
             cleaned = clean_note_fact_text(nc["chunk_text"])
             if not is_good_note_chunk(cleaned):
                 continue
             if sum(1 for mk in narrative_markers if mk in cleaned) < 3:
                 continue
-            statutes = self._safe_statutes(nc["statutes"], "grpo", limit=5)
+            statutes = self._safe_statutes(nc["statutes"], "grpo", limit=6)
             if not statutes:
                 continue
             subj = normalize_subject(nc["subject"], statutes)
-            # Extract opening hypothetical segment (before "(一)" answer header if present)
             hyp = re.split(r"[（(][一二三123][)）]|【擬答】|【解析】|答[:：]", cleaned)[0].strip()
-            if len(hyp) < 40:
-                hyp = cleaned[:260]
-            else:
-                hyp = hyp[:320]
-            exp_iss = [f"{subj}：{statutes[0].split('第',1)[0]}適用爭議"]
-            clean_fact = scrub_plain_language(hyp, forbidden_terms=exp_iss)
-            if len(clean_fact) < 28:
+            hyp = hyp[:320] if len(hyp) >= 40 else cleaned[:260]
+            # Must map to a real concrete issue title — NEVER "XX：XX適用爭議"!
+            resolved_iss = ""
+            for st in statutes[:2]:
+                cand = self.statute_to_issue_title.get(st) or self.statute_to_t5_node.get(st) or ""
+                if cand and not is_vague_issue_label(cand) and not has_dup_title(cand):
+                    resolved_iss = cand
+                    break
+            if not resolved_iss:
+                self.grpo_gate_dropped["note_no_concrete_issue"] += 1
                 continue
-            wrong_iss = self._pick_wrong_issue(subj, exp_iss)
+            clean_fact = clean_core_issue_text(scrub_plain_language(hyp, forbidden_terms=[resolved_iss]))
+            if len(clean_fact) < 28 or has_dup_title(clean_fact):
+                continue
+            wrong_iss = self._pick_wrong_issue(subj, [resolved_iss])
             wrong_pair = self.oracle.pick_adjacent_wrong(statutes[0], set(statutes), self.rng)
             prompt = f"請分析下列生活案例事實所涉及之法律問題，並對應台灣現行法條：\n{clean_fact}"
             _try_add({
@@ -1810,7 +2034,7 @@ class Track4DatasetSynthesizer:
                 "prompt": prompt,
                 "fact": clean_fact,
                 "subject": subj,
-                "expected_issues": exp_iss,
+                "expected_issues": [resolved_iss],
                 "expected_statutes": statutes,
                 "rejected_issues": [wrong_iss],
                 "rejected_statutes": [wrong_pair[0]] if wrong_pair else [],
@@ -1823,7 +2047,7 @@ class Track4DatasetSynthesizer:
                 "source": "note_chunk_grpo",
             }, hyp)
 
-        logger.info("Synthesized GRPO rows: %d | sources=%s", len(rows), dict(src_counts))
+        logger.info("Synthesized GRPO rows: %d | sources=%s | gate_drops=%s", len(rows), dict(src_counts), dict(self.grpo_gate_dropped))
         return rows
 
     # -----------------------------------------------------------------------
@@ -1898,14 +2122,39 @@ class Track4DatasetSynthesizer:
         dpo_v = self.verify_dataset("dpo_preference_pairs", dpo_rows, "statutes", ["prompt", "chosen", "rejected"])
         grpo_v = self.verify_dataset("grpo_user_feedback", grpo_rows, "expected_statutes", ["prompt", "fact"])
 
-        # Add extra breakdown metrics
+        # Add extra breakdown & P50 diversity/purity metrics
         sft_v["source_distribution"] = dict(Counter(r["source_type"] for r in sft_rows).most_common())
-        dpo_v["error_type_distribution"] = dict(Counter(r["error_type"] for r in dpo_rows).most_common())
+        sft_v["unique_statutes"] = len({s for r in sft_rows for s in (r.get("statutes") or [])})
+
+        dpo_err_dist = Counter(r["error_type"] for r in dpo_rows)
+        dpo_cp = Counter(r["chosen"][:40] for r in dpo_rows)
+        dpo_rp = Counter(r["rejected"][:40] for r in dpo_rows)
+        dpo_ps = Counter(r["statutes"][0] for r in dpo_rows if r.get("statutes"))
+        dpo_proc_cnt = dpo_err_dist.get("procedural_as_substantive", 0)
+        dpo_v["error_type_distribution"] = dict(dpo_err_dist.most_common())
         dpo_v["source_distribution"] = dict(Counter(r["source"] for r in dpo_rows).most_common())
+        dpo_v["unique_statutes"] = len({s for r in dpo_rows for s in (r.get("statutes") or [])})
+        dpo_v["max_primary_statute_count"] = max(dpo_ps.values(), default=0)
+        dpo_v["top_primary_statute"] = dpo_ps.most_common(3)
+        dpo_v["max_chosen_prefix40_repeat"] = max(dpo_cp.values(), default=0)
+        dpo_v["max_rejected_prefix40_repeat"] = max(dpo_rp.values(), default=0)
+        dpo_v["procedural_count"] = dpo_proc_cnt
+        dpo_v["procedural_pct"] = round(100.0 * dpo_proc_cnt / max(1, len(dpo_rows)), 2)
+
         grpo_v["source_distribution"] = dict(Counter(r["source"] for r in grpo_rows).most_common())
         grpo_v["plain_language_leak_free_count"] = sum(1 for r in grpo_rows if r.get("plain_language_leak_free"))
         grpo_v["plain_language_leak_free_pct"] = round(
             100.0 * grpo_v["plain_language_leak_free_count"] / max(1, len(grpo_rows)), 2
+        )
+        grpo_v["unique_statutes"] = len({s for r in grpo_rows for s in (r.get("expected_statutes") or [])})
+        grpo_v["unique_issues"] = len({i for r in grpo_rows for i in (r.get("expected_issues") or [])})
+        grpo_v["grpo_vague_label_count"] = sum(
+            1 for r in grpo_rows for i in (r.get("expected_issues") or []) if is_vague_issue_label(i)
+        )
+        grpo_v["grpo_dup_title_count"] = sum(
+            1 for r in grpo_rows
+            if has_dup_title(r.get("fact", "")) or has_dup_title(r.get("prompt", ""))
+            or any(has_dup_title(i) for i in (r.get("expected_issues") or []))
         )
 
         # Atomic writes ONLY inside out_dir
@@ -1931,14 +2180,35 @@ class Track4DatasetSynthesizer:
             next(r for r in grpo_rows if r["source"] == "track5_grpo"),
         ] if grpo_rows else []
 
+        all_unique_statutes = (
+            {s for r in sft_rows for s in (r.get("statutes") or [])}
+            | {s for r in dpo_rows for s in (r.get("statutes") or [])}
+            | {s for r in grpo_rows for s in (r.get("expected_statutes") or [])}
+        )
+        p50_gates = {
+            "dpo_max_primary_statute_le_8": dpo_v["max_primary_statute_count"] <= 8,
+            "dpo_max_chosen_prefix40_le_3": dpo_v["max_chosen_prefix40_repeat"] <= 3,
+            "dpo_max_rejected_prefix40_le_3": dpo_v["max_rejected_prefix40_repeat"] <= 3,
+            "dpo_procedural_pct_le_5": dpo_v["procedural_pct"] <= 5.0,
+            "grpo_vague_label_eq_0": grpo_v["grpo_vague_label_count"] == 0,
+            "grpo_dup_title_eq_0": grpo_v["grpo_dup_title_count"] == 0,
+            "all_grounded_100": (sft_v["grounded_pct"] == 100.0 and dpo_v["grounded_pct"] == 100.0 and grpo_v["grounded_pct"] == 100.0),
+            "all_overlap_0": (sft_v["train_gold_overlap"] == 0 and dpo_v["train_gold_overlap"] == 0 and grpo_v["train_gold_overlap"] == 0),
+        }
+
         summary: Dict[str, Any] = {
-            "track": "P49 Track 4 — Zero-Hallucination SFT / DPO / GRPO Synthesizer",
+            "track": "P50 Track 4 — Zero-Hallucination SFT / DPO / GRPO Synthesizer",
             "elapsed_sec": round(time.time() - t0, 2),
             "output_dir": str(self.out_dir),
             "total_examples": len(sft_rows) + len(dpo_rows) + len(grpo_rows),
+            "unique_statutes_total": len(all_unique_statutes),
+            "p50_gates_passed": p50_gates,
+            "all_p50_gates_pass": all(p50_gates.values()),
             "eval_exclusion_sets": self.guard.eval_counts,
             "overlap_dropped_during_synthesis": dict(self.overlap_dropped),
             "invalid_statute_dropped_during_synthesis": dict(self.invalid_statute_dropped),
+            "dpo_gate_dropped_during_synthesis": dict(self.dpo_gate_dropped),
+            "grpo_gate_dropped_during_synthesis": dict(self.grpo_gate_dropped),
             "chlaw_oracle_stats": {
                 "official_laws": len(self.oracle.official_laws),
                 "articles_with_text": len(self.oracle.article_text),
@@ -1985,11 +2255,16 @@ def main() -> None:
     summary = synth.run()
     print(json.dumps({
         "total_examples": summary["total_examples"],
-        "sft": {k: summary["datasets"]["law_exam_verified_sft"][k] for k in ("rows", "grounded_pct", "train_gold_overlap", "placeholder_hits", "statute_refs_total")},
-        "dpo": {k: summary["datasets"]["dpo_preference_pairs"][k] for k in ("rows", "grounded_pct", "train_gold_overlap", "placeholder_hits", "error_type_distribution")},
-        "grpo": {k: summary["datasets"]["grpo_user_feedback"][k] for k in ("rows", "grounded_pct", "train_gold_overlap", "placeholder_hits", "plain_language_leak_free_pct")},
+        "unique_statutes_total": summary["unique_statutes_total"],
+        "all_p50_gates_pass": summary["all_p50_gates_pass"],
+        "p50_gates_passed": summary["p50_gates_passed"],
+        "sft": {k: summary["datasets"]["law_exam_verified_sft"][k] for k in ("rows", "unique_statutes", "grounded_pct", "train_gold_overlap", "placeholder_hits", "statute_refs_total")},
+        "dpo": {k: summary["datasets"]["dpo_preference_pairs"][k] for k in ("rows", "unique_statutes", "grounded_pct", "train_gold_overlap", "placeholder_hits", "max_primary_statute_count", "max_chosen_prefix40_repeat", "max_rejected_prefix40_repeat", "procedural_count", "procedural_pct", "error_type_distribution")},
+        "grpo": {k: summary["datasets"]["grpo_user_feedback"][k] for k in ("rows", "unique_statutes", "unique_issues", "grounded_pct", "train_gold_overlap", "placeholder_hits", "plain_language_leak_free_pct", "grpo_vague_label_count", "grpo_dup_title_count")},
         "overlap_dropped": summary["overlap_dropped_during_synthesis"],
         "invalid_statute_dropped": summary["invalid_statute_dropped_during_synthesis"],
+        "dpo_gate_dropped": summary["dpo_gate_dropped_during_synthesis"],
+        "grpo_gate_dropped": summary["grpo_gate_dropped_during_synthesis"],
         "intl_private_law_ok": summary["chlaw_oracle_stats"]["intl_private_law_check_passed"],
     }, ensure_ascii=False, indent=2))
 

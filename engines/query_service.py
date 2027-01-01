@@ -432,11 +432,93 @@ def get_statute_system_tree(
         conn.close()
 
 
-def _attach_refined_insights_to_issues(issues: List[Dict[str, Any]]) -> None:
-    """僅於 `refined_judgment_insights` 存在時，將精煉洞察附掛於各立場代表判決上。"""
-    _p, _sig, tables_map = _get_enrichment_db_meta(None)
-    if "refined_judgment_insights" not in tables_map:
+def _query_refined_insights_for_statute_conn(
+    conn: sqlite3.Connection,
+    cols: Set[str],
+    canons: List[str],
+    lim: int,
+) -> List[Dict[str, Any]]:
+    if not cols or "statute_refs_json" not in cols or not canons:
+        return []
+    where_parts = ["statute_refs_json LIKE ?" for _ in canons]
+    params: List[Any] = [f'%"{c}"%' for c in canons]
+    order_parts = []
+    if "tier" in cols:
+        order_parts.append("tier ASC")
+    if "authority_score" in cols:
+        order_parts.append("authority_score DESC")
+    if "case_date" in cols:
+        order_parts.append("case_date DESC")
+    order_sql = ("ORDER BY " + ", ".join(order_parts)) if order_parts else ""
+    params.append(lim)
+    rows = conn.execute(
+        f"SELECT * FROM refined_judgment_insights WHERE {' OR '.join(where_parts)} {order_sql} LIMIT ?",
+        params,
+    ).fetchall()
+    return [_row_to_refined_insight(r) for r in rows]
+
+
+def _query_distilled_rubrics_for_statute_conn(
+    conn: sqlite3.Connection,
+    cols: Set[str],
+    canons: List[str],
+    lim: int,
+) -> List[Dict[str, Any]]:
+    if not cols or "statute_refs_json" not in cols or not canons:
+        return []
+    where_parts = ["statute_refs_json LIKE ?" for _ in canons]
+    params: List[Any] = [f'%"{c}"%' for c in canons]
+    order_sql = (
+        "ORDER BY CASE WHEN source_backend = 'native_llm' THEN 0 ELSE 1 END, rubric_id ASC"
+        if "source_backend" in cols and "rubric_id" in cols
+        else ""
+    )
+    params.append(lim)
+    rows = conn.execute(
+        f"SELECT * FROM distilled_exam_rubrics WHERE {' OR '.join(where_parts)} {order_sql} LIMIT ?",
+        params,
+    ).fetchall()
+    return [_row_to_distilled_rubric(r) for r in rows]
+
+
+def _query_system_tree_conn(
+    conn: sqlite3.Connection,
+    cols: Set[str],
+    canons: List[str],
+    disp_lw: str,
+    off_lw: str,
+    ano: str,
+) -> Optional[Dict[str, Any]]:
+    if not cols or not canons:
+        return None
+    row = conn.execute(
+        """
+        SELECT * FROM statute_system_trees
+        WHERE statute_key IN (?, ?) OR (law_name IN (?, ?) AND article_no = ?)
+        LIMIT 1
+        """,
+        (canons[0], canons[-1], disp_lw, off_lw, ano),
+    ).fetchone()
+    return _row_to_system_tree(row) if row is not None else None
+
+
+def _batch_attach_refined_insights_conn(
+    issues: List[Dict[str, Any]],
+    *,
+    conn: Optional[sqlite3.Connection],
+    p: Path,
+    sig: Tuple[bool, int, int],
+    cols: Set[str],
+) -> None:
+    """在單一已開啟的唯讀連線內批次查詢並附掛各立場代表判決之精煉洞察，消除 N+1 連線開關。"""
+    if not issues or not cols:
         return
+
+    targets: List[Tuple[Dict[str, Any], str, str]] = []
+    missing_jids: Set[str] = set()
+    missing_cnos: Set[str] = set()
+    resolved_map: Dict[Tuple[str, str], Optional[Dict[str, Any]]] = {}
+
     for iss in issues:
         for sg in iss.get("stance_groups") or []:
             for rep_key in ("reference_rep", "earliest_rep", "latest_rep"):
@@ -447,9 +529,239 @@ def _attach_refined_insights_to_issues(issues: List[Dict[str, Any]]) -> None:
                 jid = str(rp.get("jid") or "").strip()
                 if not cid and not jid:
                     continue
-                insight = get_refined_judgment_insight(jid=jid, case_no=cid)
-                if insight:
-                    rp["refined_insight"] = insight
+                pair = (jid, cid)
+                targets.append((rp, jid, cid))
+                ck = ("refined_one", str(p), sig, jid, cid)
+                hit, val = _cache_get(ck)
+                if hit:
+                    resolved_map[pair] = val
+                else:
+                    if jid:
+                        missing_jids.add(jid)
+                    if cid:
+                        missing_cnos.add(cid)
+
+    if not targets:
+        return
+
+    if (missing_jids or missing_cnos) and conn is not None:
+        order_clause = "ORDER BY tier ASC, authority_score DESC" if {"tier", "authority_score"}.issubset(cols) else ""
+        by_jid: Dict[str, Dict[str, Any]] = {}
+        by_cno: Dict[str, Dict[str, Any]] = {}
+        by_nk: Dict[str, Dict[str, Any]] = {}
+
+        if missing_jids and "jid" in cols:
+            jid_list = list(missing_jids)
+            for i in range(0, len(jid_list), 200):
+                chunk = jid_list[i:i + 200]
+                ph = ",".join("?" for _ in chunk)
+                rows = conn.execute(
+                    f"SELECT * FROM refined_judgment_insights WHERE jid IN ({ph}) {order_clause}",
+                    chunk,
+                ).fetchall()
+                for r in rows:
+                    item = _row_to_refined_insight(r)
+                    if item["jid"] and item["jid"] not in by_jid:
+                        by_jid[item["jid"]] = item
+                    if item["case_no"] and item["case_no"] not in by_cno:
+                        by_cno[item["case_no"]] = item
+                    if item.get("norm_key") and item["norm_key"] not in by_nk:
+                        by_nk[item["norm_key"]] = item
+
+        rem_cnos = [c for c in missing_cnos if c not in by_cno]
+        if rem_cnos and "case_no" in cols:
+            for i in range(0, len(rem_cnos), 200):
+                chunk = rem_cnos[i:i + 200]
+                ph = ",".join("?" for _ in chunk)
+                rows = conn.execute(
+                    f"SELECT * FROM refined_judgment_insights WHERE case_no IN ({ph}) {order_clause}",
+                    chunk,
+                ).fetchall()
+                for r in rows:
+                    item = _row_to_refined_insight(r)
+                    if item["case_no"] and item["case_no"] not in by_cno:
+                        by_cno[item["case_no"]] = item
+                    if item["jid"] and item["jid"] not in by_jid:
+                        by_jid[item["jid"]] = item
+                    if item.get("norm_key") and item["norm_key"] not in by_nk:
+                        by_nk[item["norm_key"]] = item
+
+        # Optional norm_key lookup only for still-unmatched entries
+        if "norm_key" in cols:
+            unmatched_pairs = [
+                (jid, cid) for (_rp, jid, cid) in targets
+                if (jid, cid) not in resolved_map and (jid not in by_jid) and (cid not in by_cno)
+            ]
+            if unmatched_pairs:
+                try:
+                    from crawler_reference_judgments import normalize_case_key
+                    nk_set = {normalize_case_key(c or j) for (j, c) in unmatched_pairs}
+                    nk_list = [nk for nk in nk_set if nk and nk not in by_nk]
+                    for i in range(0, len(nk_list), 200):
+                        chunk = nk_list[i:i + 200]
+                        ph = ",".join("?" for _ in chunk)
+                        rows = conn.execute(
+                            f"SELECT * FROM refined_judgment_insights WHERE norm_key IN ({ph}) {order_clause}",
+                            chunk,
+                        ).fetchall()
+                        for r in rows:
+                            item = _row_to_refined_insight(r)
+                            if item.get("norm_key") and item["norm_key"] not in by_nk:
+                                by_nk[item["norm_key"]] = item
+                except Exception:
+                    pass
+
+        nk_fn = None
+        if "norm_key" in cols:
+            try:
+                from crawler_reference_judgments import normalize_case_key as _nk_fn
+                nk_fn = _nk_fn
+            except Exception:
+                nk_fn = None
+
+        for _rp, jid, cid in targets:
+            pair = (jid, cid)
+            if pair in resolved_map:
+                continue
+            found = by_jid.get(jid) if jid else None
+            if found is None and cid:
+                found = by_cno.get(cid)
+            if found is None and nk_fn is not None:
+                nk = nk_fn(cid or jid)
+                if nk:
+                    found = by_nk.get(nk)
+            resolved_map[pair] = found
+            _cache_set(("refined_one", str(p), sig, jid, cid), found)
+
+    for rp, jid, cid in targets:
+        ins = resolved_map.get((jid, cid))
+        if ins:
+            rp["refined_insight"] = ins
+
+
+def _load_enrichment_bundle_single_conn(
+    law_name: str,
+    article_no: str,
+    *,
+    refined_limit: int = 8,
+    rubrics_limit: int = 6,
+    issues_to_attach: Optional[List[Dict[str, Any]]] = None,
+    db_path: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """以單一 SSD 唯讀連線批次載入 Track 1/3/5 三表資料並附掛代表判決洞察（含 60s stat TTL 快取）。"""
+    disp_lw, off_lw, ano, canons = _normalize_statute_keys(law_name, article_no)
+    empty: Dict[str, Any] = {
+        "refined_insights": [],
+        "distilled_rubrics": [],
+        "system_tree": None,
+    }
+    if not canons:
+        return empty
+    r_lim = max(1, min(int(refined_limit or 8), 50))
+    rb_lim = max(1, min(int(rubrics_limit or 6), 50))
+    p, sig, tables_map = _get_enrichment_db_meta(db_path)
+    if not tables_map:
+        return empty
+
+    ri_cols = tables_map.get("refined_judgment_insights") or set()
+    rb_cols = tables_map.get("distilled_exam_rubrics") or set()
+    st_cols = tables_map.get("statute_system_trees") or set()
+
+    ck_ri = ("refined_stat", str(p), sig, disp_lw, off_lw, ano, r_lim)
+    ck_rb = ("rubrics_stat", str(p), sig, disp_lw, off_lw, ano, rb_lim)
+    ck_st = ("systree_stat", str(p), sig, disp_lw, off_lw, ano)
+
+    hit_ri, val_ri = _cache_get(ck_ri) if ri_cols else (True, [])
+    hit_rb, val_rb = _cache_get(ck_rb) if rb_cols else (True, [])
+    hit_st, val_st = _cache_get(ck_st) if st_cols else (True, None)
+
+    need_conn = (not hit_ri) or (not hit_rb) or (not hit_st) or bool(issues_to_attach and ri_cols)
+    if not need_conn:
+        return {
+            "refined_insights": val_ri,
+            "distilled_rubrics": val_rb,
+            "system_tree": val_st,
+        }
+
+    conn: Optional[sqlite3.Connection] = None
+    try:
+        conn = open_sqlite_ro(p, timeout=15.0, use_ssd_mirror=(db_path is None))
+        if not hit_ri:
+            try:
+                val_ri = _query_refined_insights_for_statute_conn(conn, ri_cols, canons, r_lim)
+                _cache_set(ck_ri, val_ri)
+            except Exception as exc:
+                logger.debug("batched refined_insights skipped: %s", exc)
+                val_ri = []
+        if not hit_rb:
+            try:
+                val_rb = _query_distilled_rubrics_for_statute_conn(conn, rb_cols, canons, rb_lim)
+                _cache_set(ck_rb, val_rb)
+            except Exception as exc:
+                logger.debug("batched distilled_rubrics skipped: %s", exc)
+                val_rb = []
+        if not hit_st:
+            try:
+                val_st = _query_system_tree_conn(conn, st_cols, canons, disp_lw, off_lw, ano)
+                _cache_set(ck_st, val_st)
+            except Exception as exc:
+                logger.debug("batched system_tree skipped: %s", exc)
+                val_st = None
+        if issues_to_attach and ri_cols:
+            try:
+                _batch_attach_refined_insights_conn(
+                    issues_to_attach,
+                    conn=conn,
+                    p=p,
+                    sig=sig,
+                    cols=ri_cols,
+                )
+            except Exception as exc:
+                logger.debug("batched attach refined insights skipped: %s", exc)
+    except Exception as exc:
+        logger.debug("enrichment single-conn load skipped: %s", exc)
+    finally:
+        if conn is not None:
+            conn.close()
+
+    return {
+        "refined_insights": val_ri if val_ri is not None else [],
+        "distilled_rubrics": val_rb if val_rb is not None else [],
+        "system_tree": val_st,
+    }
+
+
+def get_statute_enrichment_bundle(
+    law_name: str,
+    article_no: str,
+    *,
+    refined_limit: int = 8,
+    rubrics_limit: int = 6,
+    db_path: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """單一 SSD 唯讀連線一次讀取 Track 1 / Track 3 / Track 5 三表精煉資料（含 60s stat TTL 快取）。"""
+    return _load_enrichment_bundle_single_conn(
+        law_name,
+        article_no,
+        refined_limit=refined_limit,
+        rubrics_limit=rubrics_limit,
+        db_path=db_path,
+    )
+
+
+def _attach_refined_insights_to_issues(issues: List[Dict[str, Any]]) -> None:
+    """僅於 `refined_judgment_insights` 存在時，於單一唯讀連線批次附掛精煉洞察。"""
+    p, sig, tables_map = _get_enrichment_db_meta(None)
+    ri_cols = tables_map.get("refined_judgment_insights")
+    if not ri_cols or not issues:
+        return
+    conn: Optional[sqlite3.Connection] = None
+    try:
+        conn = open_sqlite_ro(p, timeout=15.0, use_ssd_mirror=True)
+        _batch_attach_refined_insights_conn(issues, conn=conn, p=p, sig=sig, cols=ri_cols)
+    finally:
+        if conn is not None:
+            conn.close()
 
 
 class StatuteDetailBundle(TypedDict, total=False):
@@ -531,10 +843,13 @@ def get_statute_detail_bundle(
         per_issue_limit=per_issue_limit,
     )
     issues_list = fused.get("issues", [])
-    try:
-        _attach_refined_insights_to_issues(issues_list)
-    except Exception as exc:
-        logger.debug("attach refined insights skipped: %s", exc)
+    enrich_bundle = _load_enrichment_bundle_single_conn(
+        disp_lw,
+        ano,
+        refined_limit=8,
+        rubrics_limit=6,
+        issues_to_attach=issues_list,
+    )
 
     bundle: StatuteDetailBundle = {
         "law_name": disp_lw,
@@ -549,22 +864,10 @@ def get_statute_detail_bundle(
         "weak_info": fused.get("weak_info"),
         "total_judgments": int(fused.get("total_judgments") or 0),
         "is_valid_statute": is_valid,
+        "refined_insights": enrich_bundle.get("refined_insights") or [],
+        "distilled_rubrics": enrich_bundle.get("distilled_rubrics") or [],
+        "system_tree": enrich_bundle.get("system_tree"),
     }
-    try:
-        bundle["refined_insights"] = get_refined_insights_for_statute(disp_lw, ano, limit=8)
-    except Exception as exc:
-        logger.debug("refined_insights skipped: %s", exc)
-        bundle["refined_insights"] = []
-    try:
-        bundle["distilled_rubrics"] = get_distilled_rubrics_for_statute(disp_lw, ano, limit=6)
-    except Exception as exc:
-        logger.debug("distilled_rubrics skipped: %s", exc)
-        bundle["distilled_rubrics"] = []
-    try:
-        bundle["system_tree"] = get_statute_system_tree(disp_lw, ano)
-    except Exception as exc:
-        logger.debug("system_tree skipped: %s", exc)
-        bundle["system_tree"] = None
     if include_evolution:
         try:
             bundle["evolution_timeline"] = get_statute_evolution_report(disp_lw, ano)

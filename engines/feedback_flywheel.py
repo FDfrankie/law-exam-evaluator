@@ -26,11 +26,11 @@ import re
 import sqlite3
 import threading
 import time
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from config import DATA_DIR
+from engines.common_utils import now_iso as _now_iso
 from engines.storage_manager import open_sqlite_ro, open_sqlite_rw
 
 logger = logging.getLogger(__name__)
@@ -49,10 +49,6 @@ def _db_path(explicit: Optional[Path] = None) -> Path:
         return Path(explicit)
     from crawler_reference_judgments import get_statute_issue_db_path
     return get_statute_issue_db_path()
-
-
-def _now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
 def ensure_flywheel_schema(conn: sqlite3.Connection) -> None:

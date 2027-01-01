@@ -10,7 +10,7 @@ import streamlit as st
 logger = logging.getLogger(__name__)
 
 
-@st.cache_data(ttl=120, show_spinner=False)
+@st.cache_data(ttl=300, show_spinner=False)
 def _cached_due_weak_issues_home(limit: int = 5):
     try:
         from engines.fact_reasoner import get_due_weak_issues
@@ -20,7 +20,7 @@ def _cached_due_weak_issues_home(limit: int = 5):
         return []
 
 
-@st.cache_data(ttl=120, show_spinner=False)
+@st.cache_data(ttl=300, show_spinner=False)
 def _cached_blind_spot_radar_home(limit: int = 8, only_note_gap: bool = False):
     try:
         from legal_kg_builder import get_blind_spot_radar
@@ -30,7 +30,7 @@ def _cached_blind_spot_radar_home(limit: int = 8, only_note_gap: bool = False):
         return []
 
 
-@st.cache_data(ttl=120, show_spinner=False)
+@st.cache_data(ttl=300, show_spinner=False)
 def _cached_subject_accuracy_home(_fn_id: str, _fn):
     try:
         return dict(_fn() or {}) if callable(_fn) else {}
@@ -39,13 +39,31 @@ def _cached_subject_accuracy_home(_fn_id: str, _fn):
         return {}
 
 
-@st.cache_data(ttl=120, show_spinner=False)
+@st.cache_data(ttl=300, show_spinner=False)
 def _cached_db_note_meta_count_home() -> Optional[int]:
     try:
         import distill_samsung_notes as _dsn_wb
         return len(_dsn_wb.get_existing_db_note_meta())
     except Exception:
         return None
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def _cached_realtime_db_stats_home(_fn_id: str, _fn) -> Dict[str, Any]:
+    try:
+        return dict(_fn() or {}) if callable(_fn) else {}
+    except Exception as exc:
+        logger.debug("realtime db stats skipped: %s", exc)
+        return {
+            "total_precedents": 0,
+            "total_constitutional": 0,
+            "total_authority": 0,
+            "total_judgments": 0,
+            "db_mode": "core",
+            "is_fallback": True,
+            "is_cloud_fallback": True,
+        }
+
 
 def render(ctx: Dict[str, Any]) -> None:
     MODE_ANS = ctx.get("MODE_ANS")
@@ -71,8 +89,9 @@ def render(ctx: Dict[str, Any]) -> None:
     set_pending_widget_value = ctx.get("set_pending_widget_value")
     sync_pending_widget_keys = ctx.get("sync_pending_widget_keys")
 
-    # 先取得動態即時資料庫統計，供 Hero Banner 與儀表板同步呈現真實筆數
-    db_stats = get_realtime_database_stats()
+    # 先取得動態即時資料庫統計（快取 300s 避免每次 rerun 重開 SQLite 全表 COUNT）
+    _db_fn_id = f"{getattr(get_realtime_database_stats, '__module__', '')}.{getattr(get_realtime_database_stats, '__qualname__', '')}"
+    db_stats = _cached_realtime_db_stats_home(_db_fn_id, get_realtime_database_stats)
     _jud_cnt = int(db_stats.get("total_judgments", 0) or 0)
     _db_mode = db_stats.get("db_mode", "core")
     if _db_mode == "master" and _jud_cnt >= 1_000_000:
@@ -167,107 +186,114 @@ def render(ctx: Dict[str, Any]) -> None:
             if st.button("⚖️ 查閱智慧六法", key="btn_wb_six", width="stretch"):
                 navigate_to(MODE_SIX_CODES)
         with st.expander("🎯 考點盲區熱力雷達（高頻考點 × 實務變動 × 筆記缺口）", expanded=False):
-            _due_items = _cached_due_weak_issues_home(5)
-            if _due_items:
-                st.markdown("**🔥 待複習個人弱點爭點（SM-2 遺忘曲線）：**")
-                for _di in _due_items:
-                    st.caption(f"• `{_di.get('subject', '')}` **{_di.get('title', _di.get('issue_id'))}**（錯 `{_di.get('misses', 0)}` 次｜難度 `{_di.get('ease_factor', 2.5)}`）")
-                st.divider()
-            _radar_rows = _cached_blind_spot_radar_home(8, False)
-            if not _radar_rows:
-                st.caption("尚未建置四維知識圖譜盲區分數（可執行 `python legal_kg_builder.py --build` 生成）。")
+            if not st.toggle("載入考點盲區熱力雷達（按需查詢，加速首屏）", value=False, key="tgl_home_load_radar"):
+                st.caption("為加速首屏渲染，盲區雷達採按需載入；開啟上方開關即時計算。")
             else:
-                st.caption("依 `Exam Heat × Practice Volatility × Note Coverage Gap` 排序之優先攻略法條：")
-                for _ri, _rr in enumerate(_radar_rows):
-                    _rc1, _rc2, _rc3 = st.columns([3.5, 1.0, 1.0])
-                    _rm = _rr.get("meta") or {}
-                    with _rc1:
-                        _gap_tag = "📝 筆記缺漏" if float(_rr.get("note_coverage_gap", 0)) >= 0.8 else "✅ 已有筆記"
-                        st.markdown(
-                            f"**{_ri + 1}. {_rr.get('label')}**｜熱力 `{_rr.get('blind_spot_score')}` "
-                            f"（考頻 `{_rr.get('exam_heat')}` / 變動 `{_rr.get('practice_volatility')}` / {_gap_tag} / 參考 `{_rm.get('ref_count', 0)}`）"
-                        )
-                    with _rc2:
-                        if st.button("查條文", key=f"btn_radar_six_{_ri}", width="stretch"):
-                            _lbl = str(_rr.get("label") or "")
-                            _m_rs = re.match(r"^(.+?)第([0-9]+(?:-[0-9]+)?)條$", _lbl)
-                            if _m_rs:
-                                navigate_to(MODE_SIX_CODES, extra_state={"six_codes_search_kw": f"{_m_rs.group(1)}第{_m_rs.group(2)}條"})
-                            else:
-                                navigate_to(MODE_SIX_CODES)
-                    with _rc3:
-                        if st.button("生題練", key=f"btn_radar_gen_{_ri}", width="stretch"):
-                            navigate_to(MODE_GEN, extra_state={"gen_from_statute_topic": str(_rr.get("label") or "")})
+                _due_items = _cached_due_weak_issues_home(5)
+                if _due_items:
+                    st.markdown("**🔥 待複習個人弱點爭點（SM-2 遺忘曲線）：**")
+                    for _di in _due_items:
+                        st.caption(f"• `{_di.get('subject', '')}` **{_di.get('title', _di.get('issue_id'))}**（錯 `{_di.get('misses', 0)}` 次｜難度 `{_di.get('ease_factor', 2.5)}`）")
+                    st.divider()
+                _radar_rows = _cached_blind_spot_radar_home(8, False)
+                if not _radar_rows:
+                    st.caption("尚未建置四維知識圖譜盲區分數（可執行 `python legal_kg_builder.py --build` 生成）。")
+                else:
+                    st.caption("依 `Exam Heat × Practice Volatility × Note Coverage Gap` 排序之優先攻略法條：")
+                    for _ri, _rr in enumerate(_radar_rows):
+                        _rc1, _rc2, _rc3 = st.columns([3.5, 1.0, 1.0])
+                        _rm = _rr.get("meta") or {}
+                        with _rc1:
+                            _gap_tag = "📝 筆記缺漏" if float(_rr.get("note_coverage_gap", 0)) >= 0.8 else "✅ 已有筆記"
+                            st.markdown(
+                                f"**{_ri + 1}. {_rr.get('label')}**｜熱力 `{_rr.get('blind_spot_score')}` "
+                                f"（考頻 `{_rr.get('exam_heat')}` / 變動 `{_rr.get('practice_volatility')}` / {_gap_tag} / 參考 `{_rm.get('ref_count', 0)}`）"
+                            )
+                        with _rc2:
+                            if st.button("查條文", key=f"btn_radar_six_{_ri}", width="stretch"):
+                                _lbl = str(_rr.get("label") or "")
+                                _m_rs = re.match(r"^(.+?)第([0-9]+(?:-[0-9]+)?)條$", _lbl)
+                                if _m_rs:
+                                    navigate_to(MODE_SIX_CODES, extra_state={"six_codes_search_kw": f"{_m_rs.group(1)}第{_m_rs.group(2)}條"})
+                                else:
+                                    navigate_to(MODE_SIX_CODES)
+                        with _rc3:
+                            if st.button("生題練", key=f"btn_radar_gen_{_ri}", width="stretch"):
+                                navigate_to(MODE_GEN, extra_state={"gen_from_statute_topic": str(_rr.get("label") or "")})
         with st.expander("⭐ 我的考前爭點本", expanded=False):
-            from views.bookmarks_helper import (
-                get_bookmarks,
-                remove_bookmark,
-                clear_bookmarks,
-                export_bookmarks_markdown,
-                export_bookmarks_docx,
-                export_bookmarks_anki,
-            )
-            _dev_bm = is_developer()
-            _bms = get_bookmarks(is_dev=_dev_bm)
-            if not _bms:
-                st.caption("尚未收藏任何法條、裁判或爭點。可在智慧六法或裁判摘要頁點擊「⭐ 收藏爭點本」。")
-            else:
-                st.caption(f"目前已收藏 **{len(_bms)} 筆** 重點條文與裁判：")
-                for _bm_idx, _bm in enumerate(_bms[:10]):
-                    _bm_id = str(_bm.get("id") or "")
-                    _bm_cat = _bm.get("category") or _bm.get("source_type") or "爭點"
-                    _row_l, _row_r = st.columns([6, 1])
-                    with _row_l:
-                        st.markdown(f"- **[{_bm_cat}] {_bm.get('title', '')}**：{str(_bm.get('content', ''))[:80]}...")
-                    with _row_r:
-                        if st.button("🗑️ 移除", key=f"btn_rm_bm_{_bm_idx}_{_bm_id}", width="stretch", disabled=not bool(_bm_id)):
-                            remove_bookmark(_bm_id, is_dev=_dev_bm)
+            if st.toggle("載入我的考前爭點本（按需讀取，加速首屏）", value=False, key="tgl_home_load_bookmarks"):
+                from views.bookmarks_helper import (
+                    get_bookmarks,
+                    remove_bookmark,
+                    clear_bookmarks,
+                    export_bookmarks_markdown,
+                    export_bookmarks_docx,
+                    export_bookmarks_anki,
+                )
+                _dev_bm = is_developer()
+                _bms = get_bookmarks(is_dev=_dev_bm)
+                if not _bms:
+                    st.caption("尚未收藏任何法條、裁判或爭點。可在智慧六法或裁判摘要頁點擊「⭐ 收藏爭點本」。")
+                else:
+                    st.caption(f"目前已收藏 **{len(_bms)} 筆** 重點條文與裁判：")
+                    for _bm_idx, _bm in enumerate(_bms[:10]):
+                        _bm_id = str(_bm.get("id") or "")
+                        _bm_cat = _bm.get("category") or _bm.get("source_type") or "爭點"
+                        _row_l, _row_r = st.columns([6, 1])
+                        with _row_l:
+                            st.markdown(f"- **[{_bm_cat}] {_bm.get('title', '')}**：{str(_bm.get('content', ''))[:80]}...")
+                        with _row_r:
+                            if st.button("🗑️ 移除", key=f"btn_rm_bm_{_bm_idx}_{_bm_id}", width="stretch", disabled=not bool(_bm_id)):
+                                remove_bookmark(_bm_id, is_dev=_dev_bm)
+                                st.rerun()
+                    _bm_c1, _bm_c2, _bm_c_anki, _bm_c3 = st.columns([1.1, 1.1, 1.1, 0.7])
+                    with _bm_c_anki:
+                        try:
+                            st.download_button(
+                                "🃏 匯出 Anki (.apkg)",
+                                data=export_bookmarks_anki(_bms),
+                                file_name="law_exam_bookmarks.apkg",
+                                mime="application/octet-stream",
+                                key="dl_bookmarks_anki",
+                                width="stretch",
+                            )
+                        except Exception as _exc:
+                            logger.debug("suppressed: %s", _exc)
+                    with _bm_c1:
+                        st.download_button(
+                            "⬇️ 匯出 Markdown 總複習講義",
+                            data=export_bookmarks_markdown(_bms).encode("utf-8"),
+                            file_name="exam_bookmarks_review.md",
+                            mime="text/markdown",
+                            key="dl_bookmarks_md",
+                            width="stretch",
+                        )
+                    with _bm_c2:
+                        try:
+                            st.download_button(
+                                "⬇️ 匯出 Word 總複習講義 (.docx)",
+                                data=export_bookmarks_docx(_bms),
+                                file_name="exam_bookmarks_review.docx",
+                                mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                                key="dl_bookmarks_docx",
+                                width="stretch",
+                            )
+                        except Exception as _exc:
+                            logger.debug("suppressed: %s", _exc)
+                    with _bm_c3:
+                        if st.button("🧹 清空全部", key="btn_clear_bookmarks_home", width="stretch"):
+                            clear_bookmarks(is_dev=_dev_bm)
                             st.rerun()
-                _bm_c1, _bm_c2, _bm_c_anki, _bm_c3 = st.columns([1.1, 1.1, 1.1, 0.7])
-                with _bm_c_anki:
-                    try:
-                        st.download_button(
-                            "🃏 匯出 Anki (.apkg)",
-                            data=export_bookmarks_anki(_bms),
-                            file_name="law_exam_bookmarks.apkg",
-                            mime="application/octet-stream",
-                            key="dl_bookmarks_anki",
-                            width="stretch",
-                        )
-                    except Exception as _exc:
-                        logger.debug("suppressed: %s", _exc)
-                with _bm_c1:
-                    st.download_button(
-                        "⬇️ 匯出 Markdown 總複習講義",
-                        data=export_bookmarks_markdown(_bms).encode("utf-8"),
-                        file_name="exam_bookmarks_review.md",
-                        mime="text/markdown",
-                        key="dl_bookmarks_md",
-                        width="stretch",
-                    )
-                with _bm_c2:
-                    try:
-                        st.download_button(
-                            "⬇️ 匯出 Word 總複習講義 (.docx)",
-                            data=export_bookmarks_docx(_bms),
-                            file_name="exam_bookmarks_review.docx",
-                            mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                            key="dl_bookmarks_docx",
-                            width="stretch",
-                        )
-                    except Exception as _exc:
-                        logger.debug("suppressed: %s", _exc)
-                with _bm_c3:
-                    if st.button("🧹 清空全部", key="btn_clear_bookmarks_home", width="stretch"):
-                        clear_bookmarks(is_dev=_dev_bm)
-                        st.rerun()
+            else:
+                st.caption("為加速首屏渲染，爭點本與匯出工具採按需載入；開啟上方開關即可檢視與匯出。")
 
-    # 內嵌歷次評分成長曲線與弱點診斷（Feature #4，免新增頂層功能）
-    try:
-        from views.analytics_helper import render_evaluation_analytics_panel
-        render_evaluation_analytics_panel(expanded=False)
-    except Exception as _exc:
-        logger.debug("suppressed: %s", _exc)
+    # 內嵌歷次評分成長曲線與弱點診斷（Feature #4，按需載入避免首屏掃描 DriveFS）
+    if st.toggle("📊 展開歷次評分成長曲線與弱點診斷（按需載入）", value=False, key="tgl_home_load_eval_analytics"):
+        try:
+            from views.analytics_helper import render_evaluation_analytics_panel
+            render_evaluation_analytics_panel(expanded=True)
+        except Exception as _exc:
+            logger.debug("suppressed: %s", _exc)
 
     # 平台資源即時統計儀表板（動態快取統計資料庫實體筆數）
     total_mcq_cnt = len(get_cached_stage1_mcqs())
@@ -351,17 +377,20 @@ def render(ctx: Dict[str, Any]) -> None:
                             st.caption(card_desc)
                             if st.button(f"🚀 前往【{card_title[2:]}】", key=f"btn_home_nav_{row_i}_{col_i}", width="stretch"):
                                 navigate_to(target_m)
-        try:
-            weak_due = _cached_due_weak_issues_home(8)
-            if weak_due:
-                with st.expander(f"📅 SM-2 遺忘曲線：今日到期／薄弱爭點複習 ({len(weak_due)} 項)", expanded=False):
-                    for _wi, _wd in enumerate(weak_due):
-                        st.markdown(
-                            f"- **{_wd.get('subject')}｜{_wd.get('title') or _wd.get('issue_id')}** "
-                            f"（漏誤 `{_wd.get('misses', 0)}` 次 ／ 命中 `{_wd.get('hits', 0)}` 次 ／ 複習間隔 `{_wd.get('interval_days', 1)}` 天）"
-                        )
-        except Exception as _exc:
-            logger.debug("SM-2 due issues load skipped: %s", _exc)
+        if st.toggle("📅 載入 SM-2 遺忘曲線到期／薄弱爭點複習清單", value=False, key="tgl_home_load_sm2_due"):
+            try:
+                weak_due = _cached_due_weak_issues_home(8)
+                if weak_due:
+                    with st.expander(f"📅 SM-2 遺忘曲線：今日到期／薄弱爭點複習 ({len(weak_due)} 項)", expanded=True):
+                        for _wi, _wd in enumerate(weak_due):
+                            st.markdown(
+                                f"- **{_wd.get('subject')}｜{_wd.get('title') or _wd.get('issue_id')}** "
+                                f"（漏誤 `{_wd.get('misses', 0)}` 次 ／ 命中 `{_wd.get('hits', 0)}` 次 ／ 複習間隔 `{_wd.get('interval_days', 1)}` 天）"
+                            )
+                else:
+                    st.caption("目前尚無到期之薄弱爭點。")
+            except Exception as _exc:
+                logger.debug("SM-2 due issues load skipped: %s", _exc)
     elif home_section == "🔒 隱私權保護政策":
         st.subheader("🔒 隱私權保護與個人資料防護聲明")
         st.caption("最後更新日期：2026 年 10 月 ｜ 遵循中華民國《個人資料保護法》與最新資訊安全規範")

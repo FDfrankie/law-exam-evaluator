@@ -43,6 +43,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from config import DATA_DIR, NATIONAL_LAWS_DIR
+from engines.common_utils import is_procedural_dismissal
 from engines.statute_registry import (
     CANON_STATUTE_STRICT_RE,
     LAW_ALIAS_TO_OFFICIAL,
@@ -59,6 +60,9 @@ logger = logging.getLogger(__name__)
 DEFAULT_OUTPUT_DIR = Path(DATA_DIR) / "llm_enrichment" / "track5_systree"
 DEFAULT_TRACK1_PATH = (
     Path(DATA_DIR) / "llm_enrichment" / "track1_judgments" / "refined_judgment_insights.jsonl"
+)
+DEFAULT_TRACK3_PATH = (
+    Path(DATA_DIR) / "llm_enrichment" / "track3_rubrics" / "distilled_exam_rubrics.jsonl"
 )
 DEFAULT_OVERRIDES_PATH = DEFAULT_OUTPUT_DIR / "native_llm_overrides.json"
 
@@ -235,6 +239,7 @@ _EXCEPTION_CLAUSE_RE = re.compile(
     r"消滅時效|因.{0,12}而消滅|有下列各款情形之一者，不)"
 )
 _PARAGRAPH_SPLIT_RE = re.compile(r"(?:\r?\n)+")
+_ITEM_LINE_RE = re.compile(r"^(?:[一二三四五六七八九十百]+、|（[一二三四五六七八九十\d]+）|\([一二三四五六七八九十\d]+\)|\d+[.、])")
 _SUBSTATUTE_INLINE_RE = re.compile(
     r"(?:同法|本法)?第\s*([0-9一二三四五六七八九十百千]+)\s*條(?:\s*之\s*([0-9一二三四五六七八九十]+))?"
 )
@@ -525,71 +530,306 @@ def _extract_inline_same_law_refs(
     return refs[:6]
 
 
+def _group_statutory_paragraphs(article_text: str) -> List[str]:
+    """
+    將 ChLaw.json 原始換行切分之條文正確重組為「項」單位：
+    款（一、二、…）與目（（一）、(1)、1.）均併入所屬母項／但書，
+    嚴禁將款誤編為第 2 項、第 3 項（如民法第1030-1條「一、因繼承…」、「二、慰撫金。」）。
+    """
+    raw_lines = [
+        re.sub(r"[ \t\u3000]+", " ", ln).strip()
+        for ln in _PARAGRAPH_SPLIT_RE.split(article_text or "")
+        if ln.strip()
+    ]
+    if not raw_lines:
+        return []
+    grouped: List[str] = []
+    for ln in raw_lines:
+        if grouped and _ITEM_LINE_RE.match(ln):
+            grouped[-1] = f"{grouped[-1]}\n{ln}"
+        else:
+            grouped.append(ln)
+    return grouped
+
+
+def _split_paragraph_body_and_proviso(para: str) -> Tuple[str, str]:
+    """
+    依母項首行拆解本文與但書，並將跟隨在後之款／目（一、二、…）完整歸附於所屬分句
+    （例如「但下列財產不在此限：」後方之「一、…」「二、…」須完整留於但書節點）。
+    """
+    lines = para.split("\n")
+    head = lines[0].strip()
+    tail_items = "\n".join(l.strip() for l in lines[1:] if l.strip())
+
+    # 僅於母項首行內辨識但書（避免誤切款內字句）
+    if "但" in head and not head.startswith("但"):
+        main_h, prov_h = head.split("但", 1)
+        main_h = main_h.strip(" ，。；")
+        prov_h = "但" + prov_h.strip()
+        if tail_items:
+            # 若但書含「下列」「如下」或冒號，將款目歸入但書；否則歸入本文
+            if any(k in prov_h for k in ("下列", "如下", "左列", "：", ":")):
+                prov_full = f"{prov_h} {tail_items.replace(chr(10), ' ')}"
+                return (main_h, prov_full)
+            main_full = f"{main_h} {tail_items.replace(chr(10), ' ')}"
+            return (main_full, prov_h)
+        return (main_h, prov_h)
+
+    full = head if not tail_items else f"{head} {tail_items.replace(chr(10), ' ')}"
+    return (full, "")
+
+
+def _load_track3_pitfalls(
+    track3_path: Optional[Path],
+    catalog: FastGroundedCatalog,
+) -> Tuple[Dict[str, List[Dict[str, str]]], int]:
+    """
+    選擇性載入 Track 3 評分標準之 common_pitfalls，依 grounded statute_refs 分桶；
+    強制過濾跨科錯配（僅於 pitfall 明文提及該法典/條號，或 rubric 單一核心法條且同科別時掛載）。
+    """
+    p = Path(track3_path) if track3_path else DEFAULT_TRACK3_PATH
+    if not p.exists():
+        return {}, 0
+    by_sk: Dict[str, List[Dict[str, str]]] = defaultdict(list)
+    seen_txt: Dict[str, Set[str]] = defaultdict(set)
+    loaded = 0
+    with open(p, "r", encoding="utf-8-sig") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                rec = json.loads(line)
+            except Exception:
+                continue
+            if not isinstance(rec, dict):
+                continue
+            pitfalls = [str(x).strip() for x in (rec.get("common_pitfalls") or []) if str(x).strip()]
+            if not pitfalls:
+                continue
+            loaded += 1
+            ey_subj = str(rec.get("exam_year_subject") or "").strip()
+            rubric_subj = ey_subj.split("｜", 1)[1].strip() if "｜" in ey_subj else ""
+            topic = str(rec.get("issue_spotting_hook") or ey_subj).strip()
+            raw_refs = [str(r) for r in (rec.get("statute_refs") or [])]
+            for raw_ref in raw_refs:
+                sk = catalog.resolve(raw_ref, require_text=True)
+                if not sk or len(by_sk[sk]) >= 2:
+                    continue
+                ln, ano = split_statute_key(sk)
+                st_subj = infer_subject(ln)
+                # 挑選最精準提及本法條/法典的 pitfall，避免跨科錯配
+                chosen_pf = ""
+                for pf in pitfalls:
+                    explicit_art = (f"第{ano}條" in pf) and (
+                        ln in pf or st_subj in pf or (rubric_subj and rubric_subj in st_subj)
+                    )
+                    if explicit_art:
+                        chosen_pf = pf
+                        break
+                if not chosen_pf and rubric_subj and (rubric_subj in st_subj or st_subj in rubric_subj):
+                    for pf in pitfalls:
+                        if ln in pf or f"第{ano}條" in pf:
+                            chosen_pf = pf
+                            break
+                if not chosen_pf or chosen_pf in seen_txt[sk]:
+                    continue
+                seen_txt[sk].add(chosen_pf)
+                by_sk[sk].append({
+                    "pitfall": _clean_holding_summary(chosen_pf, 160),
+                    "basis": f"評分標準扣分盲點（{ey_subj[:18] or '司律'}）",
+                    "hook": _clean_holding_summary(topic, 80),
+                })
+    logger.info("Loaded %d Track 3 rubrics covering %d statutes (strict relevance) from %s", loaded, len(by_sk), p)
+    return by_sk, loaded
+
+
+def _build_doctrinal_defense_fallback(
+    statute_key: str,
+    law_name: str,
+    article_no: str,
+    article_text: str,
+    subject: str,
+    catalog: FastGroundedCatalog,
+) -> List[Dict[str, Any]]:
+    """
+    針對條文無顯性「但書」且無 Track 1/3 異說／盲點紀錄之條文，
+    依考科體系與真實存在之法條產生具實質檢核價值之抗辯／例外節點（絕不輸出空陣列或空泛罐頭）。
+    """
+    txt = str(article_text or "")
+    out: List[Dict[str, Any]] = []
+
+    def _valid_refs(*cands: str) -> List[str]:
+        res = [statute_key]
+        for c in cands:
+            cs = catalog.resolve(c, require_text=True)
+            if cs and cs not in res:
+                res.append(cs)
+        return res[:5]
+
+    if subject == "刑法":
+        base_no = int(article_no.split("-", 1)[0]) if article_no.split("-", 1)[0].isdigit() else 0
+        if base_no >= 100 or law_name in ("洗錢防制法", "毒品危害防制條例", "貪污治罪條例"):
+            out.append({
+                "node": "阻卻違法與阻卻罪責審查",
+                "basis": "刑法總則三階審查",
+                "detail": "縱該當本罪客觀與主觀構成要件，仍須排除正當防衛（第23條）、緊急避難（第24條）、依法令行為（第21條）及無責任能力／欠缺期待可能性（第19條）。",
+                "statute_refs": _valid_refs("刑法第21條", "刑法第23條", "刑法第24條", "刑法第19條"),
+            })
+        else:
+            out.append({
+                "node": "適用前提與從新從輕／罪疑惟輕檢核",
+                "basis": "刑法罪刑法定與責任主義",
+                "detail": "須嚴格審查本條規範前提是否該當，禁止不利行為人之類推適用；若行為後法律變更須併檢第2條從舊從輕原則，事實存疑依罪疑惟輕認定。",
+                "statute_refs": _valid_refs("刑法第1條", "刑法第2條", "刑事訴訟法第154條"),
+            })
+    elif subject == "刑事訴訟法":
+        out.append({
+            "node": "違法取證權衡與被告程序權利限制",
+            "basis": "刑事訴訟法第158-4條／憲法第16條",
+            "detail": "若違反本條法定程序取得證據，須依第158-4條權衡人權保障與公共利益決定證據能力，並檢視對被告辯護權與對質詰問權之侵害。",
+            "statute_refs": _valid_refs("刑事訴訟法第158-4條", "中華民國憲法第16條"),
+        })
+    elif subject == "民事訴訟法":
+        out.append({
+            "node": "程序補正、失權效與程序利益衡平抗辯",
+            "basis": "民事訴訟法程序保障",
+            "detail": "適用本條時須併審可補正事項是否已定期命補正（防止突襲性裁判），並檢核他造得否主張遲延提出失權效或程序利益不當侵害。",
+            "statute_refs": _valid_refs("民事訴訟法第249條", "民事訴訟法第277條"),
+        })
+    elif subject == "憲法":
+        out.append({
+            "node": "憲法第23條公益目的與比例原則審查",
+            "basis": "中華民國憲法第23條",
+            "detail": "對本條所涉憲法秩序或基本權之限制，須通過法律保留（授權明確性）與比例原則三階層檢驗，並依受限權屬性採寬鬆、中度或嚴格審查基準。",
+            "statute_refs": _valid_refs("中華民國憲法第23條", "中華民國憲法第7條"),
+        })
+    elif subject == "行政法":
+        out.append({
+            "node": "合法性要件、信賴保護與救濟期間抗辯",
+            "basis": "行政程序法一般法律原則",
+            "detail": "行政機關援用本條須符合法律保留、比例原則（第7條）、明確性與信賴保護；相對人主張救濟時須併審訴願前置與不變期間限制。",
+            "statute_refs": _valid_refs("行政程序法第7條", "行政訴訟法第107條"),
+        })
+    elif subject == "商事法":
+        out.append({
+            "node": "特別法優先、免責抗辯與除斥／時效檢核",
+            "basis": "商事特別法適用順序",
+            "detail": "本條屬商事特別規範，應優先於民法適用；並須併查當事人是否具法定免責抗辯（如相當注意、商業判斷或惡意例外）及法定除斥期間／時效經過。",
+            "statute_refs": _valid_refs("民法第144條", "公司法第23條"),
+        })
+    elif subject == "智慧財產與經濟法":
+        out.append({
+            "node": "合理使用、權利無效與權利耗盡抗辯",
+            "basis": "智慧財產法定抗辯體系",
+            "detail": "被控侵權時得併審法定合理使用、不具保護要件（無效抗辯／抗辯事由）、權利耗盡或善意先使用等免責例外。",
+            "statute_refs": _valid_refs("民事訴訟法第277條"),
+        })
+    elif subject == "勞動與社會法":
+        out.append({
+            "node": "最後手段性與勞工權益最低基準強行規定",
+            "basis": "勞動法保護原則",
+            "detail": "本條為勞動關係強行基準，不利於勞工之約定無效；雇主行使終止權或懲戒權時須符合最後手段性與比例原則。",
+            "statute_refs": _valid_refs("民法第71條"),
+        })
+    elif subject == "家事與強制執行":
+        out.append({
+            "node": "身分公益性／執行程序終結前限制",
+            "basis": "程序與實體界線",
+            "detail": "涉及身分關係公益者須併審職權探知限制；涉及強制執行異議或拍賣程序者須確認是否於「執行程序終結前」提起並具法定要件。",
+            "statute_refs": _valid_refs("民事訴訟法第400條"),
+        })
+    else:
+        # 民法及其他
+        if any(k in txt for k in ("請求", "賠償", "返還", "給付")):
+            out.append({
+                "node": "權利障礙、權利消滅與抗辯權審查",
+                "basis": "民法請求權基礎檢驗順序",
+                "detail": "應依序檢驗：①權利是否未發生（無效、撤銷、未屆條件）；②是否已消滅（清償、抵銷、免除、解除）；③是否具拒絕給付抗辯權（民法第144條時效抗辯、第148條權利濫用）。",
+                "statute_refs": _valid_refs("民法第144條", "民法第148條", "民法第125條"),
+            })
+        elif any(k in txt for k in ("取得", "登記", "所有權", "移轉", "處分")):
+            out.append({
+                "node": "善意受讓保護、登記效力與權利濫用抗辯",
+                "basis": "物權變動例外檢核",
+                "detail": "須併審相對人是否符合物權善意取得（動產第801條／第948條、不動產土地法第43條）及權利行使是否違反誠信原則（第148條）。",
+                "statute_refs": _valid_refs("民法第148條", "民法第801條", "土地法第43條"),
+            })
+        else:
+            out.append({
+                "node": "強行規定、公序良俗與誠信原則界線",
+                "basis": "民法總則效力審查",
+                "detail": "適用本條時須併審行為是否違反強制或禁止規定（第71條）、背於公共秩序善良風俗（第72條）或構成權利濫用（第148條）。",
+                "statute_refs": _valid_refs("民法第71條", "民法第72條", "民法第148條"),
+            })
+    return out
+
+
 def _extract_statutory_nodes(
     statute_key: str,
     law_name: str,
+    article_no: str,
+    subject: str,
     article_text: str,
     issues: List[Dict[str, Any]],
     catalog: FastGroundedCatalog,
+    track1_items: Optional[List[Dict[str, Any]]] = None,
+    track3_pitfalls: Optional[List[Dict[str, str]]] = None,
 ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
-    """自真實現行條文與對應正規爭點，剖析構成要件與抗辯／例外節點。"""
-    paras = [p.strip() for p in _PARAGRAPH_SPLIT_RE.split(article_text or "") if p.strip()]
+    """自真實現行條文（正確重組「項」與「款」）、爭點、Track 1 異說與 Track 3 盲點，剖析構成要件與抗辯／例外節點。"""
+    paras = _group_statutory_paragraphs(article_text or "")
     primary_nodes: List[Dict[str, Any]] = []
     defense_nodes: List[Dict[str, Any]] = []
 
-    if not paras:
-        paras = [article_text.strip()] if article_text.strip() else []
+    if not paras and (article_text or "").strip():
+        paras = [article_text.strip()]
 
     for idx, para in enumerate(paras, 1):
-        clean_p = re.sub(r"[ \t\u3000]+", " ", para).strip()
-        if not clean_p:
-            continue
-        inline_refs = _extract_inline_same_law_refs(clean_p, law_name, statute_key, catalog)
+        inline_refs = _extract_inline_same_law_refs(para, law_name, statute_key, catalog)
         all_refs = [statute_key] + [r for r in inline_refs if r != statute_key]
+        body_part, proviso_part = _split_paragraph_body_and_proviso(para)
+        is_multi = len(paras) > 1
+        term_lbl = f"第{idx}項" if is_multi else ""
 
-        # 拆解本文與但書／例外
-        if "但" in clean_p and not clean_p.startswith("但"):
-            main_part, proviso_part = clean_p.split("但", 1)
-            main_part = main_part.strip(" ，。；")
-            proviso_part = "但" + proviso_part.strip()
-            if main_part:
+        if proviso_part:
+            if body_part:
                 primary_nodes.append({
-                    "node": f"第{idx}項本文（原則規範）" if len(paras) > 1 else "本文原則規範",
-                    "basis": f"{statute_key}" + (f"第{idx}項" if len(paras) > 1 else ""),
-                    "detail": _clean_holding_summary(main_part, 150),
+                    "node": f"{term_lbl}本文（原則規範）" if is_multi else "本文原則規範",
+                    "basis": f"{statute_key}{term_lbl}",
+                    "detail": _clean_holding_summary(body_part, 200),
                     "statute_refs": all_refs[:5],
                 })
             defense_nodes.append({
-                "node": f"第{idx}項但書（例外／限制）" if len(paras) > 1 else "但書例外／抗辯",
-                "basis": f"{statute_key}" + (f"第{idx}項但書" if len(paras) > 1 else "但書"),
-                "detail": _clean_holding_summary(proviso_part, 150),
+                "node": f"{term_lbl}但書（例外／限制）" if is_multi else "但書例外／抗辯",
+                "basis": f"{statute_key}{term_lbl}但書",
+                "detail": _clean_holding_summary(proviso_part, 240),
                 "statute_refs": all_refs[:5],
             })
-        elif _EXCEPTION_CLAUSE_RE.search(clean_p) and idx > 1:
+        elif _EXCEPTION_CLAUSE_RE.search(body_part) and (idx > 1 or body_part.startswith(("但", "除"))):
             defense_nodes.append({
-                "node": f"第{idx}項例外／抗辯要件",
-                "basis": f"{statute_key}第{idx}項",
-                "detail": _clean_holding_summary(clean_p, 150),
+                "node": f"{term_lbl}例外／抗辯要件" if is_multi else "法定例外／抗辯要件",
+                "basis": f"{statute_key}{term_lbl}",
+                "detail": _clean_holding_summary(body_part, 220),
                 "statute_refs": all_refs[:5],
             })
         else:
             primary_nodes.append({
-                "node": f"第{idx}項規範" if len(paras) > 1 else "核心構成要件與法律效果",
-                "basis": f"{statute_key}" + (f"第{idx}項" if len(paras) > 1 else ""),
-                "detail": _clean_holding_summary(clean_p, 160),
+                "node": f"{term_lbl}規範" if is_multi else "核心構成要件與法律效果",
+                "basis": f"{statute_key}{term_lbl}",
+                "detail": _clean_holding_summary(body_part, 240),
                 "statute_refs": all_refs[:5],
             })
         if len(primary_nodes) >= 5 and len(defense_nodes) >= 4:
             break
 
-    # 若條文出現「前項」「準用」「除另有規定外」而尚未抽出抗辯節點，補充結構化檢核節點
+    # 補充條文內隱含之除外／準用／消滅時效線索
     if not defense_nodes:
         m_exc = _EXCEPTION_CLAUSE_RE.search(article_text or "")
         if m_exc:
             defense_nodes.append({
                 "node": "法定例外／消極要件",
                 "basis": statute_key,
-                "detail": _clean_holding_summary(m_exc.group(0), 140),
+                "detail": _clean_holding_summary(m_exc.group(0), 180),
                 "statute_refs": [statute_key],
             })
         elif "準用" in (article_text or ""):
@@ -599,6 +839,35 @@ def _extract_statutory_nodes(
                 "detail": "準用時須審查待決事項之法理性質是否與被準用規範相容，不得機械套用。",
                 "statute_refs": [statute_key],
             })
+
+    # 補充 Track 1 真實 opposing_or_superseded_view 異說／變更警示
+    for t1 in track1_items or []:
+        opp = str(t1.get("opposing_or_superseded_view") or "").strip()
+        if opp and len(defense_nodes) < 5:
+            cno = str(t1.get("case_no") or "").strip()
+            defense_nodes.append({
+                "node": f"實務異說／舊見解檢核（{cno[:20]}）" if cno else "實務異說／已變更見解檢核",
+                "basis": cno or "track1_llm",
+                "detail": _clean_holding_summary(opp, 180),
+                "statute_refs": [statute_key],
+            })
+
+    # 補充 Track 3 真實評分標準扣分盲點 common_pitfalls
+    for pf in track3_pitfalls or []:
+        if len(defense_nodes) >= 6:
+            break
+        defense_nodes.append({
+            "node": "考試抗辯／扣分盲點提示",
+            "basis": pf["basis"],
+            "detail": pf["pitfall"],
+            "statute_refs": [statute_key],
+        })
+
+    # 保證 defense_nodes 永遠非空且具實質法學檢核價值
+    if not defense_nodes:
+        defense_nodes.extend(
+            _build_doctrinal_defense_fallback(statute_key, law_name, article_no, article_text, subject, catalog)
+        )
 
     # 補充 DB 真實 canonical_issues 爭點錨點
     for iss in issues[:4]:
@@ -615,9 +884,17 @@ def _extract_statutory_nodes(
             primary_nodes.append({
                 "node": f"核心考點：{title}",
                 "basis": "canonical_issues",
-                "detail": _clean_holding_summary(summary or title, 160),
+                "detail": _clean_holding_summary(summary or title, 180),
                 "statute_refs": valid_iss_refs[:5],
             })
+
+    if not primary_nodes:
+        primary_nodes.append({
+            "node": "核心構成要件與法律效果",
+            "basis": statute_key,
+            "detail": make_article_excerpt(article_text, max_chars=240),
+            "statute_refs": [statute_key],
+        })
 
     return primary_nodes[:8], defense_nodes[:6]
 
@@ -685,13 +962,7 @@ def _load_native_overrides(overrides_path: Optional[Path]) -> Dict[str, Dict[str
 
 
 def _is_procedural_dismissal(case_no: str, holding: str) -> bool:
-    cno = str(case_no or "").strip()
-    h = str(holding or "").strip()
-    if "憲裁字" in cno:
-        return True
-    if h and _PROCEDURAL_DISMISSAL_RE.search(h) and len(h) <= 30:
-        return True
-    return False
+    return is_procedural_dismissal(case_no=case_no, text="", holding=holding)
 
 
 def _collect_all_data_and_signals(
@@ -1331,6 +1602,7 @@ def build_statute_system_trees(
     kg_db_path: Optional[Path] = None,
     chlaw_path: Optional[Path] = None,
     track1_path: Optional[Path] = None,
+    track3_path: Optional[Path] = None,
     overrides_path: Optional[Path] = None,
     output_dir: Optional[Path] = None,
     write_outputs: bool = True,
@@ -1343,6 +1615,7 @@ def build_statute_system_trees(
     catalog = FastGroundedCatalog(chlaw_path=chlaw_path)
     collected = _collect_all_data_and_signals(idx_db, kg_db, catalog)
     track1_by_statute, track1_loaded = _load_track1_insights(track1_path, catalog)
+    track3_by_statute, track3_loaded = _load_track3_pitfalls(track3_path, catalog)
     overrides = _load_native_overrides(overrides_path)
 
     signals = collected["signals"]
@@ -1375,6 +1648,7 @@ def build_statute_system_trees(
         cnt = signals[sk]
         issues = issues_by_statute.get(sk, [])
         t1_items = track1_by_statute.get(sk, [])
+        t3_items = track3_by_statute.get(sk, [])
         if t1_items:
             track1_enriched_statutes += 1
 
@@ -1386,7 +1660,10 @@ def build_statute_system_trees(
             source_backend = "native_llm"
             prim_nodes = _sanitize_override_nodes(ov.get("primary_claim_or_rule") or [], sk, catalog)
             def_nodes = _sanitize_override_nodes(ov.get("defenses_and_exceptions") or [], sk, catalog)
-            auto_prim, auto_def = _extract_statutory_nodes(sk, law_name, art_text, issues, catalog)
+            auto_prim, auto_def = _extract_statutory_nodes(
+                sk, law_name, article_no, subject, art_text, issues, catalog,
+                track1_items=t1_items, track3_pitfalls=t3_items,
+            )
             if not prim_nodes:
                 prim_nodes = auto_prim
             if not def_nodes:
@@ -1394,7 +1671,10 @@ def build_statute_system_trees(
             curated_cross = ov.get("cross_code_links") or []
             curated_conc = ov.get("concurrence_and_related") or []
         else:
-            prim_nodes, def_nodes = _extract_statutory_nodes(sk, law_name, art_text, issues, catalog)
+            prim_nodes, def_nodes = _extract_statutory_nodes(
+                sk, law_name, article_no, subject, art_text, issues, catalog,
+                track1_items=t1_items, track3_pitfalls=t3_items,
+            )
             curated_conc = []
 
         same_links, cross_links = _build_kg_links(
@@ -1524,6 +1804,15 @@ def build_statute_system_trees(
             "insights_loaded": track1_loaded,
             "statutes_enriched": track1_enriched_statutes,
         },
+        "track3_enrichment": {
+            "path": str(Path(track3_path) if track3_path else DEFAULT_TRACK3_PATH),
+            "rubrics_loaded": track3_loaded,
+            "statutes_with_pitfalls": len(track3_by_statute),
+        },
+        "tree_completeness": {
+            "empty_primary_count": sum(1 for r in records if not r["requirement_tree"]["primary_claim_or_rule"]),
+            "empty_defense_count": sum(1 for r in records if not r["requirement_tree"]["defenses_and_exceptions"]),
+        },
         "source_backend_distribution": dict(backend_counter),
         "subject_distribution": dict(subj_counter.most_common()),
         "top_laws_distribution": dict(law_counter.most_common(30)),
@@ -1570,6 +1859,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Build Top 500 Grounded Statute System Trees (Track 5)")
     parser.add_argument("--top-k", type=int, default=500, help="Number of top statutes to build (default: 500)")
     parser.add_argument("--track1-path", type=str, default=None, help="Optional Track 1 refined_judgment_insights.jsonl")
+    parser.add_argument("--track3-path", type=str, default=None, help="Optional Track 3 distilled_exam_rubrics.jsonl")
     parser.add_argument("--overrides-path", type=str, default=None, help="Optional native_llm_overrides.json")
     parser.add_argument("--output-dir", type=str, default=None, help="Output directory (default: data/llm_enrichment/track5_systree)")
     args = parser.parse_args(argv)
@@ -1577,6 +1867,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     res = build_statute_system_trees(
         top_k=args.top_k,
         track1_path=Path(args.track1_path) if args.track1_path else None,
+        track3_path=Path(args.track3_path) if args.track3_path else None,
         overrides_path=Path(args.overrides_path) if args.overrides_path else None,
         output_dir=Path(args.output_dir) if args.output_dir else None,
         write_outputs=True,

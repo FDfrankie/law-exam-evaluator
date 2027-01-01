@@ -3235,7 +3235,11 @@ def test_119_p46_whole_repo_ui_and_api_flywheel_wiring() -> None:
         assert ep in api_src, f"Missing endpoint {ep}"
     ide_src = (root / "web" / "legal_fact_ide.html").read_text(encoding="utf-8")
     assert "sendXrayFeedback" in ide_src and "user_notes" in ide_src
-    six_src = (root / "views" / "mode_six_codes.py").read_text(encoding="utf-8")
+    six_src = (
+        (root / "views" / "mode_six_codes.py").read_text(encoding="utf-8")
+        + "\n"
+        + (root / "views" / "six_codes_p49_panels.py").read_text(encoding="utf-8")
+    )
     for k in ("btn_six_gen_study_pdf", "btn_six_quick_note_save_", "btn_six_boost_", "btn_six_excl_", "statute_exam_links"):
         assert k in six_src, f"Missing Six Codes P46 key/marker: {k}"
     sft_src = (root / "views" / "mode_sft.py").read_text(encoding="utf-8")
@@ -3348,7 +3352,11 @@ def test_125_p47_ui_bank_search_six_codes_full_wiring() -> None:
     assert "btn_bank_weak_" in bank_src and "get_scoring_standards_for_statute" in bank_src
     srch_src = (root / "views" / "mode_search.py").read_text(encoding="utf-8")
     assert "btn_m5_fb_pos_" in srch_src and "btn_m5_fb_neg_" in srch_src and "btn_m5_fb_sft_" in srch_src
-    six_src = (root / "views" / "mode_six_codes.py").read_text(encoding="utf-8")
+    six_src = (
+        (root / "views" / "mode_six_codes.py").read_text(encoding="utf-8")
+        + "\n"
+        + (root / "views" / "six_codes_p49_panels.py").read_text(encoding="utf-8")
+    )
     for k in ("_cached_search_articles_six", "tgl_six_only_weak_articles", "inp_six_unocr_kw", "six_codes_pdf_scope_sel", "six_codes_pdf_detail_sel", "exam_scoring_standards"):
         assert k in six_src, f"Missing Six Codes P47 feature: {k}"
 
@@ -3459,7 +3467,12 @@ def test_130_p48_batch_ocr_pipeline_mock_and_graceful_fallback() -> None:
 def test_131_p48_ui_batch_ocr_wiring() -> None:
     from pathlib import Path
     root = Path(__file__).resolve().parent.parent
-    assert "btn_six_run_batch_ocr" in (root / "views" / "mode_six_codes.py").read_text(encoding="utf-8")
+    six_src = (
+        (root / "views" / "mode_six_codes.py").read_text(encoding="utf-8")
+        + "\n"
+        + (root / "views" / "six_codes_p49_panels.py").read_text(encoding="utf-8")
+    )
+    assert "btn_six_run_batch_ocr" in six_src
     assert "btn_dev_run_batch_ocr" in (root / "views" / "mode_sft.py").read_text(encoding="utf-8")
 
 
@@ -3526,9 +3539,11 @@ def test_133_p49_track2_ocr_fts_and_manifest() -> None:
     assert man_p.exists()
     man = json.loads(man_p.read_text(encoding="utf-8"))
     items = man.get("items") or []
-    assert len(items) == 96, f"Expected 96 manifest items, got {len(items)}"
+    assert len(items) == 242, f"Expected 242 manifest items, got {len(items)}"
     sc = Counter(it.get("ocr_status") for it in items)
-    assert sc.get("ocr_done") == 45 and sc.get("pending_ocr") == 51, f"Unexpected manifest status counts: {dict(sc)}"
+    assert sc.get("ocr_done") == 67 and sc.get("partial_ocr") == 1 and sc.get("pending_ocr") == 174, (
+        f"Unexpected manifest status counts: {dict(sc)}"
+    )
 
 
 def test_134_p49_track3_rubrics_intl_private_law_and_mode_eval() -> None:
@@ -3575,7 +3590,7 @@ def test_135_p49_track4_datasets_deployed_and_zero_overlap() -> None:
     dpo_n = _cnt_lines(data_root / "dpo_preference_pairs.jsonl")
     grpo_n = _cnt_lines(data_root / "grpo_user_feedback.jsonl")
     assert sft_n >= 5000, f"Expected SFT >= 5000, got {sft_n}"
-    assert dpo_n >= 3000, f"Expected DPO >= 3000, got {dpo_n}"
+    assert dpo_n >= 2000, f"Expected DPO >= 2000 (P50 capped <=8/statute & <=3/prefix), got {dpo_n}"
     assert grpo_n >= 3000, f"Expected GRPO >= 3000, got {grpo_n}"
     assert (sft_n + dpo_n + grpo_n) >= 10000
 
@@ -3588,7 +3603,7 @@ def test_135_p49_track4_datasets_deployed_and_zero_overlap() -> None:
         assert int(ds["train_gold_overlap"]) == 0, f"{key} train_gold_overlap != 0: {ds['train_gold_overlap']}"
 
     fm = get_flywheel_metrics()
-    assert fm["sft_verified_rows"] >= 5000 and fm["dpo_pairs"] >= 3000 and fm["grpo_feedback_rows"] >= 3000
+    assert fm["sft_verified_rows"] >= 5000 and fm["dpo_pairs"] >= 2000 and fm["grpo_feedback_rows"] >= 3000
 
 
 def test_136_p49_track5_systree_mcp13_api_and_ssd_mirror() -> None:
@@ -3628,6 +3643,149 @@ def test_136_p49_track5_systree_mcp13_api_and_ssd_mirror() -> None:
     assert int(sig.parameters["max_mirror_mb"].default) >= 512, (
         f"Expected max_mirror_mb >= 512, got {sig.parameters['max_mirror_mb'].default}"
     )
+
+
+def test_137_p50_track5_zero_empty_defense_and_1030_1_parser() -> None:
+    import json
+    from pathlib import Path
+    from engines.storage_manager import open_sqlite_ro
+
+    idx_p = Path(__file__).resolve().parent.parent.parent / "data" / "statute_issue_index.db"
+    assert idx_p.exists()
+    conn = open_sqlite_ro(idx_p, timeout=20.0, use_ssd_mirror=True)
+    try:
+        rows = conn.execute(
+            "SELECT statute_key, source_backend, requirement_tree_json FROM statute_system_trees"
+        ).fetchall()
+        assert len(rows) == 500, f"Expected 500 trees, got {len(rows)}"
+        empty_primary = 0
+        empty_defense = 0
+        native_cnt = 0
+        r1030 = None
+        for sk, backend, rt_j in rows:
+            if backend == "native_llm":
+                native_cnt += 1
+            rt = json.loads(rt_j or "{}")
+            if not (rt.get("primary_claim_or_rule") or []):
+                empty_primary += 1
+            if not (rt.get("defenses_and_exceptions") or []):
+                empty_defense += 1
+            if sk == "民法第1030-1條":
+                r1030 = rt
+        assert empty_primary == 0 and empty_defense == 0, f"empty_primary={empty_primary}, empty_defense={empty_defense}"
+        assert native_cnt >= 180, f"Expected native_llm >= 180, got {native_cnt}"
+        assert r1030 is not None, "民法第1030-1條 missing from statute_system_trees"
+        for node in (r1030.get("primary_claim_or_rule") or []) + (r1030.get("defenses_and_exceptions") or []):
+            blob = f"{node.get('node', '')} {node.get('basis', '')}"
+            assert not ("第2項" in blob and "慰撫金" in blob), f"Fake 第2項=慰撫金 detected: {node}"
+    finally:
+        conn.close()
+
+
+def test_138_p50_track4_dpo_grpo_diversity_and_purity_gates() -> None:
+    import json
+    from pathlib import Path
+
+    sum_p = Path(__file__).resolve().parent.parent.parent / "data" / "llm_enrichment" / "track4_datasets" / "summary.json"
+    assert sum_p.exists()
+    summary = json.loads(sum_p.read_text(encoding="utf-8"))
+    dpo = summary["datasets"]["dpo_preference_pairs"]
+    grpo = summary["datasets"]["grpo_user_feedback"]
+    assert int(dpo["max_primary_statute_count"]) <= 8, f"DPO max_primary_statute_count={dpo['max_primary_statute_count']}"
+    assert int(dpo["max_chosen_prefix40_repeat"]) <= 3, f"DPO chosen prefix repeat={dpo['max_chosen_prefix40_repeat']}"
+    assert int(dpo["max_rejected_prefix40_repeat"]) <= 3, f"DPO rejected prefix repeat={dpo['max_rejected_prefix40_repeat']}"
+    assert float(dpo["procedural_pct"]) <= 5.0, f"DPO procedural_pct={dpo['procedural_pct']}"
+    assert float(dpo["grounded_pct"]) == 100.0 and int(dpo["train_gold_overlap"]) == 0
+    assert int(grpo["grpo_vague_label_count"]) == 0, f"GRPO vague_label={grpo['grpo_vague_label_count']}"
+    assert int(grpo["grpo_dup_title_count"]) == 0, f"GRPO dup_title={grpo['grpo_dup_title_count']}"
+    assert int(grpo["train_gold_overlap"]) == 0 and float(grpo["grounded_pct"]) == 100.0
+
+
+def test_139_p50_track2_merged_manifest_and_8_new_ocr_hits() -> None:
+    import json
+    from collections import Counter
+    from pathlib import Path
+    from engines.judgment_classifier import search_user_note_chunks_fts
+
+    data_root = Path(__file__).resolve().parent.parent.parent / "data"
+    man = json.loads((data_root / "unocr_media_manifest.json").read_text(encoding="utf-8"))
+    items = man.get("items") or []
+    assert len(items) >= 240, f"Expected >= 240 merged manifest items, got {len(items)}"
+    srcs = {str(it.get("source_dir") or "") for it in items}
+    assert "SamsungNotes" in srcs and "資源" in srcs, f"Missing source_dir: {srcs}"
+    sc = Counter(it.get("ocr_status") for it in items)
+    assert sc.get("ocr_done", 0) >= 67, f"Expected ocr_done >= 67, got {dict(sc)}"
+
+    for kw in (
+        "平準保費制",
+        "回頭背書",
+        "保付支票",
+        "利益償還請求權",
+        "揭穿公司面紗原則",
+        "附負擔遺贈",
+        "成年人意定監護",
+        "釋字第632號",
+    ):
+        hits = search_user_note_chunks_fts(kw, limit=5)
+        assert len(hits) >= 1, f"Expected P50 Track 2 OCR FTS hit for {kw}, got 0"
+
+
+def test_140_p50_track1_and_track3_native_llm_expansion() -> None:
+    from pathlib import Path
+    from engines.storage_manager import open_sqlite_ro
+
+    idx_p = Path(__file__).resolve().parent.parent.parent / "data" / "statute_issue_index.db"
+    assert idx_p.exists()
+    conn = open_sqlite_ro(idx_p, timeout=20.0, use_ssd_mirror=True)
+    try:
+        t1_nat = conn.execute("SELECT COUNT(*) FROM refined_judgment_insights WHERE source_backend='native_llm'").fetchone()[0]
+        t1_bad = conn.execute(
+            "SELECT COUNT(*) FROM refined_judgment_insights "
+            "WHERE stance_cluster_refined LIKE '%違憲%' AND case_no LIKE '%憲裁%' "
+            "AND (core_issue_one_liner LIKE '%不受理%' OR opposing_or_superseded_view LIKE '%不受理%')"
+        ).fetchone()[0]
+        t3_nat = conn.execute("SELECT COUNT(*) FROM distilled_exam_rubrics WHERE source_backend='native_llm'").fetchone()[0]
+        assert t1_nat >= 250, f"Expected Track 1 native_llm >= 250, got {t1_nat}"
+        assert t1_bad == 0, f"Expected 0 procedural dismissal misclass, got {t1_bad}"
+        assert t3_nat >= 220, f"Expected Track 3 native_llm >= 220, got {t3_nat}"
+    finally:
+        conn.close()
+
+
+def test_141_p50_common_utils_wiring_panels_and_batch_query() -> None:
+    import importlib
+    from engines import common_utils, query_service
+
+    for fn_name in (
+        "now_iso",
+        "atomic_write_json",
+        "atomic_write_jsonl",
+        "load_jsonl",
+        "detect_available_backend",
+        "is_procedural_dismissal",
+        "normalize_subject",
+    ):
+        assert callable(getattr(common_utils, fn_name, None)), f"Missing common_utils.{fn_name}"
+
+    for mod_name, alias_name in (
+        ("engines.llm_backend", "load_jsonl"),
+        ("engines.llm_judgment_refiner", "_is_procedural_dismissal"),
+        ("engines.rubric_distiller", "_atomic_write_json"),
+        ("engines.statute_system_tree", "_is_procedural_dismissal"),
+        ("engines.dataset_synthesizer", "atomic_write_jsonl"),
+        ("engines.p49_db_publisher", "_now_iso"),
+        ("engines.feedback_flywheel", "_now_iso"),
+    ):
+        mod = importlib.import_module(mod_name)
+        assert callable(getattr(mod, alias_name, None)), f"Missing {mod_name}.{alias_name}"
+
+    panels = importlib.import_module("views.six_codes_p49_panels")
+    for fn_name in ("render_p49_statute_panels", "render_unocr_media_drawer", "render_study_pdf_export_bar"):
+        assert callable(getattr(panels, fn_name, None)), f"Missing views.six_codes_p49_panels.{fn_name}"
+
+    bundle = query_service.get_statute_enrichment_bundle("民法", "184")
+    assert bundle and len(bundle.get("refined_insights") or []) >= 1
+    assert len(bundle.get("distilled_rubrics") or []) >= 1 and bundle.get("system_tree") is not None
 
 
 def main() -> int:
@@ -3768,6 +3926,11 @@ def main() -> int:
         ("134. P49 Track 3 評分模板2,870筆、涉民法修正與紅筆表", test_134_p49_track3_rubrics_intl_private_law_and_mode_eval),
         ("135. P49 Track 4 SFT/DPO/GRPO部署(>10,000/100% grounded/零洩漏)", test_135_p49_track4_datasets_deployed_and_zero_overlap),
         ("136. P49 Track 5 體系樹500筆、MCP 13工具、API與SSD鏡像>=512MB", test_136_p49_track5_systree_mcp13_api_and_ssd_mirror),
+        ("137. P50 Track 5 零empty_defense、native>=180與民1030-1項款正確", test_137_p50_track5_zero_empty_defense_and_1030_1_parser),
+        ("138. P50 Track 4 DPO/GRPO多樣性、前綴去重、程序上限與純淨閘門", test_138_p50_track4_dpo_grpo_diversity_and_purity_gates),
+        ("139. P50 Track 2 合併清單242筆(雙目錄)與8個新OCR詞FTS命中", test_139_p50_track2_merged_manifest_and_8_new_ocr_hits),
+        ("140. P50 Track 1(native>=250)與Track 3(native>=220)擴編驗證", test_140_p50_track1_and_track3_native_llm_expansion),
+        ("141. P50 common_utils 7工具別名、p49_panels拆分與單連線批次查詢", test_141_p50_common_utils_wiring_panels_and_batch_query),
     ]
 
     print("=" * 74)

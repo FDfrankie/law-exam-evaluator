@@ -41,6 +41,14 @@ if str(CODE_DIR) not in sys.path:
     sys.path.insert(0, str(CODE_DIR))
 
 from config import DATA_DIR, get_gemini_api_key
+from engines.common_utils import (
+    _tcp_port_open as _probe_tcp_port,
+    atomic_write_json as _atomic_write_json,
+    atomic_write_jsonl as _atomic_write_jsonl,
+    detect_available_backend as _cu_detect_available_backend,
+    normalize_subject as _cu_normalize_subject,
+    now_iso as _utc_now_iso,
+)
 from engines.statute_registry import (
     CANON_STATUTE_STRICT_RE,
     cn_or_arabic_to_int,
@@ -184,21 +192,8 @@ _SUBJ_NORM_MAP: Dict[str, str] = {
 
 
 def normalize_subject(domain: str, topic: str = "", statutes: Optional[List[str]] = None) -> str:
-    d = str(domain or "").strip()
-    if d in _SUBJ_NORM_MAP and _SUBJ_NORM_MAP[d] != "大法庭與決議":
-        return _SUBJ_NORM_MAP[d]
-    blob = f"{topic} {' '.join(statutes or [])}"
-    if "行政大法庭" in blob or "行政訴訟" in blob or "最高行政法院" in blob:
-        return "行政法"
-    if "刑事大法庭" in blob or "刑事庭會議" in blob:
-        return "刑法"
-    if "民事大法庭" in blob or "民事庭會議" in blob:
-        return "民法"
-    return _SUBJ_NORM_MAP.get(d, d or "綜合")
-
-
-def _utc_now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+    raw = str(domain or "").strip()
+    return _cu_normalize_subject(raw, default=raw or "綜合", topic=topic, statutes=statutes)
 
 
 def compute_rubric_id(source_id: str, source_file: str) -> str:
@@ -206,28 +201,28 @@ def compute_rubric_id(source_id: str, source_file: str) -> str:
     return f"rb_{hashlib.sha1(raw).hexdigest()[:16]}"
 
 
-def _probe_tcp_port(host: str, port: int, timeout: float = 0.25) -> bool:
-    try:
-        with socket.create_connection((host, port), timeout=timeout):
-            return True
-    except OSError:
-        return False
-
-
 def detect_available_backend() -> Dict[str, Any]:
-    """自動偵測可用的 LLM 後端（外部 API / 本機 Ollama/vLLM / 離線回退）。"""
-    gemini_key = get_gemini_api_key()
-    if gemini_key:
-        return {"backend": "api_llm", "provider": "gemini", "available": True}
-    if os.getenv("OPENAI_API_KEY", "").strip():
-        return {"backend": "api_llm", "provider": "openai", "available": True}
-    if os.getenv("ANTHROPIC_API_KEY", "").strip():
-        return {"backend": "api_llm", "provider": "anthropic", "available": True}
-    if os.getenv("OLLAMA_HOST", "").strip() or _probe_tcp_port("127.0.0.1", 11434):
-        return {"backend": "api_llm", "provider": "ollama_local", "available": True}
-    if os.getenv("VLLM_BASE_URL", "").strip() or _probe_tcp_port("127.0.0.1", 8000):
-        return {"backend": "api_llm", "provider": "vllm_local", "available": True}
-    return {"backend": "grounded_distill", "provider": "offline_deterministic", "available": False}
+    """自動偵測可用的 LLM 後端（委派 `engines.common_utils.detect_available_backend`）。"""
+    det = _cu_detect_available_backend()
+    if det.get("available"):
+        return det
+    # 補檢查 Streamlit secrets / BYOK 金鑰
+    if get_gemini_api_key():
+        return {
+            **det,
+            "backend": "api_llm",
+            "source_backend": "api_llm",
+            "provider": "gemini",
+            "tier": 1,
+            "available": True,
+        }
+    return {
+        **det,
+        "backend": "grounded_distill",
+        "source_backend": "grounded_distill",
+        "provider": "offline_deterministic",
+        "available": False,
+    }
 
 
 def _expand_local_aliases(text: str) -> str:
@@ -496,6 +491,15 @@ def _parse_rubric_sections(excerpt: str) -> Dict[str, str]:
     return out
 
 
+def _clean_fact_glyphs(s: str) -> str:
+    """清除裁判清單項次符號與私用區亂碼（如 ⒊ / ㈡ /  / ①）。"""
+    t = str(s or "").strip()
+    t = re.sub(r"[\uf000-\uf8ff\u2460-\u24ff\u3220-\u325f]+", "", t)
+    t = re.sub(r"^(?:[一二三四五六七八九十]+[、\.．]|\d+[\.、．\)）]|\([一二三四五六七八九十\d]+\)|（[一二三四五六七八九十\d]+）)\s*", "", t)
+    t = re.sub(r"\s+", " ", t).strip()
+    return t
+
+
 def _extract_case_subsumption_facts(judgment_text: str, topic: str, *, max_items: int = 3) -> List[str]:
     """從真實 `judgment_text` 抽取具體涵攝事實／法院認定錨點（排除程式性套語）。"""
     if not judgment_text:
@@ -550,9 +554,11 @@ def _extract_case_subsumption_facts(judgment_text: str, topic: str, *, max_items
         if 35 <= len(sent) <= 130:
             sc += 2
         if sc >= 3:
-            cleaned = re.sub(r"^[\d一二三四五六七八九十]+[\.、）\)]+\s*", "", sent).strip()
+            cleaned = _clean_fact_glyphs(sent)
             if len(cleaned) >= 20:
-                scored.append((sc, cleaned + "。"))
+                if not cleaned.endswith(("。", "？", "！")):
+                    cleaned += "。"
+                scored.append((sc, cleaned))
 
     scored.sort(key=lambda x: (-x[0], len(x[1])))
     out: List[str] = []
@@ -804,18 +810,23 @@ def _distill_single_record(
         views = flagship_override.get("majority_and_minority_views") or (
             topic_refinement.get("majority_and_minority_views") if topic_refinement else parsed_views
         )
-        raw_facts = list(flagship_override.get("key_subsumption_facts") or [])
+        raw_facts = [_clean_fact_glyphs(f) for f in (flagship_override.get("key_subsumption_facts") or []) if str(f).strip()]
         for cf in case_facts:
             if len(raw_facts) >= 5:
                 break
-            if cf not in raw_facts:
-                raw_facts.append(cf)
-        facts = [f for f in raw_facts if str(f).strip()][:5]
-        keywords = _extract_keywords_clean(
-            eff_topic, eff_excerpt,
-            seed_keywords=flagship_override.get("must_hit_keywords") or (topic_refinement.get("must_hit_keywords") if topic_refinement else None),
-            min_k=3, max_k=10,
-        )
+            cf_c = _clean_fact_glyphs(cf)
+            if cf_c and cf_c not in raw_facts:
+                raw_facts.append(cf_c)
+        facts = [f if f.endswith(("。", "？", "！")) else (f + "。") for f in raw_facts if f][:5]
+        seed_kw = flagship_override.get("must_hit_keywords") or (topic_refinement.get("must_hit_keywords") if topic_refinement else None)
+        if seed_kw and len(seed_kw) >= 4:
+            keywords = _extract_keywords_clean(seed_keywords=seed_kw, min_k=4, max_k=8)
+        else:
+            keywords = _extract_keywords_clean(
+                eff_topic, eff_excerpt,
+                seed_keywords=seed_kw,
+                min_k=4, max_k=8,
+            )
         pitfalls = list(flagship_override.get("common_pitfalls") or (topic_refinement.get("common_pitfalls") if topic_refinement else []))[:5]
         if flagship_override.get("exam_year_subject"):
             exam_year_subject = str(flagship_override["exam_year_subject"]).strip()
@@ -935,35 +946,7 @@ def _load_existing_jsonl(jsonl_path: Path) -> Dict[str, Dict[str, Any]]:
     return existing
 
 
-def _atomic_write_jsonl(path: Path, records: List[Dict[str, Any]]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=".rubrics_", suffix=".jsonl.tmp", dir=str(path.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
-            for rec in records:
-                fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(tmp_name, str(path))
-    except Exception:
-        if os.path.exists(tmp_name):
-            os.unlink(tmp_name)
-        raise
-
-
-def _atomic_write_json(path: Path, payload: Dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=".summary_", suffix=".json.tmp", dir=str(path.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
-            json.dump(payload, fh, ensure_ascii=False, indent=2)
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(tmp_name, str(path))
-    except Exception:
-        if os.path.exists(tmp_name):
-            os.unlink(tmp_name)
-        raise
+# Atomic writers delegated to engines.common_utils (_atomic_write_jsonl / _atomic_write_json)
 
 
 def export_prompts_json(
@@ -1023,6 +1006,7 @@ def distill_all_rubrics(
     backend: str = "auto",
     resume: bool = False,
     limit: Optional[int] = None,
+    reuse_facts_from: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """執行 Track 3 全量評分標準蒸餾，寫入 JSONL 與 summary.json。"""
     t0 = time.perf_counter()
@@ -1036,6 +1020,11 @@ def distill_all_rubrics(
     flagship_map: Dict[str, Dict[str, Any]] = native_cp["flagship_records"]
 
     existing_map = _load_existing_jsonl(output_jsonl) if resume else {}
+    reuse_map: Dict[Tuple[str, str], Dict[str, Any]] = {}
+    if reuse_facts_from and Path(reuse_facts_from).exists():
+        for obj in _load_existing_jsonl(Path(reuse_facts_from)).values():
+            reuse_map[(str(obj.get("source_id") or ""), str(obj.get("source_file") or ""))] = obj
+        logger.info("Loaded %d cached records for fast fact/statute reuse from %s", len(reuse_map), reuse_facts_from)
 
     conn = open_sqlite_ro(db_path, timeout=30.0)
     try:
@@ -1066,23 +1055,20 @@ def distill_all_rubrics(
     total_work = len(work_rows)
     logger.info("Starting distillation: %d DB rows, %d extra raw files, %d topic rubrics, %d flagships",
                 total_work, len(extra_files), len(topic_map), len(flagship_map))
-    # 平行預讀原始 scoring_standards JSON（對 DriveFS 大幅減少 I/O 等待）
-    needed_files = sorted({str(r[10] or "") for r in work_rows if r[10]} | ({p.name for p in extra_files} if limit is None else set()))
+    # 僅在未提供完整 reuse_map 時才預讀原始 scoring_standards JSON（對 DriveFS 大幅減少 I/O 等待）
+    needed_files = sorted({
+        str(r[10] or "") for r in work_rows
+        if r[10] and (str(r[0] or ""), str(r[10] or "")) not in reuse_map
+    } | ({p.name for p in extra_files} if limit is None else set()))
     if raw_dir.exists() and needed_files:
-        from concurrent.futures import ThreadPoolExecutor
-        def _load_one(fname: str) -> Tuple[str, Dict[str, Any]]:
+        for fname in needed_files:
             fp = raw_dir / fname
-            if not fp.exists():
-                return fname, {}
             try:
                 with open(fp, "r", encoding="utf-8", errors="replace") as fh:
                     parsed = json.load(fh)
-                return fname, (parsed if isinstance(parsed, dict) else {})
+                raw_cache[fname] = parsed if isinstance(parsed, dict) else {}
             except Exception:
-                return fname, {}
-        with ThreadPoolExecutor(max_workers=8) as ex:
-            for fn, obj in ex.map(_load_one, needed_files):
-                raw_cache[fn] = obj
+                raw_cache[fname] = {}
         logger.info("Preloaded %d raw scoring_standards JSON files in %.1fs", len(raw_cache), time.perf_counter() - t0)
 
     for idx_row, row in enumerate(work_rows, 1):
@@ -1106,25 +1092,74 @@ def distill_all_rubrics(
             resumed_count += 1
             continue
 
-        rj = _read_raw_standard_json(raw_dir, source_file, raw_cache)
-        t_ref = _match_topic_key(topic, excerpt, topic_map)
-        f_ovr = flagship_map.get(std_id)
+        reused = reuse_map.get((std_id, source_file))
+        if reused is not None and source_file not in raw_cache:
+            # 沿用先前從真實 judgment_text 擷取且已扎根驗證之案號、法條與事實錨點
+            rj = {}
+            t_ref = _match_topic_key(topic, excerpt, topic_map)
+            f_ovr = flagship_map.get(std_id)
+            rec, delta = _distill_single_record(
+                source_id=std_id,
+                source_file=source_file,
+                canonical_statute_db=canon_st,
+                domain=domain,
+                topic=topic,
+                keyword=keyword,
+                precedent_reference=prec,
+                rubric_excerpt=excerpt,
+                case_url=case_url,
+                raw_json=rj,
+                topic_refinement=t_ref,
+                flagship_override=f_ovr,
+                api_caller=api_caller,
+            )
+            # 補回已由原始裁判驗證之 case_no / exam_year_subject / statute_refs / case facts
+            if reused.get("case_no") and not rec.get("case_no"):
+                rec["case_no"] = reused["case_no"]
+            if reused.get("exam_year_subject") and not (f_ovr and f_ovr.get("exam_year_subject")):
+                rec["exam_year_subject"] = reused["exam_year_subject"]
+            # 合併已驗證法條（重跑嚴格驗證）
+            merged_st = list(rec["statute_refs"])
+            for st in reused.get("statute_refs") or []:
+                if st not in merged_st and len(merged_st) < 10:
+                    if validate_statute_ref(st, domain=domain):
+                        merged_st.append(st)
+            rec["statute_refs"] = merged_st
+            rec["grounded_ok"] = verify_all_statutes_grounded(merged_st)
+            # 若無 flagship 專屬事實，沿用先前的真實裁判個案事實
+            if not f_ovr:
+                clean_prev = [_clean_fact_glyphs(x) for x in (reused.get("key_subsumption_facts") or []) if _clean_fact_glyphs(x)]
+                if clean_prev:
+                    rec["key_subsumption_facts"] = [x if x.endswith(("。", "？", "！")) else (x + "。") for x in clean_prev][:5]
+            else:
+                merged_f = [_clean_fact_glyphs(x) for x in (f_ovr.get("key_subsumption_facts") or []) if _clean_fact_glyphs(x)]
+                for x in reused.get("key_subsumption_facts") or []:
+                    xc = _clean_fact_glyphs(x)
+                    if xc and xc not in merged_f and len(merged_f) < 5:
+                        merged_f.append(xc)
+                rec["key_subsumption_facts"] = [x if x.endswith(("。", "？", "！")) else (x + "。") for x in merged_f][:5]
+            # 確保 stats 反映合併後真實接受之法條數
+            delta["accepted_statutes"] = len(merged_st)
+        else:
+            rj = _read_raw_standard_json(raw_dir, source_file, raw_cache)
+            t_ref = _match_topic_key(topic, excerpt, topic_map)
+            f_ovr = flagship_map.get(std_id)
 
-        rec, delta = _distill_single_record(
-            source_id=std_id,
-            source_file=source_file,
-            canonical_statute_db=canon_st,
-            domain=domain,
-            topic=topic,
-            keyword=keyword,
-            precedent_reference=prec,
-            rubric_excerpt=excerpt,
-            case_url=case_url,
-            raw_json=rj,
-            topic_refinement=t_ref,
-            flagship_override=f_ovr,
-            api_caller=api_caller,
-        )
+            rec, delta = _distill_single_record(
+                source_id=std_id,
+                source_file=source_file,
+                canonical_statute_db=canon_st,
+                domain=domain,
+                topic=topic,
+                keyword=keyword,
+                precedent_reference=prec,
+                rubric_excerpt=excerpt,
+                case_url=case_url,
+                raw_json=rj,
+                topic_refinement=t_ref,
+                flagship_override=f_ovr,
+                api_caller=api_caller,
+            )
         records.append(rec)
         total_accepted_st += delta["accepted_statutes"]
         total_dropped_st += delta["dropped_invalid_statutes"]
@@ -1239,6 +1274,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--backend", choices=("auto", "api_llm", "grounded_distill"), default="auto")
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--limit", type=int, default=None)
+    parser.add_argument("--reuse-facts-from", type=Path, default=None)
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
@@ -1257,6 +1293,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         backend=args.backend,
         resume=args.resume,
         limit=args.limit,
+        reuse_facts_from=args.reuse_facts_from,
     )
     print(json.dumps({
         k: summary[k] for k in (

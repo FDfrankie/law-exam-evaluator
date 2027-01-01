@@ -45,15 +45,19 @@ import sqlite3
 import sys
 import tempfile
 from collections import Counter
-from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Set, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 CODE_DIR = Path(__file__).resolve().parent.parent
 if str(CODE_DIR) not in sys.path:
     sys.path.insert(0, str(CODE_DIR))
 
 from config import DATA_DIR, JUDICIAL_1M_DIR
+from engines.common_utils import (
+    atomic_write_json as _cu_atomic_write_json,
+    load_jsonl as _cu_load_jsonl,
+    now_iso as _now_iso,
+)
 from engines.storage_manager import cleanup_sidecars
 from engines.taxonomy_registry import link_notes_to_canonical_issues
 
@@ -75,22 +79,11 @@ TRACK4_FILES = [
 ]
 
 
-def _now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
-
-
 def _load_jsonl(path: Path) -> List[Dict[str, Any]]:
-    rows: List[Dict[str, Any]] = []
-    with path.open("r", encoding="utf-8") as f:
-        for line_no, line in enumerate(f, 1):
-            s = line.strip()
-            if not s:
-                continue
-            try:
-                rows.append(json.loads(s))
-            except json.JSONDecodeError as exc:
-                raise ValueError(f"Invalid JSON in {path} line {line_no}: {exc}") from exc
-    return rows
+    p = Path(path)
+    if not p.exists():
+        raise FileNotFoundError(f"JSONL file not found: {p}")
+    return _cu_load_jsonl(p, skip_bad=False)
 
 
 def _count_jsonl_lines(path: Path) -> int:
@@ -130,10 +123,9 @@ def _atomic_copy_file(src: Path, dst: Path) -> None:
 
 
 def _atomic_write_json(obj: Any, dst: Path, stage_dir: Path) -> int:
-    """Serialize JSON to local SSD first, verify parseable, then atomically replace on DriveFS."""
+    """Serialize JSON to local SSD first (via common_utils), verify parseable, then atomically replace on DriveFS."""
     staged = stage_dir / f"staged_{dst.name}"
-    raw = json.dumps(obj, ensure_ascii=False)
-    staged.write_text(raw, encoding="utf-8")
+    _cu_atomic_write_json(staged, obj, indent=None, ensure_ascii=False)
     # Sanity verify staged JSON parses back cleanly
     json.loads(staged.read_text(encoding="utf-8"))
     _atomic_copy_file(staged, dst)
@@ -560,7 +552,8 @@ def _merge_samsung_notes_cache(
 
     added_ocr = 0
     for r in ocr_results:
-        if r.get("ocr_status") != "ocr_done":
+        status = str(r.get("ocr_status") or "")
+        if status not in ("ocr_done", "partial_ocr"):
             continue
         sha = str(r.get("sha256") or "")
         fpath = str(r.get("path") or "")
@@ -582,6 +575,7 @@ def _merge_samsung_notes_cache(
             "sha256": sha,
             "source_path": fpath,
             "ocr_backend": str(r.get("ocr_backend") or "native_vision"),
+            "ocr_status": status,
             "source_origin": "track2_ocr",
         }
         if sha:
@@ -613,6 +607,7 @@ def _deploy_manifest(src: Path, dst: Path, stage_dir: Path) -> Dict[str, Any]:
     return {
         "total_items": len(v_items),
         "ocr_done": int(v_counts.get("ocr_done", 0)),
+        "partial_ocr": int(v_counts.get("partial_ocr", 0)),
         "pending_ocr": int(v_counts.get("pending_ocr", 0)),
         "backend_breakdown": verify.get("backend_breakdown") or {},
         "bytes": out_bytes,
@@ -648,11 +643,12 @@ def publish_all(
     skip_db: bool = False,
     skip_caches: bool = False,
     skip_track4: bool = False,
+    stage_dir: Optional[Path] = None,
 ) -> Dict[str, Any]:
     data_dir = Path(data_dir)
     enr = data_dir / "llm_enrichment"
     db_path = data_dir / "statute_issue_index.db"
-    stage_dir = Path(tempfile.gettempdir()) / "p49_build"
+    stage_dir = Path(stage_dir) if stage_dir else (Path(tempfile.gettempdir()) / "p50_build")
     stage_dir.mkdir(parents=True, exist_ok=True)
 
     mother_before = _snapshot_mother_db_sizes()
@@ -806,8 +802,8 @@ def publish_all(
         result["unocr_manifest"] = manifest_stats
         result["samsung_notes_cache"] = cache_stats
         print(
-            f"  Manifest: {manifest_stats['ocr_done']} ocr_done / {manifest_stats['pending_ocr']} pending "
-            f"({manifest_stats['total_items']} total) | "
+            f"  Manifest: {manifest_stats['ocr_done']} ocr_done / {manifest_stats['partial_ocr']} partial_ocr / "
+            f"{manifest_stats['pending_ocr']} pending ({manifest_stats['total_items']} total) | "
             f"Cache: {cache_stats['before_count']} -> {cache_stats['after_count']}",
             flush=True,
         )
